@@ -42,6 +42,7 @@ services/zctv-agent/zctv-agent
 services/edge/edge
 tools/device-sim/device-sim
 tools/zc-release/zc-release
+tools/zc-release/release.json
 tools/kiozc-agent/dist/
 services/zc-agent/zc-agent
 
