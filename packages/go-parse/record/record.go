@@ -23,6 +23,9 @@ type SensorDataRecord struct {
 	// fills in SensorType/SensorID from it, or drops the record if the channel
 	// has no config entry. Zero for every other decoder.
 	ModbusChannel int
+	// ModbusOffset: which value of the channel this is (0-3). A UC100 v2 channel set to read quantity 2 reports the
+	// configured register (offset 0) and the next one (offset 1, register address + its width) as two values.
+	ModbusOffset int
 	// IOChannel is the same idea as ModbusChannel, for UC300's fixed-hardware
 	// GPIO/PT100/ADC channels (raw channel_id byte, 3-14): what any of those
 	// pins is wired to is site config too, not something the decoder can name.
@@ -177,6 +180,11 @@ type SensorTypes struct {
 	PowerFactor3 string // power_factor3
 	EnergySTotal string // energy_s_total     kVAh
 	Horimetre    string // horimetre          h
+	// D109: meters and generator controllers read by a UC100 (apps/api src/modbus/profiles)
+	VoltageULNAvg string // voltage_u_ln_avg  V    average line-to-neutral voltage
+	FrequencyBus  string // frequency_bus     Hz   a transfer panel's bus side (DSE8660 "Bus")
+	FuelLevel     string // fuel_level        %    generator fuel tank
+	EngineSpeed   string // engine_speed      rpm  generator engine
 
 	// ── Digital input / pulse (EM300-DI) ─────────────────────────────────
 	PulseState string // pulse_state
@@ -377,6 +385,7 @@ var ST = SensorTypes{
 	PowerSTotal: "power_s_total", PowerS1: "power_s1", PowerS2: "power_s2", PowerS3: "power_s3",
 	PowerFactor1: "power_factor1", PowerFactor2: "power_factor2", PowerFactor3: "power_factor3",
 	EnergySTotal: "energy_s_total", Horimetre: "horimetre",
+	VoltageULNAvg: "voltage_u_ln_avg", FrequencyBus: "frequency_bus", FuelLevel: "fuel_level", EngineSpeed: "engine_speed",
 	// digital input
 	PulseState: "pulse_state", PulseCount: "pulse_count", WaterFlow: "water_flow",
 	WaterConv: "water_conv", PulseConv: "pulse_conv",

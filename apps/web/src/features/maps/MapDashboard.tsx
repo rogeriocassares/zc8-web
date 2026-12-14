@@ -8,7 +8,7 @@ import { subjectToken } from "@zc8/types";
 import { Button } from "@/components/ui/button";
 import { meContextQuery } from "@/lib/me-context";
 import { tvCall, mapStreamsQuery, type MapStream } from "@/lib/tvs";
-import { mapBuildingsQuery, metricOf, fmtMetric, outlinesQuery, type MapBuilding } from "@/lib/buildings";
+import { mapBuildingsQuery, metricOf, fmtMetric, outlinesQuery, type MapBuilding } from "@/lib/places";
 import { flowUid, flowValuesQuery, flowsQuery, saveFlows, type FlowDesign } from "@/lib/flows";
 import { StreamFeed } from "@/features/tvs/StreamFeed";
 import { PIN_HEX, facilitiesMapQuery, type MapPin as RequestPin } from "@/lib/facilities";
@@ -75,7 +75,7 @@ export function MapDashboard({
   // others keep working and the page is never reloaded.
   const camerasQ = useQuery({ ...mapStreamsQuery(org), enabled: mapReady, ...PART_RETRY, refetchInterval: everyOrRetry(false) });
   const buildingsQ = useQuery({ ...mapBuildingsQuery(org), enabled: mapReady, ...PART_RETRY, refetchInterval: everyOrRetry(false) });
-  // D94: sites', buildings' and outdoor areas' outlines (drawn in Smart Buildings)
+  // D94: sites', buildings' and outdoor areas' outlines (drawn in Places)
   const outlinesQ = useQuery({ ...outlinesQuery(org), enabled: mapReady, ...PART_RETRY });
   const requestsQ = useQuery({ ...facilitiesMapQuery(org), enabled: mapReady && hasFacilities, ...PART_RETRY, refetchInterval: everyOrRetry(60_000) });
   const cameras = useMemo(() => camerasQ.data ?? [], [camerasQ.data]);
@@ -318,10 +318,16 @@ export function MapDashboard({
                 <Wrench className="size-4" /> {t("facilities.map.report")}
               </Button>
             )}
-            {hasFlows && orgAdmin && (
+            {hasFlows && orgAdmin && !flowData?.generated && (
               <Button size="sm" variant="secondary" className="shadow" onClick={() => (setEditing("flows"), setDraft(flowData?.design ?? { nodes: [], edges: [] }))}>
                 <Waypoints className="size-4" /> {t("map.editFlows")}
               </Button>
+            )}
+            {/* D108: flows drawn from the supply tree are wired in Energy / Water Center › Supply */}
+            {hasFlows && flowData?.generated && (
+              <Link to="/$org/energy" params={{ org }} search={{ tab: "supply" } as never} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-sm shadow hover:bg-secondary/80" title={t("map.flowsFromSupplyHelp")}>
+                <Waypoints className="size-4" /> {t("map.flowsFromSupply")}
+              </Link>
             )}
             {cameras.some((c) => c.canManage) && (
               <Button size="sm" variant="secondary" className="shadow" onClick={() => setEditing("cameras")}>
@@ -473,7 +479,7 @@ export function MapDashboard({
   );
 }
 
-// A building of Smart Buildings (D40) opened from its map pin: live summary + the way into the app.
+// A building of Places (D40) opened from its map pin: live summary + the way into the app.
 function BuildingPanel({ b, org, onClose }: { b: MapBuilding; org: string; onClose: () => void }) {
   return (
     <div className="space-y-3 p-4 text-white">
@@ -482,7 +488,7 @@ function BuildingPanel({ b, org, onClose }: { b: MapBuilding; org: string; onClo
           <h2 className="flex items-center gap-2 text-lg font-semibold">
             <Building className="size-5" /> {b.name}
           </h2>
-          <p className="text-xs text-sky-100/90">{t("buildings.floorsRooms", { f: b.floors, r: b.rooms })} · {t("buildings.devicesN", { n: b.devices })}</p>
+          <p className="text-xs text-sky-100/90">{t("places.floorsRooms", { f: b.floors, r: b.rooms })} · {t("places.devicesN", { n: b.devices })}</p>
         </div>
         <button type="button" onClick={onClose} aria-label={t("common.close")} className="inline-flex size-9 items-center justify-center rounded-full border border-slate-300 bg-slate-900 text-2xl leading-none">
           ×
@@ -491,14 +497,14 @@ function BuildingPanel({ b, org, onClose }: { b: MapBuilding; org: string; onClo
       <div className="grid grid-cols-3 gap-2">
         {(["temperature", "humidity", "co2", "people", "occupied", "power"] as const).map((k) => (
           <div key={k} className="rounded-lg border border-white/15 bg-white/5 px-2 py-1.5">
-            <div className="text-[11px] text-white/70">{t(`buildings.metrics.${k}`)}</div>
-            <div className="font-semibold tabular-nums">{fmtMetric(metricOf(k), b.values[k], t("buildings.occupied"), t("buildings.vacant"))}</div>
+            <div className="text-[11px] text-white/70">{t(`places.metrics.${k}`)}</div>
+            <div className="font-semibold tabular-nums">{fmtMetric(metricOf(k), b.values[k], t("places.occupied"), t("places.vacant"))}</div>
           </div>
         ))}
       </div>
       {b.canOpen && (
-        <Link to="/$org/buildings" params={{ org }} search={{ place: b.id }} className="flex items-center justify-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-sm hover:bg-white/20">
-          <Building className="size-4" /> {t("buildings.openInApp")}
+        <Link to="/$org/places" params={{ org }} search={{ place: b.id }} className="flex items-center justify-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-sm hover:bg-white/20">
+          <Building className="size-4" /> {t("places.openInApp")}
         </Link>
       )}
     </div>

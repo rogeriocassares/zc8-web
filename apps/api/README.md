@@ -323,11 +323,11 @@ no equivalent fix was needed there.
 # from the repo root, NOT apps/api — build context must be the root since this app now depends
 # on packages/zc8-assets and packages/zc8-types via `workspace:*` (same reason
 # the Go services' own Dockerfiles build from the root for their sibling packages).
-docker build -f apps/api/Dockerfile -t telemetry-apps-api .
+docker build -f apps/api/Dockerfile -t zc8-api .
 
 docker run -d -p 3333:3333 \
   -v "$(pwd)/infra/infra.json:/etc/api/infra.json:ro" \
-  telemetry-apps-api
+  zc8-api
 ```
 
 `infra.json` is deliberately **not** baked into the image (it's excluded via `.dockerignore`, same token-security reasoning as the warning above) — it must be mounted at runtime. `Dockerfile` sets `ENV INFRA_CONFIG_FILE=/etc/api/infra.json`, a fixed absolute path baked into the image (the same pattern this monorepo's Go services — `telemetry-services-input-mqtt`, `telemetry-services-bridge-chirpstackv4` — use for their own `INFRA_CONFIG_FILE`) — so every deployment mounts to the same well-known path rather than needing to know an app-internal working directory.

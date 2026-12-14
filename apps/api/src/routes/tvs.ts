@@ -1,4 +1,4 @@
-// Cameras app API (DECISIONS.md D27) -- one org app since D43. A camera is the org's, usually run by a
+// TVs app API (DECISIONS.md D27, Cameras until D75) -- one org app since D43. A camera is the org's, usually run by a
 // team (cameras.team_id; null = the org's). Like a device it is every app user's (visibility "org")
 // unless restricted to its team ("team": that team's members and org owners/admins); ?team= narrows
 // to that team's grant. Its team's leads and manager grants manage it (itemRights). Created in a

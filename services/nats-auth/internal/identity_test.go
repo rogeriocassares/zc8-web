@@ -224,3 +224,38 @@ func TestKioskPermissionsDashboards(t *testing.T) {
 		t.Fatalf("pub grants = %v", pubs)
 	}
 }
+
+func TestResolveMeter(t *testing.T) {
+	org, dev := "0198aaaabbbbccccddddeeeeffff0000", "01a20d00000070008000000000000001"
+	secret := "0123456789abcdef0123456" // 23: zm1_ + 32 + _ + 23 = Kron's 60-character token field
+	digest := sha256.Sum256([]byte(secret))
+	sha := hex.EncodeToString(digest[:])
+	dir := jsonDirectory{data: stubData{Devices: map[string]stubDevice{
+		dev: {Org: org, Active: true, SecretSHA256: sha, Model: "ks3000_wifi", Serial: "0000123"},
+		"01a20d00000070008000000000000002": {Org: org, Active: true, SecretSHA256: sha, Model: "ks3000_lora", Serial: "9"},
+		"01a20d00000070008000000000000003": {Org: org, Active: true, SecretSHA256: sha, Model: "ks3000_wifi"},
+	}}}
+	r := NewTokenResolver(dir, nil, "")
+	token := "zm1_" + dev + "_" + secret
+	if len(token) != 60 {
+		t.Fatalf("token length %d", len(token))
+	}
+	id, err := r.Resolve(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.Role != RoleMeter || !slices.Equal(id.Pub, []string{"kron." + dev}) || !slices.Equal(id.Sub, []string{"notify", "ks-01.0000123.reply"}) {
+		t.Fatalf("identity %+v", id)
+	}
+	if _, err := r.Resolve("zm1_" + dev + "_wrong"); err == nil {
+		t.Fatal("wrong secret accepted")
+	}
+	if _, err := r.Resolve("zm1_01a20d00000070008000000000000002_" + secret); err == nil {
+		t.Fatal("a model that isn't an MQTT meter accepted")
+	}
+	// no serial in the registry: no command topic
+	id, err = r.Resolve("zm1_01a20d00000070008000000000000003_" + secret)
+	if err != nil || !slices.Equal(id.Sub, []string{"notify"}) {
+		t.Fatalf("no serial: %+v %v", id, err)
+	}
+}

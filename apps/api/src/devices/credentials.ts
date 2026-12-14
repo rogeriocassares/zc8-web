@@ -8,14 +8,19 @@ import { subjectToken } from "@zc8/types";
 import { db } from "../db/client";
 import { deviceCredentials } from "../db/schema";
 
-export async function issueDeviceCredential(deviceId: string): Promise<{ token: string; secret: string }> {
-  const secret = randomBytes(24).toString("hex");
+// A meter that is its own MQTT client (KS-3000 Wi-Fi, D109) takes the same credential as its MQTT password, shaped
+// zm1_{device}_{secret}: Kron's token field holds 60 characters, so the secret is 23 hex (92 bits) and services/nats-auth
+// gives that login the meter's MQTT topics only.
+export const MQTT_METER_MODELS = new Set(["ks3000_wifi"]);
+export async function issueDeviceCredential(deviceId: string, model?: string): Promise<{ token: string; secret: string }> {
+  const meter = !!model && MQTT_METER_MODELS.has(model);
+  const secret = meter ? randomBytes(12).toString("hex").slice(0, 23) : randomBytes(24).toString("hex");
   const secret_sha256 = createHash("sha256").update(secret).digest("hex");
   await db
     .insert(deviceCredentials)
     .values({ device_id: deviceId, secret_sha256 })
     .onConflictDoUpdate({ target: deviceCredentials.device_id, set: { secret_sha256, rotated_at: new Date(), active: true } });
-  return { token: `zd1_${subjectToken(deviceId)}_${secret}`, secret };
+  return { token: `${meter ? "zm1" : "zd1"}_${subjectToken(deviceId)}_${secret}`, secret };
 }
 
 export async function revokeDeviceCredential(deviceId: string): Promise<void> {

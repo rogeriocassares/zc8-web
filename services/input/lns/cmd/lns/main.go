@@ -103,6 +103,8 @@ func main() {
 				log.Printf("[dji] bridge: %v", err)
 			}
 		}()
+		// Kron KS-3000 Wi-Fi meters over NATS's MQTT listener (D109): readings in, queued commands out.
+		go (&lns.KronBridge{NC: nc, JS: js, Pool: pool}).Run(ctx)
 	} else {
 		log.Printf("[forward] LNS_FORWARD=%s: uplinks are recorded, not forwarded", mode)
 	}

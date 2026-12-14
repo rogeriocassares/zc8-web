@@ -16,7 +16,7 @@ import { sql } from "drizzle-orm";
 import { date, doublePrecision, foreignKey, index, pgSchema, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { organization } from "../auth/schema";
 import { bytea } from "../content/schema";
-import { devices } from "../schema";
+import { devices, sensors } from "../schema";
 
 export const rollupsSchema = pgSchema("rollups");
 
@@ -36,5 +36,25 @@ export const deviceDays = rollupsSchema.table(
     primaryKey({ name: "device_days_pkey", columns: [t.organizationId, t.deviceId, t.sensorType, t.day] }),
     foreignKey({ name: "device_days_device_fk", columns: [t.organizationId, t.deviceId], foreignColumns: [devices.organization_id, devices.id] }).onDelete("cascade"),
     index("device_days_revised_idx").on(t.organizationId, t.revisedAt),
+  ],
+);
+
+// D109: the same per day, per sensor -- a UC100 reading several meters has one sensor per meter of one type.
+export const sensorDays = rollupsSchema.table(
+  "sensor_days",
+  {
+    organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    sensorId: uuid("sensor_id").notNull(),
+    sensorType: text("sensor_type").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    delta: doublePrecision("delta"),
+    q15: bytea("q15"),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull().default(sql`now()`),
+    revisedAt: timestamp("revised_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ name: "sensor_days_pkey", columns: [t.organizationId, t.sensorId, t.sensorType, t.day] }),
+    foreignKey({ name: "sensor_days_sensor_fk", columns: [t.organizationId, t.sensorId], foreignColumns: [sensors.organization_id, sensors.id] }).onDelete("cascade"),
+    index("sensor_days_revised_idx").on(t.organizationId, t.revisedAt),
   ],
 );

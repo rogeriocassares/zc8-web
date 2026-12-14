@@ -121,19 +121,17 @@ func decodeUC100ModbusValue(data []byte, deviceID, provider string, ts time.Time
 // firmware. data is [value_1][value_2][value...]: value_1's low 6 bits are
 // modbus_chn_id-1 (bits 6-7 an alarm flag, not surfaced here — same as v1's
 // separate MODBUS READ ERROR channel being the only alarm signal handled
-// today); value_2's bit 7 is sign, bits 5-6 a register offset, bits 0-4 the
-// data type. Only offset 0 (one register per configured channel) is
-// supported — device_channels.json has no concept of a second register per
-// channel, so anything else is dropped. Ported from the official v2
-// decoder's MODBUS switch, which adds int64/double (12-15) over v1's 0-11.
+// today); value_2's bit 7 is sign, bits 5-6 the register offset, bits 0-4 the
+// data type. A channel read with quantity 2 sends two entries: offset 0 = the
+// configured register, offset 1 = the next value (address + the type's width;
+// confirmed on a Kron Mult-K whose channel 6 (EA+, reg 200) offset 1 equals
+// channel 7 (ER+, reg 202)). The registry maps (channel, offset) to a sensor.
+// Ported from the official v2 decoder's MODBUS switch, which adds int64/double
+// (12-15) over v1's 0-11.
 // https://github.com/Milesight-IoT/SensorDecoders/blob/main/uc-series/uc100-v2/uc100-v2-decoder.js
 func decodeUC100ModbusValueV2(data []byte, deviceID, provider string, ts time.Time) (record.SensorDataRecord, bool) {
 	chn := int(data[0]&0x3f) + 1
-	regOffset := (data[1] >> 5) & 0x03
-	if regOffset != 0 {
-		log.Printf("[uc100] device_id=%s modbus_channel=%d reg_offset=%d unsupported — dropping", deviceID, chn, regOffset)
-		return record.SensorDataRecord{}, false
-	}
+	regOffset := int((data[1] >> 5) & 0x03)
 	sign := data[1]&0x80 != 0
 	typ := data[1] & 0x1f
 	val := data[2:]
@@ -144,6 +142,7 @@ func decodeUC100ModbusValueV2(data []byte, deviceID, provider string, ts time.Ti
 		Provider:      provider,
 		Timestamp:     ts,
 		ModbusChannel: chn,
+		ModbusOffset:  regOffset,
 	}
 
 	switch typ {

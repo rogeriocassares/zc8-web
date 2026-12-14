@@ -11,6 +11,8 @@ export type FlowDesign = { nodes: FlowNode[]; edges: FlowEdge[] };
 export type FlowData = {
   design: FlowDesign;
   canEdit: boolean;
+  // D108: the lines come from the supply tree (Energy / Water Center › Supply), not a hand-drawn design
+  generated?: boolean;
   assets: { id: string; name: string; lat: number; lng: number }[];
   meters: Record<FlowLayer, { deviceId: string; label: string }[]>;
 };

@@ -11,9 +11,9 @@ Where things are is one tree, and each kind of thing has one app that creates it
 - **One way in:** every device is registered once, through one service, from the catalog's models only -- from Devices, from Inventory (*Receive device*, the same form), or imported from a network server, a camera, a charger or a drone. Virtual devices (computed, no hardware) have no item.
 - **Inventory item** (Inventory): one physical box you own -- its number, serial, who holds it, where it is stored, its status. Every device and every piece of equipment has exactly one; nothing else does.
 - **Device** (Devices): the box that **sends data**. Its model (which decoder), how it connects (LoRaWAN keys, NATS credentials), its sensors and commands.
-- **Place** (Smart Buildings, created by its managers only): a fixed part of the world -- site › building › floor › room / zone, and outdoor areas (a soccer field, a crop field, a parking lot). Sites, buildings and areas can have an **outline** drawn on the map. A **space** is a place people use -- a room, a zone or an outdoor area with a use: it has a capacity and can be booked.
+- **Place** (Places, created by its managers only): a fixed part of the world -- site › building › floor › room / zone, and outdoor areas (a soccer field, a crop field, a parking lot). Sites, buildings and areas can have an **outline** drawn on the map. A **space** is a place people use -- a room, a zone or an outdoor area with a use: it has a capacity and can be booked.
 - **Measurement point** (created when a meter is installed, in Devices): *what is measured, and where* -- "Water inlet – Bloco A", "Main panel – circuit 3". It sits in a place or in equipment (a panel). The Water and Energy Centers and the meter totals follow the point, so swapping the meter doesn't break the history. A point is not a thing you own: it has no item.
-- **Equipment** (Inventory, or the apps that model it: Irrigation, Manufacturing, Test benches): a thing you own that **doesn't send data itself** -- a mechanical hydrometer, an electrical panel, a water tank, a pump, a vehicle, an engine. It stands in a place, at a point or in other equipment. **Mobile** equipment (a vehicle) is wherever the GPS of the device installed on it says.
+- **Equipment** (Inventory, or the apps that model it: Agro, Industry, Test benches): a thing you own that **doesn't send data itself** -- a mechanical hydrometer, an electrical panel, a water tank, a pump, a vehicle, an engine. It stands in a place, at a point or in other equipment. **Mobile** equipment (a vehicle) is wherever the GPS of the device installed on it says.
 - **Storage** (Inventory): cabinets, shelves and bins inside a place, where stock is kept.
 - **Installations:** a device is installed at a point, on equipment, or directly in a place (a room sensor). Each change closes the open installation and opens the next; **placements** do the same for equipment's moves. So a device's location is never typed in: device → point / equipment → place tree, at any moment. Readings keep where the device was at the time, so moving a sensor doesn't move its old data.
 
@@ -41,3 +41,39 @@ A **sensor type** (`air_temp`, `co2`, `energy_a_plus`...) is what a decoder emit
 symbols where one applies (°C, %, V, A, W, kW·h, lx, µg/m³...), or a kind when it has none (count, on/off, code,
 raw reading, index). The unit is defined next to the decoders and the decoders convert to it; readings are stored
 and sent **without** units, and the screens show the type's unit.
+
+
+## Example: a building's main electrical panel
+
+The main panel (QGBT) of Bloco A, measuring the building's main inlet:
+
+```
+Bloco A                                  place (building)            -- Places
+└─ QGBT Bloco A                          equipment: electrical_panel -- Inventory › Equipment (an item)
+   ├─ Entrada principal - Bloco A        measurement point           -- made when the meter is installed
+   ├─ Circuito 1 - Iluminação            measurement point
+   └─ the meter (one of the two below)
+```
+
+- **A meter that sends its own data -- a KS3000-LORA:** it is a **device** (Devices, with its own Inventory item).
+  Install it **at the point** "Entrada principal" (its Installation panel; create the point there on the spot). Its
+  readings belong to the main inlet; swapping the meter later keeps the point's history.
+- **A KS3000-WIFI** is the same kind of device, but it is its own MQTT client (D109): set its **serial number** in zc8,
+  then Administration › Devices › **Issue** credential shows what to type in Kron's RedeMB TCP -- the broker (zc8's MQTT
+  address), client ID = the serial, the 60-character token, publish topic `kron/{device}`. Its readings go through the
+  same pipeline; its quantity rotation (Commands › Measurements) is sent right after each message it publishes: the
+  selection, then Coil 080 (firmware 2.0+). The meter reboots on every selection change.
+- **A Modbus controller reading meters on RS485 -- a UC100:** the UC100 is the **device**, installed **on the panel**
+  (the equipment). The RS485 meters (a Mult-K per circuit) don't send data themselves: each is **equipment** inside
+  the panel (an Inventory item, its serial and cost). In the UC100's device view, **Meters on the RS-485 bus › Add
+  meter** (D109): pick the meter model (Kron Mult-K Série 2 / NG, Schneider PM5500 / PM810MG, or a Deep Sea DSE8610 /
+  DSE8660 generator controller), its **slave id**, the **point** it measures and the quantities -- the profile's
+  default channels, or chosen registers from its register map. zc8 numbers the UC100 channels, creates one **sensor**
+  per quantity attributed to that point, and writes the UC100's settings (RS-485 port, channels with their names);
+  **Commands › Settings › Apply** sends them. Every meter on one bus must use the same serial settings. Readings
+  arrive already converted (kW → W, a PM810's scale registers, the PM5500's 4-quadrant power factor).
+- **Everything is in Bloco A:** the points sit in the panel, the panel in the building, so the Energy Center and
+  reports find the building's main inlet by its place, and Inventory lists the panel, the meters and the devices
+  as property (cost, invoices, installation costs).
+
+- **What feeds what (D108):** in the panel's points, "Circuito 1" is **fed by** "Entrada principal" (its Supply button, or Energy Center › Supply). The Energy Center then shows the inlet's consumption split into the circuits plus the unmetered rest, and the sensor map draws the line inlet → circuit with its live kW.

@@ -190,7 +190,7 @@ async function players(org: string): Promise<Check[]> {
   return list.map((d) => {
     const seen = ms(d.agent_seen_at) ?? ms(d.last_seen_at);
     const st: Pick<Check, "state" | "detail"> = !d.paired_at ? { state: "warn", detail: D("notPaired") } : d.agent_state === "offline" ? { state: "error", detail: D("offline") } : d.agent_state === "online" ? { state: "ok", detail: D("online") } : { state: "off", detail: D("browserOnly") };
-    return { id: `display-${d.id}`, group: "players", subject: d.name, what: "player", at: seen, link: `/${org}/kiosk`, ...st };
+    return { id: `display-${d.id}`, group: "players", subject: d.name, what: "player", at: seen, link: `/${org}/kiosks`, ...st };
   });
 }
 

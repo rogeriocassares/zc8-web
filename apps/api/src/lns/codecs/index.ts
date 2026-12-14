@@ -2,15 +2,51 @@
 import type { MeasurementFrame } from "../../db/lns/schema";
 import ks3000Ids from "./ks3000-ids.json";
 import { uc100, uc300 } from "./milesight";
+import { KS3000_ADDRESSES, KS3000_MAX_QUANTITIES, ks3000LoraSelect, ks3000MqttPage, validateKS3000Config } from "./kron";
 import { type Codec, CodecError, hexBytes } from "./types";
 
 // Kron KS3000 (LoRa): which measurements each uplink carries is selected by downlink. Its ids are
 // the decoder's own (ks3000-ids.json, kept in sync by packages/go-parse/devices/kron/
-// ks3000_ids_test.go); the selection frame itself is model data (lns.model_capabilities
-// .measurement_frame) entered from Kron's manual.
-const ks3000: Codec = { model: "ks3000_lora", fPort: 0, actions: [], measurementIds: ks3000Ids as Record<string, number> };
+// ks3000_ids_test.go) -- what an uplink proves it carries. The selection is Kron's ASCII command (D109, ./kron.ts):
+// "CFG:IA G1..G10 TP TC TL", which also rewrites the meter's send interval and ratios, so those are part of the config.
+const ids = ks3000Ids as Record<string, number>;
+const ks3000: Codec = {
+  model: "ks3000_lora",
+  fPort: 0,
+  actions: [],
+  measurementIds: Object.fromEntries(Object.entries(ids).filter(([s]) => s in KS3000_ADDRESSES)),
+  selection: {
+    maxIds: KS3000_MAX_QUANTITIES,
+    fields: [
+      { name: "intervalMin", label: "Send interval (min)", min: 1, max: 65535 },
+      { name: "tp", label: "TP (voltage transformer ratio)", min: 1, max: 9999.99, step: 0.01, help: "the meter's current value: the command rewrites it" },
+      { name: "tc", label: "TC (current transformer ratio)", min: 1, max: 9999.99, step: 0.01, help: "the meter's current value: the command rewrites it" },
+      { name: "tl", label: "TL (connection type: 0, 1, 2, 48, 49)", min: 0, max: 49, help: "the meter's current value: the command rewrites it" },
+    ],
+    validate: (d) => {
+      try {
+        validateKS3000Config(d as never);
+        return null;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    },
+    encode: (page, d) => ks3000LoraSelect(page, validateKS3000Config(d as never)),
+  },
+};
 
-const CODECS = new Map<string, Codec>([uc100, uc300, ks3000].map((c) => [c.model, c]));
+// Kron KS3000 (Wi-Fi): the same quantities, selected by JSON on its MQTT command topic (D109, ./kron.ts). Only the G list
+// is sent: the meter's ratios and send interval stay as they are (the MQTT command takes each field on its own).
+const ks3000Wifi: Codec = {
+  model: "ks3000_wifi",
+  fPort: 0,
+  actions: [],
+  measurementIds: KS3000_ADDRESSES,
+  selection: { maxIds: KS3000_MAX_QUANTITIES, fields: [], validate: () => null },
+  mqtt: { pageMessages: ks3000MqttPage },
+};
+
+const CODECS = new Map<string, Codec>([uc100, uc300, ks3000, ks3000Wifi].map((c) => [c.model, c]));
 export const codecFor = (model: string) => CODECS.get(model);
 
 // Split the wanted measurements into pages of at most maxIds, every page carrying all pinned ones.

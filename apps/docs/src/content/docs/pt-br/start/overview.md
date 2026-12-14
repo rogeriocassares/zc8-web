@@ -6,7 +6,7 @@ description: As peças do zc8 e como os dados passam por elas.
 O zc8 é uma plataforma de IoT multi-inquilino. Uma **organização** (um campus, uma empresa) é dona de
 dispositivos, ativos e apps; **times** dentro dela recebem acesso a partes disso. Os dispositivos enviam
 dados por LoRaWAN, MQTT, HTTP, NATS ou OCPP (carregadores de veículos elétricos); o zc8 decodifica uma vez,
-armazena e mostra ao vivo e como histórico em apps como Mapas, Energia & Água, Prédios Inteligentes,
+armazena e mostra ao vivo e como histórico em apps como Mapas, Energia & Água, Locais,
 TVs, Drones e Quiosque. Cada app está descrito em [Apps](/docs/pt-br/apps/overview/).
 
 ## As peças

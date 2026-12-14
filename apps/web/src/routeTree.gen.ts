@@ -20,21 +20,21 @@ import { Route as StartRouteImport } from './routes/start'
 import { Route as OrgIndexRouteImport } from './routes/$org/index'
 import { Route as OrgProjectRouteRouteImport } from './routes/$org/$project/route'
 import { Route as OrgAdminRouteImport } from './routes/$org/admin'
+import { Route as OrgAgroRouteImport } from './routes/$org/agro'
 import { Route as OrgAlertsRouteImport } from './routes/$org/alerts'
 import { Route as OrgAnalysisRouteImport } from './routes/$org/analysis'
 import { Route as OrgAppsRouteImport } from './routes/$org/apps'
-import { Route as OrgBuildingsRouteImport } from './routes/$org/buildings'
 import { Route as OrgDevicesRouteImport } from './routes/$org/devices'
 import { Route as OrgDronesRouteImport } from './routes/$org/drones'
 import { Route as OrgEnergyRouteImport } from './routes/$org/energy'
 import { Route as OrgEvRouteImport } from './routes/$org/ev'
 import { Route as OrgFacilitiesRouteImport } from './routes/$org/facilities'
+import { Route as OrgIndustryRouteImport } from './routes/$org/industry'
 import { Route as OrgInventoryRouteImport } from './routes/$org/inventory'
-import { Route as OrgIrrigationRouteImport } from './routes/$org/irrigation'
-import { Route as OrgKioskRouteImport } from './routes/$org/kiosk'
+import { Route as OrgKiosksRouteImport } from './routes/$org/kiosks'
 import { Route as OrgLiveRouteImport } from './routes/$org/live'
-import { Route as OrgManufacturingRouteImport } from './routes/$org/manufacturing'
 import { Route as OrgMapsRouteImport } from './routes/$org/maps'
+import { Route as OrgPlacesRouteImport } from './routes/$org/places'
 import { Route as OrgRaceRouteImport } from './routes/$org/race'
 import { Route as OrgReportsRouteImport } from './routes/$org/reports'
 import { Route as OrgSafetyRouteRouteImport } from './routes/$org/safety/route'
@@ -118,6 +118,11 @@ const OrgAdminRoute = OrgAdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => OrgRouteRoute,
 } as any)
+const OrgAgroRoute = OrgAgroRouteImport.update({
+  id: '/agro',
+  path: '/agro',
+  getParentRoute: () => OrgRouteRoute,
+} as any)
 const OrgAlertsRoute = OrgAlertsRouteImport.update({
   id: '/alerts',
   path: '/alerts',
@@ -131,11 +136,6 @@ const OrgAnalysisRoute = OrgAnalysisRouteImport.update({
 const OrgAppsRoute = OrgAppsRouteImport.update({
   id: '/apps',
   path: '/apps',
-  getParentRoute: () => OrgRouteRoute,
-} as any)
-const OrgBuildingsRoute = OrgBuildingsRouteImport.update({
-  id: '/buildings',
-  path: '/buildings',
   getParentRoute: () => OrgRouteRoute,
 } as any)
 const OrgDevicesRoute = OrgDevicesRouteImport.update({
@@ -163,19 +163,19 @@ const OrgFacilitiesRoute = OrgFacilitiesRouteImport.update({
   path: '/facilities',
   getParentRoute: () => OrgRouteRoute,
 } as any)
+const OrgIndustryRoute = OrgIndustryRouteImport.update({
+  id: '/industry',
+  path: '/industry',
+  getParentRoute: () => OrgRouteRoute,
+} as any)
 const OrgInventoryRoute = OrgInventoryRouteImport.update({
   id: '/inventory',
   path: '/inventory',
   getParentRoute: () => OrgRouteRoute,
 } as any)
-const OrgIrrigationRoute = OrgIrrigationRouteImport.update({
-  id: '/irrigation',
-  path: '/irrigation',
-  getParentRoute: () => OrgRouteRoute,
-} as any)
-const OrgKioskRoute = OrgKioskRouteImport.update({
-  id: '/kiosk',
-  path: '/kiosk',
+const OrgKiosksRoute = OrgKiosksRouteImport.update({
+  id: '/kiosks',
+  path: '/kiosks',
   getParentRoute: () => OrgRouteRoute,
 } as any)
 const OrgLiveRoute = OrgLiveRouteImport.update({
@@ -183,14 +183,14 @@ const OrgLiveRoute = OrgLiveRouteImport.update({
   path: '/live',
   getParentRoute: () => OrgRouteRoute,
 } as any)
-const OrgManufacturingRoute = OrgManufacturingRouteImport.update({
-  id: '/manufacturing',
-  path: '/manufacturing',
-  getParentRoute: () => OrgRouteRoute,
-} as any)
 const OrgMapsRoute = OrgMapsRouteImport.update({
   id: '/maps',
   path: '/maps',
+  getParentRoute: () => OrgRouteRoute,
+} as any)
+const OrgPlacesRoute = OrgPlacesRouteImport.update({
+  id: '/places',
+  path: '/places',
   getParentRoute: () => OrgRouteRoute,
 } as any)
 const OrgRaceRoute = OrgRaceRouteImport.update({
@@ -342,21 +342,21 @@ export interface FileRoutesByFullPath {
   '/$org/safety': typeof OrgSafetyRouteRouteWithChildren
   '/$org/telemetry': typeof OrgTelemetryRouteRouteWithChildren
   '/$org/admin': typeof OrgAdminRoute
+  '/$org/agro': typeof OrgAgroRoute
   '/$org/alerts': typeof OrgAlertsRoute
   '/$org/analysis': typeof OrgAnalysisRoute
   '/$org/apps': typeof OrgAppsRoute
-  '/$org/buildings': typeof OrgBuildingsRoute
   '/$org/devices': typeof OrgDevicesRoute
   '/$org/drones': typeof OrgDronesRoute
   '/$org/energy': typeof OrgEnergyRoute
   '/$org/ev': typeof OrgEvRoute
   '/$org/facilities': typeof OrgFacilitiesRoute
+  '/$org/industry': typeof OrgIndustryRoute
   '/$org/inventory': typeof OrgInventoryRoute
-  '/$org/irrigation': typeof OrgIrrigationRoute
-  '/$org/kiosk': typeof OrgKioskRoute
+  '/$org/kiosks': typeof OrgKiosksRoute
   '/$org/live': typeof OrgLiveRoute
-  '/$org/manufacturing': typeof OrgManufacturingRoute
   '/$org/maps': typeof OrgMapsRoute
+  '/$org/places': typeof OrgPlacesRoute
   '/$org/race': typeof OrgRaceRoute
   '/$org/reports': typeof OrgReportsRoute
   '/$org/sre': typeof OrgSreRoute
@@ -393,21 +393,21 @@ export interface FileRoutesByTo {
   '/signup': typeof SignupRoute
   '/start': typeof StartRoute
   '/$org/admin': typeof OrgAdminRoute
+  '/$org/agro': typeof OrgAgroRoute
   '/$org/alerts': typeof OrgAlertsRoute
   '/$org/analysis': typeof OrgAnalysisRoute
   '/$org/apps': typeof OrgAppsRoute
-  '/$org/buildings': typeof OrgBuildingsRoute
   '/$org/devices': typeof OrgDevicesRoute
   '/$org/drones': typeof OrgDronesRoute
   '/$org/energy': typeof OrgEnergyRoute
   '/$org/ev': typeof OrgEvRoute
   '/$org/facilities': typeof OrgFacilitiesRoute
+  '/$org/industry': typeof OrgIndustryRoute
   '/$org/inventory': typeof OrgInventoryRoute
-  '/$org/irrigation': typeof OrgIrrigationRoute
-  '/$org/kiosk': typeof OrgKioskRoute
+  '/$org/kiosks': typeof OrgKiosksRoute
   '/$org/live': typeof OrgLiveRoute
-  '/$org/manufacturing': typeof OrgManufacturingRoute
   '/$org/maps': typeof OrgMapsRoute
+  '/$org/places': typeof OrgPlacesRoute
   '/$org/race': typeof OrgRaceRoute
   '/$org/reports': typeof OrgReportsRoute
   '/$org/sre': typeof OrgSreRoute
@@ -449,21 +449,21 @@ export interface FileRoutesById {
   '/$org/safety': typeof OrgSafetyRouteRouteWithChildren
   '/$org/telemetry': typeof OrgTelemetryRouteRouteWithChildren
   '/$org/admin': typeof OrgAdminRoute
+  '/$org/agro': typeof OrgAgroRoute
   '/$org/alerts': typeof OrgAlertsRoute
   '/$org/analysis': typeof OrgAnalysisRoute
   '/$org/apps': typeof OrgAppsRoute
-  '/$org/buildings': typeof OrgBuildingsRoute
   '/$org/devices': typeof OrgDevicesRoute
   '/$org/drones': typeof OrgDronesRoute
   '/$org/energy': typeof OrgEnergyRoute
   '/$org/ev': typeof OrgEvRoute
   '/$org/facilities': typeof OrgFacilitiesRoute
+  '/$org/industry': typeof OrgIndustryRoute
   '/$org/inventory': typeof OrgInventoryRoute
-  '/$org/irrigation': typeof OrgIrrigationRoute
-  '/$org/kiosk': typeof OrgKioskRoute
+  '/$org/kiosks': typeof OrgKiosksRoute
   '/$org/live': typeof OrgLiveRoute
-  '/$org/manufacturing': typeof OrgManufacturingRoute
   '/$org/maps': typeof OrgMapsRoute
+  '/$org/places': typeof OrgPlacesRoute
   '/$org/race': typeof OrgRaceRoute
   '/$org/reports': typeof OrgReportsRoute
   '/$org/sre': typeof OrgSreRoute
@@ -506,21 +506,21 @@ export interface FileRouteTypes {
     | '/$org/safety'
     | '/$org/telemetry'
     | '/$org/admin'
+    | '/$org/agro'
     | '/$org/alerts'
     | '/$org/analysis'
     | '/$org/apps'
-    | '/$org/buildings'
     | '/$org/devices'
     | '/$org/drones'
     | '/$org/energy'
     | '/$org/ev'
     | '/$org/facilities'
+    | '/$org/industry'
     | '/$org/inventory'
-    | '/$org/irrigation'
-    | '/$org/kiosk'
+    | '/$org/kiosks'
     | '/$org/live'
-    | '/$org/manufacturing'
     | '/$org/maps'
+    | '/$org/places'
     | '/$org/race'
     | '/$org/reports'
     | '/$org/sre'
@@ -557,21 +557,21 @@ export interface FileRouteTypes {
     | '/signup'
     | '/start'
     | '/$org/admin'
+    | '/$org/agro'
     | '/$org/alerts'
     | '/$org/analysis'
     | '/$org/apps'
-    | '/$org/buildings'
     | '/$org/devices'
     | '/$org/drones'
     | '/$org/energy'
     | '/$org/ev'
     | '/$org/facilities'
+    | '/$org/industry'
     | '/$org/inventory'
-    | '/$org/irrigation'
-    | '/$org/kiosk'
+    | '/$org/kiosks'
     | '/$org/live'
-    | '/$org/manufacturing'
     | '/$org/maps'
+    | '/$org/places'
     | '/$org/race'
     | '/$org/reports'
     | '/$org/sre'
@@ -612,21 +612,21 @@ export interface FileRouteTypes {
     | '/$org/safety'
     | '/$org/telemetry'
     | '/$org/admin'
+    | '/$org/agro'
     | '/$org/alerts'
     | '/$org/analysis'
     | '/$org/apps'
-    | '/$org/buildings'
     | '/$org/devices'
     | '/$org/drones'
     | '/$org/energy'
     | '/$org/ev'
     | '/$org/facilities'
+    | '/$org/industry'
     | '/$org/inventory'
-    | '/$org/irrigation'
-    | '/$org/kiosk'
+    | '/$org/kiosks'
     | '/$org/live'
-    | '/$org/manufacturing'
     | '/$org/maps'
+    | '/$org/places'
     | '/$org/race'
     | '/$org/reports'
     | '/$org/sre'
@@ -753,6 +753,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgAdminRouteImport
       parentRoute: typeof OrgRouteRoute
     }
+    '/$org/agro': {
+      id: '/$org/agro'
+      path: '/agro'
+      fullPath: '/$org/agro'
+      preLoaderRoute: typeof OrgAgroRouteImport
+      parentRoute: typeof OrgRouteRoute
+    }
     '/$org/alerts': {
       id: '/$org/alerts'
       path: '/alerts'
@@ -772,13 +779,6 @@ declare module '@tanstack/react-router' {
       path: '/apps'
       fullPath: '/$org/apps'
       preLoaderRoute: typeof OrgAppsRouteImport
-      parentRoute: typeof OrgRouteRoute
-    }
-    '/$org/buildings': {
-      id: '/$org/buildings'
-      path: '/buildings'
-      fullPath: '/$org/buildings'
-      preLoaderRoute: typeof OrgBuildingsRouteImport
       parentRoute: typeof OrgRouteRoute
     }
     '/$org/devices': {
@@ -816,6 +816,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgFacilitiesRouteImport
       parentRoute: typeof OrgRouteRoute
     }
+    '/$org/industry': {
+      id: '/$org/industry'
+      path: '/industry'
+      fullPath: '/$org/industry'
+      preLoaderRoute: typeof OrgIndustryRouteImport
+      parentRoute: typeof OrgRouteRoute
+    }
     '/$org/inventory': {
       id: '/$org/inventory'
       path: '/inventory'
@@ -823,18 +830,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgInventoryRouteImport
       parentRoute: typeof OrgRouteRoute
     }
-    '/$org/irrigation': {
-      id: '/$org/irrigation'
-      path: '/irrigation'
-      fullPath: '/$org/irrigation'
-      preLoaderRoute: typeof OrgIrrigationRouteImport
-      parentRoute: typeof OrgRouteRoute
-    }
-    '/$org/kiosk': {
-      id: '/$org/kiosk'
-      path: '/kiosk'
-      fullPath: '/$org/kiosk'
-      preLoaderRoute: typeof OrgKioskRouteImport
+    '/$org/kiosks': {
+      id: '/$org/kiosks'
+      path: '/kiosks'
+      fullPath: '/$org/kiosks'
+      preLoaderRoute: typeof OrgKiosksRouteImport
       parentRoute: typeof OrgRouteRoute
     }
     '/$org/live': {
@@ -844,18 +844,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgLiveRouteImport
       parentRoute: typeof OrgRouteRoute
     }
-    '/$org/manufacturing': {
-      id: '/$org/manufacturing'
-      path: '/manufacturing'
-      fullPath: '/$org/manufacturing'
-      preLoaderRoute: typeof OrgManufacturingRouteImport
-      parentRoute: typeof OrgRouteRoute
-    }
     '/$org/maps': {
       id: '/$org/maps'
       path: '/maps'
       fullPath: '/$org/maps'
       preLoaderRoute: typeof OrgMapsRouteImport
+      parentRoute: typeof OrgRouteRoute
+    }
+    '/$org/places': {
+      id: '/$org/places'
+      path: '/places'
+      fullPath: '/$org/places'
+      preLoaderRoute: typeof OrgPlacesRouteImport
       parentRoute: typeof OrgRouteRoute
     }
     '/$org/race': {
@@ -1102,21 +1102,21 @@ interface OrgRouteRouteChildren {
   OrgSafetyRouteRoute: typeof OrgSafetyRouteRouteWithChildren
   OrgTelemetryRouteRoute: typeof OrgTelemetryRouteRouteWithChildren
   OrgAdminRoute: typeof OrgAdminRoute
+  OrgAgroRoute: typeof OrgAgroRoute
   OrgAlertsRoute: typeof OrgAlertsRoute
   OrgAnalysisRoute: typeof OrgAnalysisRoute
   OrgAppsRoute: typeof OrgAppsRoute
-  OrgBuildingsRoute: typeof OrgBuildingsRoute
   OrgDevicesRoute: typeof OrgDevicesRoute
   OrgDronesRoute: typeof OrgDronesRoute
   OrgEnergyRoute: typeof OrgEnergyRoute
   OrgEvRoute: typeof OrgEvRoute
   OrgFacilitiesRoute: typeof OrgFacilitiesRoute
+  OrgIndustryRoute: typeof OrgIndustryRoute
   OrgInventoryRoute: typeof OrgInventoryRoute
-  OrgIrrigationRoute: typeof OrgIrrigationRoute
-  OrgKioskRoute: typeof OrgKioskRoute
+  OrgKiosksRoute: typeof OrgKiosksRoute
   OrgLiveRoute: typeof OrgLiveRoute
-  OrgManufacturingRoute: typeof OrgManufacturingRoute
   OrgMapsRoute: typeof OrgMapsRoute
+  OrgPlacesRoute: typeof OrgPlacesRoute
   OrgRaceRoute: typeof OrgRaceRoute
   OrgReportsRoute: typeof OrgReportsRoute
   OrgSreRoute: typeof OrgSreRoute
@@ -1133,21 +1133,21 @@ const OrgRouteRouteChildren: OrgRouteRouteChildren = {
   OrgSafetyRouteRoute: OrgSafetyRouteRouteWithChildren,
   OrgTelemetryRouteRoute: OrgTelemetryRouteRouteWithChildren,
   OrgAdminRoute: OrgAdminRoute,
+  OrgAgroRoute: OrgAgroRoute,
   OrgAlertsRoute: OrgAlertsRoute,
   OrgAnalysisRoute: OrgAnalysisRoute,
   OrgAppsRoute: OrgAppsRoute,
-  OrgBuildingsRoute: OrgBuildingsRoute,
   OrgDevicesRoute: OrgDevicesRoute,
   OrgDronesRoute: OrgDronesRoute,
   OrgEnergyRoute: OrgEnergyRoute,
   OrgEvRoute: OrgEvRoute,
   OrgFacilitiesRoute: OrgFacilitiesRoute,
+  OrgIndustryRoute: OrgIndustryRoute,
   OrgInventoryRoute: OrgInventoryRoute,
-  OrgIrrigationRoute: OrgIrrigationRoute,
-  OrgKioskRoute: OrgKioskRoute,
+  OrgKiosksRoute: OrgKiosksRoute,
   OrgLiveRoute: OrgLiveRoute,
-  OrgManufacturingRoute: OrgManufacturingRoute,
   OrgMapsRoute: OrgMapsRoute,
+  OrgPlacesRoute: OrgPlacesRoute,
   OrgRaceRoute: OrgRaceRoute,
   OrgReportsRoute: OrgReportsRoute,
   OrgSreRoute: OrgSreRoute,

@@ -55,7 +55,9 @@ describe("native agent releases (D97)", () => {
     expect(j.path).toBe("/api/agents/download/99.0.0/kiozc-agent/linux-arm64");
     expect(j.envelope.manifest).toBe("m");
     expect((await get("/api/agents/release?agent=kiozc-agent&platform=linux/riscv64&channel=beta")).status).toBe(404);
-    expect((await get("/api/agents/release?agent=kiozc-agent&platform=linux/arm64")).status).not.toBe(200); // a beta release isn't stable
+    // a beta release is never offered as stable (a real stable release in the database may still answer)
+    const stable = await get("/api/agents/release?agent=kiozc-agent&platform=linux/arm64");
+    if (stable.status === 200) expect(((await stable.json()) as { version: string }).version).not.toBe("99.0.0");
   });
   test("the download is the hosted file, only when it matches the release's SHA-256", async () => {
     const ok = await get("/api/agents/download/99.0.0/kiozc-agent/linux-arm64");

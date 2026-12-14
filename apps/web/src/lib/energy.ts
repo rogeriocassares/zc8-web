@@ -187,7 +187,7 @@ export async function saveEnergySettings(org: string, body: Partial<EnergySettin
   );
 }
 
-export const ENERGY_TABS = ["overview", "charts", "demand", "sectors", "quality", "cost", "settings"] as const;
+export const ENERGY_TABS = ["overview", "charts", "demand", "sectors", "supply", "quality", "cost", "settings"] as const;
 export type EnergyTab = (typeof ENERGY_TABS)[number];
 
 export const num = (n: number | null | undefined, digits = 0) => (n === null || n === undefined || !Number.isFinite(n) ? "—" : fmtNumber(n, { maximumFractionDigits: digits, minimumFractionDigits: digits }));

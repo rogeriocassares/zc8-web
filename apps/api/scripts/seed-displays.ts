@@ -12,7 +12,7 @@ import { SEED_ORG } from "./seed-identity";
 
 const [org] = await db.select().from(organization).where(eq(organization.slug, SEED_ORG));
 if (!org) throw new Error(`org "${SEED_ORG}" not found -- run scripts/seed-auth.ts first`);
-await db.insert(orgApps).values({ organizationId: org.id, appSlug: "kiosk" }).onConflictDoNothing();
+await db.insert(orgApps).values({ organizationId: org.id, appSlug: "kiosks" }).onConflictDoNothing();
 
 let [pl] = await db.select().from(playlists).where(and(eq(playlists.organizationId, org.id), eq(playlists.name, "Recepção")));
 if (!pl) {

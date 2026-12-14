@@ -74,3 +74,24 @@ describe("NATS: LAST entries and late readings", async () => {
     expect(lateMark({ org: "nope", device, timestamp: "2026-11-01T15:00:00Z" }, "2026-11-19")).toBeNull();
   });
 });
+
+describe("LAST per sensor (D109)", async () => {
+  const { fromState, sensorsFromState } = await import("../src/live/last");
+  test("two meters on one controller keep their own values and times", () => {
+    const state = {
+      timestamp: "2026-12-13T12:05:00Z",
+      records: [
+        { sensor_type: "power_p_total", sensor_id: "AAAA", value_float: 1500 },
+        { sensor_type: "power_p_total", sensor_id: "bbbb", value_float: 900 },
+        { sensor_type: "power_p_total", value_float: 42 },
+      ],
+      times: { "power_p_total@AAAA": "2026-12-13T12:00:00Z", power_p_total: "2026-12-13T11:00:00Z" },
+    };
+    const m = sensorsFromState(state, new Set(["power_p_total"]));
+    expect([...m.keys()]).toEqual(["aaaa", "bbbb"]);
+    expect(m.get("aaaa")!.get("power_p_total")).toEqual({ v: 1500, t: Date.parse("2026-12-13T12:00:00Z") });
+    // written before per-sensor keys: the bare type's time
+    expect(m.get("bbbb")!.get("power_p_total")!.t).toBe(Date.parse("2026-12-13T11:00:00Z"));
+    expect(fromState(state, new Set(["power_p_total"])).get("power_p_total")!.v).toBe(42);
+  });
+});

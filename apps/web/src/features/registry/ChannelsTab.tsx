@@ -12,14 +12,18 @@ interface Props {
   sensors: Sensor[];
   reload: () => Promise<void>;
   setStatus: (s: Status) => void;
+  // D101: inside one device's view -- the channels it reads as bus master
+  deviceId: string;
 }
 
 type FormState = { id: string; deviceId: string; busType: ModbusChannel["bus_type"]; sensorId: string; channel: string; slaveId: string };
 const emptyForm: FormState = { id: "", deviceId: "", busType: "modbus_rs485", sensorId: "", channel: "", slaveId: "" };
 
-export function ChannelsTab({ channels, devices, sensors, reload, setStatus }: Props) {
-  const [form, setForm] = useState<FormState>(emptyForm);
-  const [filter, setFilter] = useState("");
+export function ChannelsTab({ channels: all, devices, sensors, reload, setStatus, deviceId }: Props) {
+  const fresh: FormState = { ...emptyForm, deviceId };
+  const [form, setForm] = useState<FormState>(fresh);
+  const channels = useMemo(() => all.filter((c) => c.device_id === deviceId), [all, deviceId]);
+  const filter = "";
   const bulk = useBulkSelection();
 
   const deviceById = useMemo(() => new Map(devices.map((d) => [d.id, d])), [devices]);
@@ -57,7 +61,7 @@ export function ChannelsTab({ channels, devices, sensors, reload, setStatus }: P
         await registryFetch("/modbus-channels", { method: "POST", body: JSON.stringify(body) });
         setStatus({ message: t("registry.channelCreated"), kind: "ok" });
       }
-      setForm(emptyForm);
+      setForm(fresh);
       await reload();
     } catch (err) {
       setStatus({ message: String((err as Error).message ?? err), kind: "error" });
@@ -87,22 +91,9 @@ export function ChannelsTab({ channels, devices, sensors, reload, setStatus }: P
 
   return (
     <section>
-      <h2 className="mb-3 text-base font-semibold">{t("registry.editChannel")}</h2>
-      <form onSubmit={handleSubmit} className="mb-6 flex flex-col gap-3 rounded-lg border p-4">
+      <h3 className="mb-2 text-sm font-semibold">{t("registry.editChannel")}</h3>
+      <form onSubmit={handleSubmit} className="mb-4 flex flex-col gap-3 rounded-lg border p-3">
         <div className="flex flex-wrap gap-3">
-          <F label={t("registry.busMaster")}>
-            <select
-              required
-              value={form.deviceId}
-              onChange={(e) => setForm((f) => ({ ...f, deviceId: e.target.value, sensorId: "" }))}
-              className="min-w-48 rounded border px-2 py-1.5 text-sm"
-            >
-              <option value="">{t("registry.chooseDevice")}</option>
-              {devices.map((d) => (
-                <option key={d.id} value={d.id}>{d.device_model} · {d.dev_eui ?? d.mac_address ?? d.id.slice(0, 8)}</option>
-              ))}
-            </select>
-          </F>
           <F label={t("registry.busType")}>
             <select value={form.busType} onChange={(e) => setForm((f) => ({ ...f, busType: e.target.value as ModbusChannel["bus_type"] }))} className="rounded border px-2 py-1.5 text-sm">
               <option value="modbus_rs485">modbus_rs485</option>
@@ -128,22 +119,19 @@ export function ChannelsTab({ channels, devices, sensors, reload, setStatus }: P
         </div>
         <div className="flex gap-2">
           <Button type="submit">{form.id ? t("registry.saveChanges") : "Create channel"}</Button>
-          {form.id && <Button type="button" variant="outline" onClick={() => setForm(emptyForm)}>{t("registry.cancelEdit")}</Button>}
+          {form.id && <Button type="button" variant="outline" onClick={() => setForm(fresh)}>{t("registry.cancelEdit")}</Button>}
         </div>
       </form>
 
-      <h2 className="mb-3 text-base font-semibold">{t("registry.existingChannels")}</h2>
       <div className="mb-3 flex items-center gap-3">
-        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("registry.channelFilter")} className="w-96 rounded border px-2 py-1.5 text-sm" />
         <Button variant="outline" size="sm" disabled={bulk.selected.size === 0} onClick={handleBulkDelete} className="text-red-600">{t("registry.deleteSelected")}</Button>
         {bulk.selected.size > 0 && <span className="text-xs text-muted-foreground">{bulk.selected.size} selected</span>}
       </div>
-      <div className="max-h-96 overflow-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-lg border">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-background">
             <tr className="border-b text-left text-xs uppercase text-muted-foreground">
               <th className="p-2"><input type="checkbox" onChange={(e) => bulk.selectAll(filtered.map((c) => c.id), e.target.checked)} /></th>
-              <th className="p-2">{t("registry.device")}</th>
               <th className="p-2">{t("registry.bus")}</th>
               <th className="p-2">{t("registry.sensor")}</th>
               <th className="p-2">{t("registry.channel")}</th>
@@ -153,12 +141,10 @@ export function ChannelsTab({ channels, devices, sensors, reload, setStatus }: P
           </thead>
           <tbody>
             {filtered.map((c) => {
-              const device = deviceById.get(c.device_id);
               const sensor = sensorById.get(c.sensor_id);
               return (
                 <tr key={c.id} className="border-b hover:bg-muted/40">
                   <td className="p-2"><input type="checkbox" checked={bulk.selected.has(c.id)} onChange={(e) => bulk.toggle(c.id, e.target.checked)} /></td>
-                  <td className="p-2">{device ? device.device_model : <span className="text-muted-foreground">?</span>}</td>
                   <td className="p-2">{c.bus_type}</td>
                   <td className="p-2">{sensor ? (sensor.sensor_name || sensor.sensor_type) : <span className="text-muted-foreground">?</span>}</td>
                   <td className="p-2">{c.modbus_channel}</td>

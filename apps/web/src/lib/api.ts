@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { SensorReadings, SensorsResponse, SensorType } from "@zc8/types";
 import { API_URL } from "@/lib/host";
+import { writeHappened } from "@/lib/query-client";
 
 // Single SPA now -- no more Server/Client Component split, so no more
 // API_INTERNAL_URL (that was only ever for server-side fetches reaching the
@@ -12,8 +13,16 @@ export { API_URL };
 // Every call to apps/api goes through this: credentials "include" sends the Better Auth session
 // cookie cross-origin (web and API are different hosts), which the API's data routes now require
 // (apps/api/src/access/guard.ts). A plain fetch() would arrive anonymous and get 401/404.
-export function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(input, { ...init, credentials: "include" });
+// A successful write (POST/PUT/PATCH/DELETE) refreshes what's on screen (lib/query-client.ts), except calls that only
+// read through a POST: the data lake's SQL, exports, or any call made with `readOnly: true` (a query must never be a
+// "write", or refreshing would re-run it forever).
+const READ_POSTS = [/\/lake\/sql$/, /\/export(\?|$)/];
+export async function apiFetch(input: string, init: RequestInit & { readOnly?: boolean } = {}): Promise<Response> {
+  const { readOnly, ...rest } = init;
+  const res = await fetch(input, { ...rest, credentials: "include" });
+  const method = (rest.method ?? "GET").toUpperCase();
+  if (res.ok && !readOnly && method !== "GET" && method !== "HEAD" && !READ_POSTS.some((r) => r.test(input.split("#")[0]!))) writeHappened();
+  return res;
 }
 
 async function fetchJson<T>(path: string): Promise<T> {

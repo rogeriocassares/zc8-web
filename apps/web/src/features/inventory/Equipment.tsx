@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoveRight, Plus, Truck, Wrench } from "lucide-react";
+import { Monitor, MoveRight, Plus, Truck, Wrench } from "lucide-react";
+import { ComputerSheet } from "@/features/places/Software";
+import { computersQuery } from "@/lib/places";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { registryFetch } from "@/features/registry/api";
 import { whCall, type Overview, type PlaceNode } from "@/lib/inventory";
 import { fmtDateTime, t } from "@/i18n";
 import { input } from "./ItemForm";
-import { placeOptions } from "./Locations";
+import { PointsIn } from "@/features/registry/Points";
 
 // D93/D94: equipment -- a hydrometer, a tank, a pump, a vehicle: a thing you own that doesn't send data itself. Created
 // here (registerEquipment; the database gives each its inventory item and placement history); it stands in a place
-// (Smart Buildings), at a measurement point or in other equipment, and devices are installed on it. Mobile equipment
+// (Places), at a measurement point or in other equipment, and devices are installed on it. Mobile equipment
 // (a vehicle) is wherever the GPS of its installed device says.
 
 // Every place and every piece of equipment, as "Campus › Bloco H › Tank 2" labels.
@@ -20,8 +22,8 @@ function whereOptions(ov: Overview, except?: string) {
   const byId = new Map(all.map((p) => [p.id, p]));
   return all
     .filter((p) => p.id !== except && !p.ancestors.includes(except ?? "-"))
-    .map((p) => ({ id: p.id, label: [...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › "), equipment: p.category === "equipment" }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .map((p) => ({ id: p.id, label: `${p.code ? `${p.code} · ` : ""}${[...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › ")}`, equipment: p.category === "equipment" }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 }
 
 export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
@@ -29,6 +31,11 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
   const [moving, setMoving] = useState<PlaceNode | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const canAdd = ov.orgAdmin || ov.editTeams.length > 0;
+  // D107: a lab PC is equipment of type "computer"; its PC details (software, agent) open from here too
+  const hasPcs = ov.equipment.some((a) => a.kind === "computer");
+  const pcs = useQuery({ ...computersQuery(org), enabled: hasPcs });
+  const [pcOf, setPcOf] = useState<string | null>(null);
+  const pc = pcOf ? pcs.data?.find((c) => c.assetId === pcOf) : undefined;
   const labels = new Map(whereOptions(ov).map((o) => [o.id, o.label]));
   return (
     <section className="rounded-2xl border bg-card p-3 shadow-xs">
@@ -54,6 +61,11 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
               {a.kind && <span className="text-xs text-muted-foreground">{a.kind}</span>}
               {a.mobile && <span className="rounded-full bg-accent px-2 text-xs">{t("inventory.equipment.mobileBadge")}</span>}
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{a.parentId ? labels.get(a.parentId) : t("inventory.equipment.nowhere")}</span>
+              {a.kind === "computer" && pcs.data?.some((c) => c.assetId === a.id) && (
+                <Button size="xs" variant="outline" onClick={() => setPcOf(a.id)}>
+                  <Monitor className="size-3.5" /> {t("inventory.equipment.computer")}
+                </Button>
+              )}
               {canAdd && (
                 <Button size="xs" variant="outline" onClick={() => setMoving(a)}>
                   <MoveRight className="size-3.5" /> {t("inventory.equipment.move")}
@@ -64,6 +76,7 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
         </ul>
       )}
       {adding && <NewEquipment org={org} ov={ov} onClose={() => setAdding(false)} onDone={(m) => (setAdding(false), setMsg(m))} />}
+      {pc && <ComputerSheet org={org} roomName={pc.spaceId ? (labels.get(pc.spaceId) ?? null) : null} id={pc.id} others={[]} onClose={() => setPcOf(null)} />}
       {moving && <MoveEquipment org={org} ov={ov} equipment={moving} onClose={() => setMoving(null)} onDone={(m) => (setMoving(null), setMsg(m))} />}
     </section>
   );
@@ -217,6 +230,10 @@ function MoveEquipment({ org, ov, equipment, onClose, onDone }: { org: string; o
             <Button type="submit">{t("inventory.equipment.move")}</Button>
           </div>
         </form>
+        <div className="px-4 pt-4">
+          {/* D101: the measurement points on this equipment (a panel's circuits...) */}
+          <PointsIn parentId={equipment.id} canEdit />
+        </div>
         <div className="px-4 pt-4 pb-6">
           <h3 className="mb-1 text-sm font-semibold">{t("inventory.equipment.history")}</h3>
           <ul className="divide-y text-sm">

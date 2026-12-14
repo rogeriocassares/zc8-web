@@ -54,6 +54,14 @@ export function WebRtcFeed({ play, name }: { play: string; name: string }) {
         v.load();
       }
     };
+    // Attach a WebRTC stream and start it. iOS Safari doesn't always autoplay a stream attached after a network
+    // round-trip, so play() is called each time (muted + playsInline allow it without a tap).
+    const attach = (stream: MediaStream) => {
+      const v = video.current;
+      if (!v) return;
+      if (v.srcObject !== stream) v.srcObject = stream;
+      void v.play().catch(() => {});
+    };
     const startHls = (info: PlayInfo) => {
       const v = video.current;
       if (!v || !info.hls) {
@@ -100,20 +108,31 @@ export function WebRtcFeed({ play, name }: { play: string; name: string }) {
       };
       pc.addTransceiver("video", { direction: "recvonly" });
       pc.addTransceiver("audio", { direction: "recvonly" });
+      // Safari may hand over tracks without their stream (e.streams empty): collect the tracks into one stream.
+      const stream = new MediaStream();
       pc.ontrack = (e) => {
-        const v = video.current;
-        if (settled && v && e.streams[0] && v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
-        else if (e.streams[0]) (pc as RTCPeerConnection & { _stream?: MediaStream })._stream = e.streams[0];
+        const src = e.streams[0]?.getTracks() ?? [e.track];
+        for (const tr of src) if (!stream.getTracks().includes(tr)) stream.addTrack(tr);
+        if (settled && !stopped) attach(stream);
       };
       pc.onconnectionstatechange = () => {
         const st = pc.connectionState;
         if (st === "connected" && !settled) {
-          const v = video.current;
-          const stream = (pc as RTCPeerConnection & { _stream?: MediaStream })._stream;
           stopHls();
-          if (v && stream) v.srcObject = stream;
+          if (stream.getTracks().length) attach(stream);
           setMode("webrtc");
           done("connected");
+          // Connected but no picture (a codec the browser can't decode over WebRTC, a stalled iOS decoder): after 5 s
+          // without a frame, play HLS instead -- iPhones play it natively.
+          later(() => {
+            const v = video.current;
+            if (v && (v.srcObject === stream || !v.srcObject) && v.readyState < 2) {
+              v.srcObject = null;
+              pc.close();
+              pcs.delete(pc);
+              startHls(info);
+            }
+          }, 5_000);
         } else if ((st === "failed" || st === "disconnected") && settled && !stopped) {
           // A running stream dropped: start over (new token, new session).
           setMode("connecting");

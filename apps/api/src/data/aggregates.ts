@@ -41,15 +41,19 @@ export async function counterByDay(
   to: string,
   now = Date.now(),
   fresh = false,
+  bySensor = false, // keyed by sensor id instead of device id (D109)
 ): Promise<Map<string, Map<string, number>>> {
   const out = new Map<string, Map<string, number>>();
   if (!deviceIds.length) return out;
   const start = dayStartMs(addDays(from, -1));
   const end = Math.min(now, dayStartMs(addDays(to, 1)));
   const firstCounted = dayStartMs(from);
-  const rows = await queryBuckets(orgSlug, { deviceIds, sensorTypes: [sensorType], start, end, bucketSec: 3600, originMs: LOCAL_ORIGIN, fresh });
+  const rows = await queryBuckets(orgSlug, { deviceIds, sensorTypes: [sensorType], start, end, bucketSec: 3600, originMs: LOCAL_ORIGIN, fresh, bySensor });
   const byDevice = new Map<string, typeof rows>();
-  for (const r of rows) byDevice.set(r.deviceId, [...(byDevice.get(r.deviceId) ?? []), r]);
+  for (const r of rows) {
+    const k = bySensor ? r.sensorId! : r.deviceId;
+    byDevice.set(k, [...(byDevice.get(k) ?? []), r]);
+  }
   for (const [dev, list] of byDevice) out.set(dev, increasesByDay(list, firstCounted));
   return out;
 }
@@ -71,13 +75,14 @@ export function increasesByDay(buckets: { t: number; min: number; max: number }[
 }
 
 // Average per fixed interval (e.g. 900 s = the utility's 15-minute demand window), per device.
-export async function intervalAverages(orgSlug: string, deviceIds: string[], sensorType: string, start: number, end: number, bucketSec: number, fresh = false) {
+export async function intervalAverages(orgSlug: string, deviceIds: string[], sensorType: string, start: number, end: number, bucketSec: number, fresh = false, bySensor = false) {
   const out = new Map<string, Map<number, number>>();
-  const rows = await queryBuckets(orgSlug, { deviceIds, sensorTypes: [sensorType], start, end, bucketSec, originMs: LOCAL_ORIGIN, fresh });
+  const rows = await queryBuckets(orgSlug, { deviceIds, sensorTypes: [sensorType], start, end, bucketSec, originMs: LOCAL_ORIGIN, fresh, bySensor });
   for (const r of rows) {
-    const m = out.get(r.deviceId) ?? new Map<number, number>();
+    const k = bySensor ? r.sensorId! : r.deviceId;
+    const m = out.get(k) ?? new Map<number, number>();
     m.set(r.t, r.avg);
-    out.set(r.deviceId, m);
+    out.set(k, m);
   }
   return out;
 }

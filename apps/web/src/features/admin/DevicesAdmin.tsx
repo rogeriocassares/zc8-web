@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { DATA_CLASS_CODES } from "@zc8/types";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import type { Provisioning } from "./use-provisioning";
+import type { MeterMqtt, Provisioning } from "./use-provisioning";
 import {
   adminCall,
   modelSensorsQuery,
@@ -70,6 +70,24 @@ export function ProvisioningBanner({ p }: { p: Provisioning }) {
         <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
           <p className="mb-1 font-medium">{t("prov.tokenOnce", { device: p.token.device })}</p>
           <code className="block break-all rounded bg-background p-2 text-xs">{p.token.token}</code>
+          {p.token.mqtt && (
+            <div className="mt-2 space-y-1">
+              <p className="text-xs text-muted-foreground">{t("prov.mqttMeter")}</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+                <dt className="text-muted-foreground">{t("prov.mqttBroker")}</dt>
+                <dd className="break-all font-mono">{p.token.mqtt.url}</dd>
+                <dt className="text-muted-foreground">{t("prov.mqttClientId")}</dt>
+                <dd className="break-all font-mono">{p.token.mqtt.clientId ?? t("prov.mqttNoSerial")}</dd>
+                <dt className="text-muted-foreground">{t("prov.mqttUser")}</dt>
+                <dd className="break-all font-mono">{p.token.mqtt.username}</dd>
+                <dt className="text-muted-foreground">{t("prov.mqttPassword")}</dt>
+                <dd>{t("prov.mqttPasswordIsToken")}</dd>
+                <dt className="text-muted-foreground">{t("prov.mqttTopic")}</dt>
+                <dd className="break-all font-mono">{p.token.mqtt.topic}</dd>
+              </dl>
+              {!p.token.mqtt.commandTopic && <p className="text-xs text-amber-700 dark:text-amber-400">{t("prov.mqttSerialNeeded")}</p>}
+            </div>
+          )}
           <div className="mt-2 flex gap-2">
             <Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(p.token!.token)}>{t("common.copy")}</Button>
             <Button size="sm" variant="ghost" onClick={() => p.setToken(null)}>{t("common.close")}</Button>
@@ -133,8 +151,8 @@ export function ProvisioningCells({ p, id }: { p: Provisioning; id: string }) {
             onClick={() => {
               if (d.credential === "active" && !confirm(t("prov.rotateConfirm"))) return;
               p.run.mutate(async () => {
-                const res = (await adminCall("POST", `${p.base}/${d.id}/credential`)) as { token: string };
-                p.setToken({ device: deviceLabel(d), token: res.token });
+                const res = (await adminCall("POST", `${p.base}/${d.id}/credential`)) as { token: string; mqtt?: MeterMqtt };
+                p.setToken({ device: deviceLabel(d), token: res.token, mqtt: res.mqtt });
               });
             }}
           >

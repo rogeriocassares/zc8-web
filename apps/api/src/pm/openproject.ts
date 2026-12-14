@@ -79,7 +79,7 @@ export function linksIn(...texts: string[]): { kind: LinkKind; id: string }[] {
   const seen = new Map<string, { kind: LinkKind; id: string }>();
   for (const t of texts)
     for (const m of t.matchAll(LINK_RE)) {
-      // A Smart Buildings place is an asset (buildings.place_details.asset_id).
+      // A Places place is an asset (buildings.place_details.asset_id).
       const kind = (m[1]!.toLowerCase() === "space" ? "asset" : m[1]!.toLowerCase()) as LinkKind;
       seen.set(`${kind}:${m[2]!.toLowerCase()}`, { kind, id: m[2]!.toLowerCase() });
     }

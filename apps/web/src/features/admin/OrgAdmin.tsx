@@ -416,7 +416,7 @@ function PlanTab({ data, org }: { data: OrgAdminData; org: string }) {
     [t("admin.tabs.members"), data.usage.members, data.plan.maxMembers],
     [t("devices.tabs.devices"), data.usage.devices, data.plan.maxDevices],
     [t("devices.tabs.groups"), data.usage.deviceGroups, data.plan.maxDeviceGroups],
-    [t("apps.kiosk"), data.usage.players, data.plan.maxPlayers],
+    [t("apps.kiosks"), data.usage.players, data.plan.maxPlayers],
   ];
   return (
     <Section title={`${t("admin.plan")} ${data.plan.code}`}>

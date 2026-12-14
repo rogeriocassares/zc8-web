@@ -18,7 +18,7 @@ um processo de enviar e-mail.
 
 | Onde | Quem | O quê |
 | --- | --- | --- |
-| `/admin` › **Configurações** | administradores da plataforma | URL pública, SMTP, chave de mapas padrão, endereços e chaves do NATS, URL do Prometheus, DJI Pilot 2, URL do OCPP, servidores TURN/ICE, cobrança |
+| `/admin` › **Configurações** | administradores da plataforma | URL pública e seus apelidos (outros endereços da mesma plataforma -- ex.: um IP da rede local -- cujos navegadores são confiáveis; uma instalação em endereço privado já confia em qualquer origem da rede local, D99), SMTP, chave de mapas padrão, endereços e chaves do NATS, URL do Prometheus, DJI Pilot 2, URL do OCPP, servidores TURN/ICE, cobrança |
 | `/{org}/admin` › **Login e chaves** | proprietários/administradores da organização | o login próprio da organização (Microsoft Entra ID / Google / OIDC), login por senha ligado ou não, SSO obrigatório, entrada automática por domínio de e-mail, sua própria chave de mapas |
 | `/{org}/admin` › **Integrações** | proprietários/administradores da organização | o InfluxDB da organização (leitura/escrita), MQTT, webhooks, network servers LoRaWAN (ChirpStack, ThingPark), gateways de vídeo |
 

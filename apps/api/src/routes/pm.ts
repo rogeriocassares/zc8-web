@@ -1,6 +1,6 @@
 // OpenProject integration (DECISIONS.md D63): an org connects its OpenProject instance (host + API
 // token, like a ChirpStack server); zc8 mirrors its projects and work packages (src/pm/sync.ts) and
-// shows, on devices, assets, sensors, spaces and warehouse items, the work linked to them. zc8 never
+// shows, on devices, assets, sensors, spaces and inventory items, the work linked to them. zc8 never
 // keeps tasks of its own: "New task" creates the work package IN OpenProject, with the zc8 link
 // token in its description, and the mirror brings it back.
 //

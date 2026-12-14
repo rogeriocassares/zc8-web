@@ -3,21 +3,23 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Building, Box, MapPin, Pencil, Plus, Rows3, Trash2, Warehouse as WarehouseIcon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { COST_CURRENCIES } from "@zc8/types";
 import { LOCATION_KINDS, whCall, type Location, type LocationKind, type Overview, type PlaceNode } from "@/lib/inventory";
 import { t } from "@/i18n";
 import { input } from "./ItemForm";
 
 const KIND_ICON: Record<LocationKind, LucideIcon> = { cabinet: WarehouseIcon, shelf: Rows3, bin: Box, other: MapPin };
 
-// D93: the place tree (Smart Buildings) as "Campus › Bloco H › Room 12" labels, depth-first.
-export function placeOptions(places: PlaceNode[]) {
+// D93: the place tree (Places) as "Campus › Bloco H › Room 12" labels, depth-first.
+function placeOptions(places: PlaceNode[]) {
   const byId = new Map(places.map((p) => [p.id, p]));
-  const label = (p: PlaceNode) => [...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › ");
+  // D105: the code first, so a place is found by code in the list
+  const label = (p: PlaceNode) => `${p.code ? `${p.code} · ` : ""}${[...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › ")}`;
   return places.map((p) => ({ id: p.id, label: label(p) })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 // Storage (D93): cabinets, shelves and bins, each inside a place; a bin can sit on a shelf. Org storage is edited by
-// owners/admins; a team's own by its leads. Places themselves are Smart Buildings'.
+// owners/admins; a team's own by its leads. Places themselves are Places'.
 export function Locations({ org, ov }: { org: string; ov: Overview }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState<{ parentId: string | null; loc: Location | null } | null>(null);
@@ -193,12 +195,13 @@ export function Settings({ org, ov }: { org: string; ov: Overview }) {
   const [digits, setDigits] = useState(ov.settings.codeDigits);
   const [next, setNext] = useState(ov.settings.nextSeq);
   const [numbering, setNumbering] = useState(ov.settings.numbering);
+  const [currency, setCurrency] = useState(ov.settings.currency);
   const [msg, setMsg] = useState<string | null>(null);
   const example = `${prefix}${String(next).padStart(digits, "0")}`;
   async function save() {
     setMsg(null);
     try {
-      await whCall(org, "PUT", "/settings", { codePrefix: prefix, codeDigits: digits, nextSeq: next, numbering });
+      await whCall(org, "PUT", "/settings", { codePrefix: prefix, codeDigits: digits, nextSeq: next, numbering, currency });
       await qc.invalidateQueries({ queryKey: ["inventory", org] });
       setMsg(t("inventory.settings.saved"));
     } catch (err) {
@@ -247,6 +250,18 @@ export function Settings({ org, ov }: { org: string; ov: Overview }) {
         {numbering === "auto" && <p className="text-sm">
           {t("inventory.settings.example")} <span className="rounded bg-muted px-2 py-0.5 font-mono">{example}</span>
         </p>}
+        {/* D98: the currency of items' costs and documents' amounts */}
+        <label className="grid gap-1 text-sm">
+          <span className="text-xs text-muted-foreground">{t("inventory.settings.currency")}</span>
+          <select className={`${input} w-56`} value={currency} onChange={(e) => setCurrency(e.target.value as typeof currency)}>
+            {COST_CURRENCIES.map((c) => (
+              <option key={c} value={c}>
+                {t(`inventory.cost.cur.${c}`)}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-muted-foreground">{t("inventory.settings.currencyDesc")}</span>
+        </label>
         {msg && <p className="text-sm text-muted-foreground">{msg}</p>}
         <div className="flex justify-end">
           <Button type="submit">{t("inventory.save")}</Button>

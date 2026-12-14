@@ -4,7 +4,8 @@ import { appViewQuery } from "@/lib/app-view";
 import { TeamViewBar } from "@/components/TeamViewBar";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, ChartColumn, ChartLine, DollarSign, Gauge, LayoutDashboard, Settings, Zap } from "lucide-react";
+import { Building2, ChartColumn, ChartLine, DollarSign, Gauge, LayoutDashboard, Network, Settings, Zap } from "lucide-react";
+import { SupplyView } from "@/features/registry/Supply";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { meContextQuery } from "@/lib/me-context";
@@ -38,6 +39,7 @@ const TAB_ICON: Record<EnergyTab, LucideIcon> = {
   charts: ChartLine,
   demand: Gauge,
   sectors: Building2,
+  supply: Network,
   quality: Zap,
   cost: DollarSign,
   settings: Settings,
@@ -98,8 +100,10 @@ export function EnergyCenter({ org, tab: wanted }: { org: string; tab?: EnergyTa
         })}
       </nav>
 
-      {!data && <PartState parts={[parts.live]} height="h-64" />}
-      {data && data.meters.length === 0 && (
+      {/* D108: the supply tree -- shown even before meters exist, so it can be wired first */}
+      {tab === "supply" && <SupplyView utility="energy" />}
+      {tab !== "supply" && !data && <PartState parts={[parts.live]} height="h-64" />}
+      {tab !== "supply" && data && data.meters.length === 0 && (
         <div className="rounded-xl border border-dashed bg-card p-6 text-sm text-muted-foreground">{team ? t("teamSlice.empty") : t("energy.noMeters")}</div>
       )}
       {data && data.meters.length > 0 && (

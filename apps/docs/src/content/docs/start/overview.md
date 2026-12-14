@@ -6,7 +6,7 @@ description: The pieces of zc8 and how data flows through them.
 zc8 is a multi-tenant IoT platform. An **organization** (a campus, a company) owns devices, assets and
 apps; **teams** inside it get access to parts of it. Devices send data over LoRaWAN, MQTT, HTTP, NATS or
 OCPP (EV chargers); zc8 decodes it once, stores it, and shows it live and as history in apps such as
-Maps, Energy & Water, Smart Buildings, TVs, Drones and Kiosk. Every app is described in [Apps](/docs/apps/overview/).
+Maps, Energy & Water, Places, TVs, Drones and Kiosk. Every app is described in [Apps](/docs/apps/overview/).
 
 ## The pieces
 

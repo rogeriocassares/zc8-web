@@ -1,23 +1,25 @@
-// Warehouse API (DECISIONS.md D39) -- an org app; each team keeps its own stock, the org its shared one.
+// Inventory API (DECISIONS.md D39, renamed from Warehouse in D81) -- an org app; each team keeps its own stock, the org its shared one.
 //
-//   GET    /api/orgs/:org/warehouse                  settings, rights, teams, locations, counts (?team= slice)
-//   GET    /api/orgs/:org/warehouse/items            ?q&status&team&location&overdue  (max 500)
-//   GET    /api/orgs/:org/warehouse/items/:id        the item + its history
-//   GET    /api/orgs/:org/warehouse/lookup?code=     a scanned QR / RFID EPC / inventory number / serial -> items
-//   POST   /api/orgs/:org/warehouse/items            create (code generated from settings when omitted)
-//   PATCH  /api/orgs/:org/warehouse/items/:id
-//   DELETE /api/orgs/:org/warehouse/items/:id
-//   POST   /api/orgs/:org/warehouse/items/:id/actions { kind, locationId?, holderUserId?, holderName?, dueAt?, assetId?, note? }
-//   POST/PATCH/DELETE /api/orgs/:org/warehouse/locations[/:id]
-//   PUT    /api/orgs/:org/warehouse/settings         { codePrefix, codeDigits, nextSeq }   (org owners/admins)
-//   GET    /api/orgs/:org/warehouse/people|devices|assets   pickers
-//   GET    /api/warehouse/resolve/:id                the /w/{id} QR link: which org the item is in, if the
+//   GET    /api/orgs/:org/inventory                  settings, rights, teams, locations, counts (?team= slice)
+//   GET    /api/orgs/:org/inventory/items            ?q&status&team&location&overdue  (max 500)
+//   GET    /api/orgs/:org/inventory/items/:id        the item + its history
+//   GET    /api/orgs/:org/inventory/lookup?code=     a scanned QR / RFID EPC / inventory number / serial -> items
+//   POST   /api/orgs/:org/inventory/items            create (code generated from settings when omitted)
+//   PATCH  /api/orgs/:org/inventory/items/:id
+//   DELETE /api/orgs/:org/inventory/items/:id
+//   POST   /api/orgs/:org/inventory/items/:id/actions { kind, locationId?, holderUserId?, holderName?, dueAt?, assetId?, note? }
+//   POST/PATCH/DELETE /api/orgs/:org/inventory/locations[/:id]
+//   PUT    /api/orgs/:org/inventory/settings         { codePrefix, codeDigits, nextSeq, numbering?, currency? }   (org owners/admins)
+//   Costs, installation costs, reports and documents (D98): src/routes/inventory-costs.ts
+//   GET    /api/orgs/:org/inventory/people|devices|assets   pickers
+//   GET    /api/inventory/resolve/:id                the /w/{id} QR link: which org the item is in, if the
 //                                                     signed-in user may see it
 //
 // Rights (src/access/team-rights.ts, D35): org owners/admins see and edit everything. Others see their
 // teams' items and the org's shared stock (team_id null); team leads edit their team's items; any
 // member may check out / return / move / audit the items they see. Org stock is edited by owners/admins.
 import { oneOf } from "../lib/one-of";
+import { COST_CURRENCIES } from "@zc8/types";
 import { placeFailure, registerEquipment } from "../places/register";
 import { Elysia, t } from "elysia";
 import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
@@ -30,9 +32,9 @@ import { isDenied, resolveAccess } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
 
 type Set = { status?: number | string };
-type Ctx = { orgId: string; orgSlug: string; userId: string; rights: TeamRights; slice: string[] | null };
+export type Ctx = { orgId: string; orgSlug: string; userId: string; rights: TeamRights; slice: string[] | null };
 
-async function access(request: Request, set: Set, org: string, teamSlug?: string): Promise<Ctx | { error: string }> {
+export async function access(request: Request, set: Set, org: string, teamSlug?: string): Promise<Ctx | { error: string }> {
   const a = await resolveAccess(request, ["inventory"], { orgParam: "org" }, { org });
   if (isDenied(a)) {
     set.status = a.status;
@@ -40,7 +42,7 @@ async function access(request: Request, set: Set, org: string, teamSlug?: string
   }
   if (a.kind !== "user") {
     set.status = 400;
-    return { error: "the warehouse is per user" };
+    return { error: "the inventory is per user" };
   }
   const rights = await teamRights(a);
   let slice: string[] | null = null;
@@ -56,20 +58,20 @@ async function access(request: Request, set: Set, org: string, teamSlug?: string
 }
 
 // Which items this caller sees: a ?team= slice, or everything (admins), or their teams + org stock.
-function visible(ctx: Ctx): SQL | undefined {
+export function visible(ctx: Ctx): SQL | undefined {
   if (ctx.slice) return inArray(items.teamId, ctx.slice);
   if (ctx.rights.orgAdmin) return undefined;
   const mine = [...ctx.rights.member];
   return mine.length ? or(isNull(items.teamId), inArray(items.teamId, mine)) : isNull(items.teamId);
 }
-const canSee = (ctx: Ctx, teamId: string | null) => ctx.rights.orgAdmin || teamId === null || ctx.rights.member.has(teamId);
-const canEdit = (ctx: Ctx, teamId: string | null) => canEditTeamRow(ctx.rights, teamId);
+export const canSee = (ctx: Ctx, teamId: string | null) => ctx.rights.orgAdmin || teamId === null || ctx.rights.member.has(teamId);
+export const canEdit = (ctx: Ctx, teamId: string | null) => canEditTeamRow(ctx.rights, teamId);
 
 // ------------------------------------------------------------------ normalizers
 export const normEpc = (s: string) => s.replace(/[\s:-]/g, "").toUpperCase();
 const EPC = /^[0-9A-F]{8,64}$/;
 const HEX32 = /^[0-9a-f]{32}$/i;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const dashed = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`.toLowerCase();
 
 // What a scanned string names: an item id (QR: ".../w/{32 hex}", a bare 32-hex or dashed uuid), else
@@ -107,6 +109,15 @@ const itemCols = {
   assetId: items.assetId,
   acquiredAt: items.acquiredAt,
   value: items.value,
+  // D98: the cost as bought (PUT .../items/:id/cost sets these and value)
+  costCurrency: items.costCurrency,
+  unitPrice: items.unitPrice,
+  shipping: items.shipping,
+  taxLines: items.taxLines,
+  taxes: items.taxes,
+  fxRate: items.fxRate,
+  fxSource: items.fxSource,
+  fxDate: items.fxDate,
   notes: items.notes,
   createdAt: items.createdAt,
   updatedAt: items.updatedAt,
@@ -265,7 +276,6 @@ const itemFields = {
   locationId: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])),
   deviceId: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])),
   acquiredAt: t.Optional(t.Union([t.String({ format: "date" }), t.Null()])),
-  value: t.Optional(t.Union([t.Number({ minimum: 0 }), t.Null()])),
   notes: t.Optional(t.Union([t.String({ maxLength: 4000 }), t.Null()])),
 };
 type ItemBody = { [K in keyof typeof itemFields]?: unknown };
@@ -283,7 +293,6 @@ function cleanItem(b: ItemBody): { ok: Partial<Item> } | { error: string } {
     if (!EPC.test(e)) return { error: "the RFID EPC must be 8 to 64 hex digits" };
     out.rfidEpc = e;
   }
-  if (out.value !== undefined && out.value !== null) out.value = String(out.value);
   return { ok: out as Partial<Item> };
 }
 
@@ -296,10 +305,10 @@ const conflictMsg = (err: unknown) => {
 };
 
 // ------------------------------------------------------------------ routes
-// D93: a top-level storage spot sits in a place (Smart Buildings); a nested one (a bin on a shelf) inherits its parent's.
+// D93: a top-level storage spot sits in a place (Places); a nested one (a bin on a shelf) inherits its parent's.
 async function storagePlaceProblem(orgId: string, parentId: string | null | undefined, placeId: string | null | undefined): Promise<string | null> {
   if (parentId) return placeId ? "a storage spot inside another inherits its place: send parentId or placeId, not both" : null;
-  if (!placeId) return "pick the place (Smart Buildings: building, floor, room...) this storage is in";
+  if (!placeId) return "pick the place (Places: building, floor, room...) this storage is in";
   const [p] = await db.select({ category: assets.category }).from(assets).where(and(eq(assets.organization_id, orgId), eq(assets.id, placeId)));
   if (!p) return "that place isn't part of this organization";
   if (p.category !== "place") return "storage goes in a place (a building, floor, room or area), not in equipment";
@@ -316,9 +325,9 @@ export const inventoryRoutes = new Elysia()
       // team names are Better Auth rows (auth.team): owner pool, filtered to this org
       const teams = await ownerDb.select({ id: projects.id, slug: projects.slug, name: team.name }).from(projects).innerJoin(team, eq(team.id, projects.id)).where(eq(projects.organizationId, ctx.orgId)).orderBy(asc(team.name));
       const locs = await db.select().from(locations).where(eq(locations.organizationId, ctx.orgId)).orderBy(asc(locations.name));
-      // D93: the place tree (Smart Buildings) for storage and asset pickers, and the org's equipment
+      // D93: the place tree (Places) for storage and asset pickers, and the org's equipment
       const tree = await db
-        .select({ id: assets.id, name: assets.asset_name, kind: assets.asset_type, category: assets.category, parentId: assets.parent_asset_id, ancestors: assets.ancestors, mobile: assets.mobile, teamId: assets.team_id })
+        .select({ id: assets.id, name: assets.asset_name, code: assets.code, kind: assets.asset_type, category: assets.category, parentId: assets.parent_asset_id, ancestors: assets.ancestors, mobile: assets.mobile, teamId: assets.team_id })
         .from(assets)
         .where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.category, ["place", "equipment"])))
         .orderBy(asc(assets.asset_name));
@@ -330,7 +339,7 @@ export const inventoryRoutes = new Elysia()
         .groupBy(items.status);
       const r = ctx.rights;
       return {
-        settings: { codePrefix: s?.codePrefix ?? "", codeDigits: s?.codeDigits ?? 6, nextSeq: s?.nextSeq ?? 1, numbering: s?.numbering ?? "auto" },
+        settings: { codePrefix: s?.codePrefix ?? "", codeDigits: s?.codeDigits ?? 6, nextSeq: s?.nextSeq ?? 1, numbering: s?.numbering ?? "auto", currency: s?.currency ?? "BRL" },
         orgAdmin: r.orgAdmin,
         // teams this user may create items for (null = org stock: admins only)
         editTeams: teams.filter((tm) => r.orgAdmin || r.lead.has(tm.id)).map((tm) => tm.id),
@@ -604,16 +613,11 @@ export const inventoryRoutes = new Elysia()
         set.status = 400;
         return { error: bad };
       }
-      // D86: a device's item is installed by installing its device -- the database moves the device, closes and
-      // opens its installation and updates this item (status, asset, movement) in one step.
+      // D100: a device's item is installed by installing its device, in one place only (PUT
+      // /api/registry/v0.1/devices/:id/installation: who, why, measurement point); the database then updates this item.
       if (row.deviceId && (body.kind === "install" || (body.kind === "return" && row.status === "installed"))) {
-        const assetId = body.kind === "install" ? (res.patch.assetId ?? null) : null;
-        await db.transaction(async (tx) => {
-          await tx.execute(sql`select set_config('zc8.install_by', ${ctx.userId}, true), set_config('zc8.install_note', ${body.note?.trim() || ""}, true)`);
-          await tx.update(devices).set({ asset_id: assetId, updated_at: new Date() }).where(and(eq(devices.id, row.deviceId!), eq(devices.organization_id, ctx.orgId)));
-        });
-        const [it] = await db.select().from(items).where(eq(items.id, row.id));
-        return { item: (await decorate(ctx, [it!]))[0] };
+        set.status = 400;
+        return { error: "a device is installed, moved or removed with its installation (PUT /api/registry/v0.1/devices/:id/installation)" };
       }
       if (res.patch.holderUserId && res.patch.holderUserId !== ctx.userId) {
         const [m] = await ownerDb.select({ id: member.id }).from(member).where(and(eq(member.organizationId, ctx.orgId), eq(member.userId, res.patch.holderUserId)));
@@ -681,7 +685,6 @@ export const inventoryRoutes = new Elysia()
           if (body.serialNumber) extra.serialNumber = body.serialNumber.trim();
           if (body.manufacturer) extra.manufacturer = body.manufacturer.trim();
           if (body.model) extra.model = body.model.trim();
-          if (body.value !== undefined && body.value !== null) extra.value = String(body.value);
           if (body.acquiredAt) extra.acquiredAt = body.acquiredAt;
           if (body.notes) extra.notes = body.notes;
           if (body.code) extra.code = body.code.trim();
@@ -717,7 +720,6 @@ export const inventoryRoutes = new Elysia()
         serialNumber: t.Optional(t.Union([t.String({ maxLength: 120 }), t.Null()])),
         manufacturer: t.Optional(t.Union([t.String({ maxLength: 120 }), t.Null()])),
         model: t.Optional(t.Union([t.String({ maxLength: 120 }), t.Null()])),
-        value: t.Optional(t.Union([t.Number({ minimum: 0 }), t.Null()])),
         acquiredAt: t.Optional(t.Union([t.String({ format: "date" }), t.Null()])),
         notes: t.Optional(t.Union([t.String({ maxLength: 4000 }), t.Null()])),
         note: t.Optional(t.Union([t.String({ maxLength: 500 }), t.Null()])),
@@ -856,13 +858,13 @@ export const inventoryRoutes = new Elysia()
         set.status = 403;
         return { error: "only org owners/admins can change the numbering" };
       }
-      const v = { codePrefix: body.codePrefix.trim(), codeDigits: body.codeDigits, nextSeq: body.nextSeq, ...(body.numbering ? { numbering: body.numbering } : {}), updatedAt: new Date() };
+      const v = { codePrefix: body.codePrefix.trim(), codeDigits: body.codeDigits, nextSeq: body.nextSeq, ...(body.numbering ? { numbering: body.numbering } : {}), ...(body.currency ? { currency: body.currency } : {}), updatedAt: new Date() };
       await db.insert(settings).values({ organizationId: ctx.orgId, ...v }).onConflictDoUpdate({ target: settings.organizationId, set: v });
       return { settings: v, example: formatCode(v.codePrefix, v.codeDigits, v.nextSeq) };
     },
     {
       params: t.Object({ org: t.String() }),
-      body: t.Object({ codePrefix: t.String({ maxLength: 20, pattern: "^[A-Za-z0-9._/-]*$" }), codeDigits: t.Integer({ minimum: 1, maximum: 12 }), nextSeq: t.Integer({ minimum: 1 }), numbering: t.Optional(oneOf(["auto", "external"])) }),
+      body: t.Object({ codePrefix: t.String({ maxLength: 20, pattern: "^[A-Za-z0-9._/-]*$" }), codeDigits: t.Integer({ minimum: 1, maximum: 12 }), nextSeq: t.Integer({ minimum: 1 }), numbering: t.Optional(oneOf(["auto", "external"])), currency: t.Optional(oneOf(COST_CURRENCIES)) }),
     },
   )
   .get(

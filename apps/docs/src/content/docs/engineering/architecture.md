@@ -133,7 +133,7 @@ Minimal tables (schema `maintenance`, all with `organization_id`):
 condition, target_team_id)`. Same work order model fits a campus HVAC unit, a city streetlight,
 or a farm's irrigation pump — only the asset tree differs.
 
-## 6. Displays (videowall / remote TVs)
+## 6. Kiosk (videowall / remote TVs)
 
 The existing `/public/tv/*` pages are hardcoded routes. Generalize into the **displays** app
 (org-scoped, enabled for whichever team runs the lobby screens):
@@ -208,7 +208,7 @@ Superseded for everything after phase 2 by the build order in `DECISIONS.md` (de
 | 2c | ✅ Postgres RLS as defense-in-depth (`zc8_tenant` role + per-request `app.org`, DECISIONS.md D7 step 7); InfluxDB tenancy for the NATS path (`data-influxdb3` writes every org into one database — route per org or add an `org` tag); display tokens to close the public CIPA TV reads | hardening |
 | 2b | zc8 transport layer: service registry + per-service configs + integration profiles (see §11 "not yet merged") | adapters configured from the UI |
 | 3 | Maintenance app (work orders + alert rules) | first cross team/sensor workflow |
-| 4 | Displays app (pairing, playlists, `pub.*` fan-out) | videowall / remote TVs |
+| 4 | Kiosk app (pairing, playlists, `pub.*` fan-out) | videowall / remote TVs |
 | 5 | `org_domains` + zc8.io; vertical templates; tenant self-signup | SaaS onboarding |
 | 6 | Custom dashboards (tier-3 spec engine) | tenants build their own |
 

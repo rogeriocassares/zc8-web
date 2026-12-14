@@ -1,4 +1,4 @@
-// Smart Buildings (DECISIONS.md D40, D93, D94). The places themselves are nodes of the asset tree (public.assets,
+// Places (DECISIONS.md D40, D93, D94). The places themselves are nodes of the asset tree (public.assets,
 // category "place": site > building > floor > room / zone, outdoor areas), so the same rows show on the map, in
 // Devices and in Energy/Water. A SPACE is a place people use (SPACE_KINDS: room, zone, area): it has a use, a
 // capacity, booking and access. A device is installed in a place (devices.asset_id), or at a measurement point /
@@ -15,7 +15,7 @@
 //   software    what's installed on a computer: typed by a manager, or reported by the agent
 //   bookings    the room schedule: members book or request a room (place_details.booking), managers approve
 // Who runs the app is the teams' grants on it (projects.team_apps role + scope, D43): manager =
-// "admin" (places, plans, devices, computers, bookings), operator = "bookings" (src/buildings/access.ts).
+// "admin" (places, plans, devices, computers, bookings), operator = "bookings" (src/places/access.ts).
 import { sql } from "drizzle-orm";
 import { boolean, doublePrecision, foreignKey, index, integer, pgSchema, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { organization, team, user } from "../auth/schema";
@@ -25,7 +25,7 @@ import { bytea } from "../content/schema";
 
 export const buildings = pgSchema("buildings");
 
-// Smart Buildings manages the whole place tree (PLACE_KINDS); SPACE_KINDS are the kinds people use (src/db/schema.ts).
+// Places manages the whole place tree (PLACE_KINDS); SPACE_KINDS are the kinds people use (src/db/schema.ts).
 export { PLACE_KINDS, SPACE_KINDS, type PlaceKind, type SpaceKind } from "../schema";
 // Who may book a room: off (nobody but managers), open (any app user, confirmed at once),
 // approval (app users request, a manager confirms).
@@ -109,8 +109,11 @@ export const computers = buildings.table(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    spaceId: uuid("space_id").notNull(), // the room it's in
-    name: text("name").notNull(), // what people call it: "PC 07", "Bancada 3"
+    // D107: the PC is equipment (Inventory): asset_id; its room follows that equipment's nearest place (trigger
+    // buildings.zc8_computer_equipment); null = not in a room (in storage)
+    assetId: uuid("asset_id"),
+    spaceId: uuid("space_id"),
+    name: text("name").notNull(), // the equipment's name, kept in step by the trigger
     hostname: text("hostname"),
     os: text("os"),
     notes: text("notes"),

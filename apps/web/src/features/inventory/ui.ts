@@ -1,6 +1,6 @@
 import type { ItemStatus } from "@/lib/inventory";
 
-// Shared, non-component bits of the Warehouse UI (kept apart for React fast refresh).
+// Shared, non-component bits of the Inventory UI (kept apart for React fast refresh).
 export const STATUS_TONE: Record<ItemStatus, string> = {
   in_stock: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
   in_use: "bg-sky-500/15 text-sky-700 dark:text-sky-300",

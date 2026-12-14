@@ -30,7 +30,7 @@ import { KIND_COLOR, KIND_ICON, STATUS_COLOR } from "./glyphs";
 import { Field, LayoutEditor, Panel } from "./Editor";
 import { Experiments } from "./Experiments";
 
-// Irrigation (/{org}/irrigation, ?team= = a team's view, ?site=, ?tab=live|edit|experiments, ?exp=;
+// Irrigation (/{org}/agro, ?team= = a team's view, ?site=, ?tab=live|edit|experiments, ?exp=;
 // DECISIONS.md D51): the org's irrigated areas drawn as layouts -- sprinklers, valves, pipes, zones,
 // soil probes by depth, hydrometers, pressure, weather -- live, and the agronomy experiments run on
 // them. Managers (the site's team leads, teams granted "manager") edit layouts and experiments;
@@ -41,7 +41,7 @@ const input = "w-full rounded border bg-background px-2 py-1.5 text-sm";
 
 export function IrrigationApp({ org, search }: { org: string; search: IrrigationSearch }) {
   const nav = useNavigate();
-  const go = (s: Partial<IrrigationSearch>) => void nav({ to: "/$org/irrigation", params: { org }, search: { ...search, ...s } });
+  const go = (s: Partial<IrrigationSearch>) => void nav({ to: "/$org/agro", params: { org }, search: { ...search, ...s } });
   return (
     <div className="mx-auto w-full max-w-[110rem] space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -52,9 +52,13 @@ export function IrrigationApp({ org, search }: { org: string; search: Irrigation
             </Button>
           )}
           <Sprout className="size-5 text-emerald-600" />
-          <h1 className="text-xl font-semibold">{t("apps.irrigation")}</h1>
+          <h1 className="text-xl font-semibold">{t("apps.agro")}</h1>
+          {/* D101: Agro's modules; Irrigation is the first (crops, weather... join it here) */}
+          <span className="ml-2 rounded-md bg-accent px-2.5 py-1 text-sm font-medium text-accent-foreground" aria-current="page">
+            {t("apps.irrigation")}
+          </span>
         </div>
-        <TeamViewBar org={org} app="irrigation" team={search.team} />
+        <TeamViewBar org={org} app="agro" team={search.team} />
       </div>
       {search.site ? <SiteView org={org} search={search} go={go} /> : <SiteList org={org} team={search.team} onOpen={(id) => go({ site: id, tab: "live" })} />}
     </div>
@@ -119,7 +123,7 @@ function NewSite({ org, team, owners, onDone }: { org: string; team?: string; ow
   const qc = useQueryClient();
   const [f, setF] = useState({ name: "", placeId: "", background: "soccer" as Background, widthM: "115", lengthM: "78", teamId: owners.org ? "" : (owners.teams[0]?.id ?? "") });
   const [error, setError] = useState<string | null>(null);
-  // D93: the area is a place of Smart Buildings (an outdoor area, usually); Irrigation doesn't create places
+  // D93: the area is a place of Places (an outdoor area, usually); Irrigation doesn't create places
   const places = useQuery({
     queryKey: ["irrigation-places", org, team],
     queryFn: async () => {
@@ -415,7 +419,7 @@ function ElementCard({ org, e, live, detail, onClose }: { org: string; e: Elemen
       )}
       {e.kind === "soil" && rd.some((r) => r.type === "soil_moisture_raw" && r.pct === null) && <p className="text-xs text-muted-foreground">{t("irrigation.rawHint")}</p>}
       {e.assetId && (
-        <Link to="/$org/devices" params={{ org }} search={{ tab: "assets" }} className="text-xs text-primary hover:underline">
+        <Link to="/$org/inventory" params={{ org }} search={{ tab: "equipment" } as never} className="text-xs text-primary hover:underline">
           {t("irrigation.openAsset")}
         </Link>
       )}

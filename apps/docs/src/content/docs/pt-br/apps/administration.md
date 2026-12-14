@@ -60,8 +60,8 @@ um está definido. Como funcionam a escrita e a leitura do InfluxDB: [InfluxDB: 
 
 Nosso software rodando nos hosts da organização (D83), numa lista com tipo, estado, versão e último contato:
 **agentes de TV** (junto às câmeras, gerenciados aqui: URLs, versões, hosts públicos, configurações do MediaMTX,
-logs, atualização, reinício), **players de quiosque** (pareados e gerenciados no app Quiosque) e **PCs de
-laboratório** (Prédios Inteligentes). Um agente não é um dispositivo: um dispositivo produz dados sobre o mundo; um
+logs, atualização, reinício), **players de quiosque** (pareados e gerenciados no app Quiosques) e **PCs de
+laboratório** (Locais). Um agente não é um dispositivo: um dispositivo produz dados sobre o mundo; um
 agente trabalha para a plataforma e pode trazer dispositivos.
 
 ### Sites

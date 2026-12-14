@@ -123,5 +123,5 @@ export async function saveWaterSettings(org: string, body: Partial<WaterSettings
   );
 }
 
-export const WATER_TABS = ["overview", "charts", "tanks", "meters", "settings"] as const;
+export const WATER_TABS = ["overview", "charts", "tanks", "meters", "supply", "settings"] as const;
 export type WaterTab = (typeof WATER_TABS)[number];

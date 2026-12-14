@@ -1,21 +1,22 @@
 import { queryOptions } from "@tanstack/react-query";
 import { API_URL, apiFetch } from "./api";
 import { withTeam } from "./team-search";
+import type { CostCurrency, InstallCostCategory, TaxLine } from "@zc8/types";
 
 // Inventory API (apps/api/src/routes/inventory.ts; DECISIONS.md D39, renamed D81).
 export const ITEM_STATUSES = ["in_stock", "in_use", "installed", "maintenance", "lost", "retired"] as const;
 export type ItemStatus = (typeof ITEM_STATUSES)[number];
-// D93: storage only -- places (sites, buildings, rooms...) come from Smart Buildings (Overview.places).
+// D93: storage only -- places (sites, buildings, rooms...) come from Places (Overview.places).
 export const LOCATION_KINDS = ["cabinet", "shelf", "bin", "other"] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
 export type Action = "check_out" | "return" | "move" | "audit" | "install" | "maintenance" | "retire" | "lost" | "found";
 
 export type Location = { id: string; teamId: string | null; parentId: string | null; placeId: string | null; kind: LocationKind; name: string; code: string | null; canEdit: boolean };
-// D93: a place (Smart Buildings) or an equipment asset, as Inventory's pickers see them
-export type PlaceNode = { id: string; name: string; kind: string | null; category: "place" | "equipment"; parentId: string | null; ancestors: string[]; mobile: boolean; teamId: string | null };
+// D93: a place (Places) or an equipment asset, as Inventory's pickers see them
+export type PlaceNode = { id: string; name: string; code: string | null; kind: string | null; category: "place" | "equipment"; parentId: string | null; ancestors: string[]; mobile: boolean; teamId: string | null };
 export type Team = { id: string; slug: string; name: string };
 export type Overview = {
-  settings: { codePrefix: string; codeDigits: number; nextSeq: number; numbering: "auto" | "external" };
+  settings: { codePrefix: string; codeDigits: number; nextSeq: number; numbering: "auto" | "external"; currency: CostCurrency };
   orgAdmin: boolean;
   editTeams: string[];
   memberTeams: string[];
@@ -49,7 +50,15 @@ export type Item = {
   assetId: string | null;
   assetName: string | null;
   acquiredAt: string | null;
-  value: string | null;
+  value: string | null; // D98: landed cost in the org's currency
+  costCurrency: CostCurrency | null;
+  unitPrice: string | null;
+  shipping: string | null;
+  taxLines: TaxLine[];
+  taxes: string | null;
+  fxRate: string | null;
+  fxSource: "ptax" | "manual" | null;
+  fxDate: string | null;
   notes: string | null;
   overdue: boolean;
   canEdit: boolean;
@@ -118,6 +127,95 @@ export async function whCall<T = unknown>(org: string, method: string, path: str
   return json<T>(await apiFetch(`${whBase(org)}${path}`, { method, headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined }));
 }
 
+// D98: costs and documents (apps/api/src/routes/inventory-costs.ts)
+export type CostRow = { n: number; priced: number; cost: number };
+export type Costs = {
+  currency: string;
+  totals: { items: number; priced: number; cost: number; average: number | null };
+  inService: number;
+  writtenOff: number;
+  byStatus: (CostRow & { status: ItemStatus })[];
+  byKind: (CostRow & { kind: "device" | "equipment" | "other" })[];
+  byCategory: (CostRow & { category: string | null })[];
+  byTeam: (CostRow & { teamId: string | null; name: string | null })[];
+  byPlace: { assetId: string; name: string; n: number; cost: number }[];
+  byMonth: { month: string; n: number; cost: number }[];
+  unpriced: { id: string; code: string | null; name: string; category: string | null; model: string | null; status: ItemStatus }[];
+  unpricedTotal: number;
+  parts: { price: number; shipping: number; taxes: number };
+  byCurrency: { currency: CostCurrency; n: number; paid: number; cost: number }[];
+  installation: { total: number; byCategory: { category: InstallCostCategory; n: number; value: number }[] };
+  documents: { n: number; invoices: number; invoiced: number; pricedWithoutInvoice: { n: number; cost: number } };
+};
+export type InstallCost = {
+  id: string;
+  itemId: string | null;
+  assetId: string | null;
+  assetName: string | null;
+  incurredOn: string;
+  category: InstallCostCategory;
+  description: string | null;
+  currency: CostCurrency;
+  amount: string | number;
+  fxRate: string | number;
+  fxSource: "ptax" | "manual";
+  fxDate: string | null;
+  value: string | number;
+  item: { id: string; name: string; code: string | null } | null;
+  canEdit?: boolean;
+};
+export type InstallReport = {
+  currency: CostCurrency;
+  place: { id: string; name: string } | null;
+  totals: { items: number; unpriced: number; itemsValue: number; installValue: number; total: number };
+  byPlace: { assetId: string | null; place: string; items: number; unpriced: number; itemsValue: number; installValue: number }[];
+  items: { id: string; code: string | null; name: string; place: string; currency: CostCurrency | null; unitPrice: number | null; shipping: number | null; taxes: number | null; fxRate: number | null; fxSource: string | null; fxDate: string | null; value: number | null; acquiredAt: string | null }[];
+  installationCosts: InstallCost[];
+};
+export const installCostsQuery = (org: string, item: string) =>
+  queryOptions({ queryKey: ["inventory", org, "install-costs", item], queryFn: async () => json<{ costs: InstallCost[]; currency: CostCurrency }>(await apiFetch(`${whBase(org)}/installation-costs?item=${item}`)) });
+export const reportQuery = (org: string, place: string, slice?: string) =>
+  queryOptions({ queryKey: ["inventory", org, slice ?? "", "report", place], queryFn: async () => json<InstallReport>(await apiFetch(withTeam(`${whBase(org)}/reports/installations${place ? `?place=${place}` : ""}`, slice))) });
+export const reportCsvUrl = (org: string, place: string) => `${whBase(org)}/reports/installations?format=csv${place ? `&place=${place}` : ""}`;
+// The PTAX rate of a date into the org's currency (a suggestion: the form keeps it editable).
+export async function fxRate(org: string, currency: CostCurrency, date: string) {
+  return json<{ rate: number; date: string; to: CostCurrency }>(await apiFetch(`${whBase(org)}/fx?currency=${currency}&date=${date}`));
+}
+export const DOCUMENT_KINDS = ["invoice", "warranty", "manual", "other"] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+export type InvDocument = {
+  id: string;
+  teamId: string | null;
+  kind: DocumentKind;
+  number: string | null;
+  supplier: string | null;
+  issuedOn: string | null;
+  amount: string | null;
+  fileName: string;
+  mime: string;
+  bytes: number;
+  url: string;
+  items: { id: string; name: string; code: string | null }[];
+  canEdit: boolean;
+  createdAt: string;
+};
+export const DOC_MAX = 10 * 1024 * 1024;
+
+export const costsQuery = (org: string, slice?: string) =>
+  queryOptions({ queryKey: ["inventory", org, slice ?? "", "costs"], queryFn: async () => json<Costs>(await apiFetch(withTeam(`${whBase(org)}/costs`, slice))) });
+export const documentsQuery = (org: string, item?: string) =>
+  queryOptions({
+    queryKey: ["inventory", org, "documents", item ?? ""],
+    queryFn: async () => json<{ documents: InvDocument[]; currency: string }>(await apiFetch(`${whBase(org)}/documents${item ? `?item=${item}` : ""}`)),
+  });
+export type DocumentMeta = { kind: DocumentKind; number?: string; supplier?: string; issuedOn?: string; amount?: string; items?: string[] };
+export async function uploadDocument(org: string, file: File, meta: DocumentMeta) {
+  const q = new URLSearchParams({ kind: meta.kind, fileName: file.name });
+  for (const k of ["number", "supplier", "issuedOn", "amount"] as const) if (meta[k]) q.set(k, meta[k]!);
+  if (meta.items?.length) q.set("items", meta.items.join(","));
+  return json<{ document: InvDocument }>(await apiFetch(`${whBase(org)}/documents?${q}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file }));
+}
+export const documentUrl = (d: InvDocument, download = false) => `${API_URL}${d.url}${download ? "?download=1" : ""}`;
 // The item's QR link: this origin + /w/{id as 32 hex} (routes/w.$id.tsx resolves it after sign-in).
 export const itemLink = (id: string) => `${window.location.origin}/w/${id.replaceAll("-", "")}`;
 

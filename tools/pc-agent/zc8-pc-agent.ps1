@@ -1,4 +1,4 @@
-# zc8 PC agent for Windows (Smart Buildings, apps/docs/src/content/docs/engineering/decisions.md D42).
+# zc8 PC agent for Windows (Places, apps/docs/src/content/docs/engineering/decisions.md D42).
 #
 # Every run (a scheduled task every 5 minutes, as SYSTEM) tells zc8 whether someone is using this PC
 # and, when the installed programs changed (or once a day), the list of them. It sends no user
@@ -42,7 +42,7 @@ if (-not $prev -or (Get-Content -Raw $stamp).Trim() -ne $hash -or $prev.LastWrit
   $body.software = @($software)
 }
 
-Invoke-RestMethod -Method Post -Uri "$($Api.TrimEnd('/'))/api/buildings/agent/report" `
+Invoke-RestMethod -Method Post -Uri "$($Api.TrimEnd('/'))/api/places/agent/report" `
   -Headers @{ Authorization = "Bearer $Token" } -ContentType "application/json; charset=utf-8" `
   -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Compress -Depth 4))) | Out-Null
 if ($body.software) { Set-Content -Path $stamp -Value $hash }

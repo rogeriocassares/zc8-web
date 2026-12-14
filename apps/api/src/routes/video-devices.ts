@@ -14,7 +14,7 @@
 //   POST /api/orgs/:org/tvs/devices   { model, name, host, ports, login, channels?, teamId?, assetId?, cameraId?, ... }
 //                                         cameraId: an existing Cameras-app entry (RTSP, no device yet) becomes this
 //                                         camera's stream instead of a new one -- its source is rebuilt from the model
-// Who: the Cameras app's creators (org owners/admins, team leads / manager grants for their teams).
+// Who: the TVs app's creators (org owners/admins, team leads / manager grants for their teams).
 import { Elysia, t } from "elysia";
 import { registerDevice } from "../devices/register";
 import { and, eq } from "drizzle-orm";

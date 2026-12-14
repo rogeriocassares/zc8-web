@@ -5,7 +5,7 @@ import { t } from "@/i18n";
 import type { LiveStatus } from "./use-live-map";
 
 // Layer switcher of the sensor map (DECISIONS.md D28): sensors (filterable by sensor_type), energy
-// and water flows, cameras, live vehicles, Smart Buildings, Facilities service requests (D44) -- plus
+// and water flows, cameras, live vehicles, Places, Facilities service requests (D44) -- plus
 // the live-feed status.
 export type LayerKey = "sensors" | "energy" | "water" | "cameras" | "vehicles" | "buildings" | "requests";
 export type Layers = Record<LayerKey, boolean>;

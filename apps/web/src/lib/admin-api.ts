@@ -261,6 +261,6 @@ export type KioskOverview = {
 export const kioskOverviewQuery = (org: string) =>
   queryOptions({
     queryKey: ["kiosk-admin", org],
-    queryFn: async () => json<KioskOverview>(await apiFetch(`${API_URL}/api/orgs/${org}/admin/kiosk`)),
+    queryFn: async () => json<KioskOverview>(await apiFetch(`${API_URL}/api/orgs/${org}/admin/kiosks`)),
     refetchInterval: 30_000, // keeps "last seen" honest
   });

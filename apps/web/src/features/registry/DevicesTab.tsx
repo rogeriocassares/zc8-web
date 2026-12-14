@@ -4,13 +4,15 @@ import { useRouterState } from "@tanstack/react-router";
 import { meContextQuery } from "@/lib/me-context";
 import { Button } from "@/components/ui/button";
 import { registryFetch } from "./api";
+import { Link } from "@tanstack/react-router";
 import { useNow } from "@/features/can2/use-now";
 import { activityQuery, deviceSeen } from "./activity";
 import { useSort } from "./use-sort";
 import { SeenCell, SortTh } from "./table-parts";
 import { builtInSensorsFor } from "./builtInSensors";
 import { useBulkSelection, bulkDelete } from "./useBulkSelection";
-import type { Asset, Device, Sensor } from "./types";
+import type { Asset, Device, ModbusChannel, Sensor } from "./types";
+import { ModbusMeters } from "./ModbusMeters";
 import type { Status } from "./RegistryPage";
 import { t } from "@/i18n";
 import { ProvisioningBanner, ProvisioningCells, ProvisioningHeaders } from "@/features/admin/DevicesAdmin";
@@ -18,6 +20,11 @@ import { NewDevice, type CatalogModel } from "@/features/devices/NewDevice";
 import { DeviceCommandsSection } from "@/features/devices/DeviceCommands";
 import { useProvisioning } from "@/features/admin/use-provisioning";
 import { DeviceInstallation } from "./Installations";
+import { SensorsTab } from "./SensorsTab";
+import { ChannelsTab } from "./ChannelsTab";
+import { DeviceGroups, ManageGroupsButton } from "@/features/devices/DeviceGroups";
+import { groupsQuery } from "@/lib/groups";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 interface Props {
   org: string;
@@ -25,6 +32,7 @@ interface Props {
   devices: Device[];
   assets: Asset[];
   sensors: Sensor[];
+  channels: ModbusChannel[];
   reload: () => Promise<void>;
   setStatus: (s: Status) => void;
 }
@@ -36,10 +44,12 @@ type FormState = {
 };
 const emptyForm: FormState = { id: "", model: "", type: "lorawan", serial: "", eui: "", mac: "", assetId: "", teamId: "", restricted: false, inv: "" };
 
-export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, canAdmin }: Props) {
+export function DevicesTab({ devices, assets, sensors, channels, reload, setStatus, org, canAdmin }: Props) {
   // Org owners/admins also manage each device's team, visibility, enablement and NATS credential here.
   const prov = useProvisioning(org, canAdmin);
   const { data: me } = useQuery(meContextQuery);
+  // D100: a device's data opens in Data analysis' Builder, its sensors pre-selected
+  const canAnalyze = !!me?.orgs.find((o) => o.slug === org)?.apps.includes("query");
   // Teams a device may be given to: the caller's own (any team for owners/admins).
   const myTeams = (me?.orgs.find((o) => o.slug === org)?.teams ?? []).filter((tm) => canAdmin || tm.isMember);
   // Opened as a team's view (?team=): a new device is that team's and only that team sees it (D43).
@@ -53,31 +63,42 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
   const catalog = useQuery({ queryKey: ["registry", "device-models"], queryFn: () => registryFetch<CatalogModel[]>("/device-models"), staleTime: 5 * 60_000 });
   const [filter, setFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  // What needs a look: never heard, silent for a week, or not installed anywhere
+  const [careFilter, setCareFilter] = useState<"" | "never" | "silent" | "unplaced">("");
+  // D101: device groups as a filter (they were a tab)
+  const [groupFilter, setGroupFilter] = useState("");
+  const groupsData = useQuery(groupsQuery(org)).data;
+  const deviceGroups = (groupsData?.groups ?? []).filter((g) => g.kind === "device");
   // Built-in sensor checklist (create-only, keyed by index into builtInSensorsFor(model)) --
   // exclusive variants and defaultChecked:false lines start unchecked, same as registry.html.
   const [builtInChecks, setBuiltInChecks] = useState<Record<number, boolean>>({});
-  // Existing sensors' allow toggle (edit-only), keyed by sensor id.
-  const [existingAllow, setExistingAllow] = useState<Record<string, boolean>>({});
   const bulk = useBulkSelection();
 
   const assetById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const isEditing = Boolean(form.id);
   const builtIns = !isEditing ? builtInSensorsFor(form.model) : null;
-  const editingSensors = isEditing ? sensors.filter((s) => s.device_id === form.id) : [];
+  const editingDevice = isEditing ? devices.find((d) => d.id === form.id) : undefined;
+
+  const activity = useQuery(activityQuery).data;
+  const now = useNow(30_000);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
     return devices.filter((d) => {
       if (typeFilter && d.device_type !== typeFilter) return false;
+      if (groupFilter && !deviceGroups.find((g) => g.id === groupFilter)?.members.includes(d.id)) return false;
+      if (careFilter) {
+        const seen = deviceSeen(activity, d.id);
+        if (careFilter === "never" && seen) return false;
+        if (careFilter === "silent" && (!seen || now - seen.t < 7 * 86_400_000)) return false;
+        if (careFilter === "unplaced" && d.asset_id) return false;
+      }
       if (!q) return true;
       const asset = d.asset_id ? assetById.get(d.asset_id) : undefined;
       const haystack = `${d.id} ${d.inventory_code ?? ""} ${d.device_model} ${d.dev_eui ?? ""} ${d.mac_address ?? ""} ${d.serial_number ?? ""} ${d.asset_id ?? ""} ${asset?.asset_name ?? ""} ${asset?.asset_slug ?? ""}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [devices, assetById, filter, typeFilter]);
-
-  const activity = useQuery(activityQuery).data;
-  const now = useNow(30_000);
+  }, [devices, assetById, filter, typeFilter, careFilter, groupFilter, deviceGroups, activity, now]);
   const { sorted, sort, toggle } = useSort(filtered, {
     model: (d) => d.device_model,
     type: (d) => d.device_type,
@@ -89,14 +110,11 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
   function startCreate() {
     setForm(blank);
     setBuiltInChecks({});
-    setExistingAllow({});
   }
 
   function startEdit(d: Device) {
     setCreating(false);
     setForm({ id: d.id, model: d.device_model, type: d.device_type, serial: d.serial_number ?? "", eui: d.dev_eui ?? "", mac: d.mac_address ?? "", assetId: d.asset_id ?? "", teamId: d.team_id ?? "", restricted: d.visibility === "team", inv: d.inventory_code ?? "" });
-    const existing = sensors.filter((s) => s.device_id === d.id);
-    setExistingAllow(Object.fromEntries(existing.map((s) => [s.id, s.allow])));
     setBuiltInChecks({});
   }
 
@@ -118,22 +136,10 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
       if (form.id) {
         await registryFetch(`/devices/${form.id}`, { method: "PATCH", body: JSON.stringify(body) });
         // D81: the inventory number (links or creates its Inventory item)
-        if (form.inv.trim() !== (devices.find((d) => d.id === form.id)?.inventory_code ?? "")) {
+        if (!devices.find((d) => d.id === form.id)?.inventory_code && form.inv.trim()) {
           await registryFetch(`/devices/${form.id}/inventory`, { method: "PUT", body: JSON.stringify({ code: form.inv.trim() || null }) });
         }
-        let changed = 0;
-        let failed = 0;
-        for (const s of editingSensors) {
-          const checked = existingAllow[s.id];
-          if (checked === undefined || checked === s.allow) continue;
-          try {
-            await registryFetch(`/sensors/${s.id}`, { method: "PATCH", body: JSON.stringify({ allow: checked }) });
-            changed++;
-          } catch {
-            failed++;
-          }
-        }
-        setStatus({ message: `${t("registry.deviceUpdated")}${changed ? ` ${t("registry.sensorsUpdated", { n: changed })}` : ""}${failed ? ` ${t("registry.sensorUpdatesFailed", { n: failed })}` : ""}`, kind: "ok" });
+        setStatus({ message: t("registry.deviceUpdated"), kind: "ok" });
       } else {
         const created = await registryFetch<Device>("/devices", { method: "POST", body: JSON.stringify(body) });
         if (form.inv.trim()) await registryFetch(`/devices/${created.id}/inventory`, { method: "PUT", body: JSON.stringify({ code: form.inv.trim() }) });
@@ -154,7 +160,7 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
         }
         setStatus({ message: `${t("registry.deviceCreated")}${createdCount ? ` ${t("registry.builtInsCreated", { n: createdCount })}` : ""}${failedCount ? ` ${t("registry.builtInsFailed", { n: failedCount })}` : ""}`, kind: "ok" });
       }
-      startCreate();
+      if (!form.id) startCreate();
       await reload();
     } catch (err) {
       setStatus({ message: String((err as Error).message ?? err), kind: "error" });
@@ -204,9 +210,32 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
             <Button type="button" onClick={() => setCreating(true)}>+ {t("newDevice.title")}</Button>
           </div>
         ))}
-      {isEditing && (<>
-      <h2 className="mb-3 text-base font-semibold">{t("registry.editDevice")}</h2>
-      <form onSubmit={handleSubmit} className="mb-6 flex flex-col gap-3 rounded-lg border p-4">
+      {/* D101: the device view -- everything about one device in one place */}
+      {isEditing && editingDevice && (
+      <Sheet open onOpenChange={(o) => !o && startCreate()}>
+      <SheetContent className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl">
+      <SheetHeader>
+        <SheetTitle className="flex flex-wrap items-baseline gap-2">
+          <span className="uppercase">{editingDevice.device_model}</span>
+          <span className="font-mono text-sm font-normal text-muted-foreground">{editingDevice.dev_eui ?? editingDevice.serial_number ?? editingDevice.mac_address ?? editingDevice.id.slice(0, 8)}</span>
+        </SheetTitle>
+        <SheetDescription className="flex flex-wrap gap-3">
+          {canAnalyze && (
+            <Link to="/$org/analysis" params={{ org }} search={{ mode: "builder", device: editingDevice.id } as never} className="text-primary underline">
+              {t("registry.analyze")}
+            </Link>
+          )}
+          {editingDevice.inventory_item_id && (
+            <Link to="/$org/inventory" params={{ org }} search={{ item: editingDevice.inventory_item_id } as never} className="text-primary underline">
+              {t("registry.openInInventory")}
+            </Link>
+          )}
+        </SheetDescription>
+      </SheetHeader>
+      <div className="grid gap-6 px-4 pb-6">
+      <section>
+      <h3 className="mb-2 text-sm font-semibold">{t("registry.identity")}</h3>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3 rounded-lg border p-4">
         <div className="flex flex-wrap gap-3">
           <F label={t("registry.model")}>
             <select
@@ -234,16 +263,28 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
           <F label={t("registry.serial")}>
             <input value={form.serial} onChange={(e) => setForm((f) => ({ ...f, serial: e.target.value }))} className="rounded border px-2 py-1.5 text-sm" />
           </F>
-          {/* D81: typed, or scanned with a barcode reader (it types the number + Enter) */}
+          {/* D81: typed, or scanned with a barcode reader (it types the number + Enter) -- while the device has no
+              number (labeling it, or linking the item received before it). D100: once it has one, it's changed in Inventory. */}
           <F label={t("registry.inventoryNumber")}>
-            <input
-              value={form.inv}
-              onChange={(e) => setForm((f) => ({ ...f, inv: e.target.value }))}
-              onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
-              placeholder={t("registry.inventoryHint")}
-              maxLength={80}
-              className="rounded border px-2 py-1.5 font-mono text-sm"
-            />
+            {editingDevice?.inventory_code ? (
+              <span className="flex items-center gap-2 rounded border bg-muted/40 px-2 py-1.5 text-sm">
+                <span className="font-mono">{editingDevice.inventory_code}</span>
+                {editingDevice.inventory_item_id && (
+                  <Link to="/$org/inventory" params={{ org }} search={{ item: editingDevice.inventory_item_id } as never} className="text-xs text-primary underline">
+                    {t("registry.editInInventory")}
+                  </Link>
+                )}
+              </span>
+            ) : (
+              <input
+                value={form.inv}
+                onChange={(e) => setForm((f) => ({ ...f, inv: e.target.value }))}
+                onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+                placeholder={t("registry.inventoryHint")}
+                maxLength={80}
+                className="rounded border px-2 py-1.5 font-mono text-sm"
+              />
+            )}
           </F>
         </div>
         <div className="flex flex-wrap gap-3">
@@ -290,31 +331,28 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
           </div>
         )}
 
-        {isEditing && editingSensors.length > 0 && (
-          <div className="flex flex-wrap gap-x-4 gap-y-2 rounded bg-muted/40 p-3">
-            <p className="w-full text-xs text-muted-foreground">
-              {t("registry.existingSensorsHelp")}
-            </p>
-            {editingSensors.map((s) => (
-              <label key={s.id} className="flex items-center gap-1.5 text-sm">
-                <input type="checkbox" checked={existingAllow[s.id] ?? s.allow} onChange={(e) => setExistingAllow((a) => ({ ...a, [s.id]: e.target.checked }))} />
-                {s.sensor_name || s.sensor_type}{s.device_index != null ? ` (${t("registry.indexOf", { n: s.device_index })})` : ""}
-              </label>
-            ))}
-          </div>
-        )}
-
         <div className="flex gap-2">
           <Button type="submit">{form.id ? t("registry.saveChanges") : t("registry.createDevice")}</Button>
           {form.id && <Button type="button" variant="outline" onClick={startCreate}>{t("registry.cancelEdit")}</Button>}
         </div>
       </form>
-      {form.id && (
-        <div className="mb-6">
-          <DeviceInstallation deviceId={form.id} assets={assets} canEdit onChanged={reload} />
-        </div>
+      </section>
+      <DeviceInstallation deviceId={editingDevice.id} assets={assets} canEdit onChanged={reload} />
+      <section>
+        <h3 className="mb-2 text-sm font-semibold">{t("registry.sensorsOf", { n: sensors.filter((x) => x.device_id === editingDevice.id).length })}</h3>
+        <SensorsTab deviceId={editingDevice.id} sensors={sensors} devices={devices} assets={assets} reload={reload} setStatus={setStatus} />
+      </section>
+      {editingDevice.device_model === "uc100" && <ModbusMeters org={org} deviceId={editingDevice.id} assets={assets} homeId={editingDevice.asset_id ?? null} />}
+      <details className="rounded-lg border p-3" open={channels.some((c) => c.device_id === editingDevice.id)}>
+        <summary className="cursor-pointer text-sm font-semibold">{t("registry.channelsOf", { n: channels.filter((c) => c.device_id === editingDevice.id).length })}</summary>
+        <p className="mt-1 mb-3 text-xs text-muted-foreground">{t("registry.channelsHelp")}</p>
+        <ChannelsTab deviceId={editingDevice.id} channels={channels} devices={devices} sensors={sensors} reload={reload} setStatus={setStatus} />
+      </details>
+      <DeviceGroups org={org} deviceId={editingDevice.id} />
+      </div>
+      </SheetContent>
+      </Sheet>
       )}
-      </>)}
 
       <h2 className="mb-3 text-base font-semibold">{t("registry.existingDevices")}</h2>
       {canAdmin && <ProvisioningBanner p={prov} />}
@@ -325,6 +363,22 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
           <option value="lorawan">lorawan</option>
           <option value="ip">ip</option>
         </select>
+        <select value={careFilter} onChange={(e) => setCareFilter(e.target.value as typeof careFilter)} className="rounded border px-2 py-1.5 text-sm" aria-label={t("registry.care.label")}>
+          <option value="">{t("registry.care.all")}</option>
+          <option value="never">{t("registry.care.never")}</option>
+          <option value="silent">{t("registry.care.silent")}</option>
+          <option value="unplaced">{t("registry.care.unplaced")}</option>
+        </select>
+        {deviceGroups.length > 0 && (
+          <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="rounded border px-2 py-1.5 text-sm" aria-label={t("devices.groups")}>
+            <option value="">{t("devices.allGroups")}</option>
+            {deviceGroups.map((g) => (
+              <option key={g.id} value={g.id}>{g.name}</option>
+            ))}
+          </select>
+        )}
+        {(careFilter || groupFilter) && <span className="text-xs text-muted-foreground">{t("registry.care.count", { n: filtered.length })}</span>}
+        <ManageGroupsButton org={org} />
         <Button variant="outline" size="sm" disabled={bulk.selected.size === 0} onClick={handleBulkDelete} className="text-red-600">{t("registry.deleteSelected")}</Button>
         {bulk.selected.size > 0 && <span className="text-xs text-muted-foreground">{bulk.selected.size} selected</span>}
       </div>
@@ -363,6 +417,11 @@ export function DevicesTab({ devices, assets, sensors, reload, setStatus, org, c
                   {canAdmin && <ProvisioningCells p={prov} id={d.id} />}
                   <td className="p-2">
                     <div className="flex gap-1">
+                      {canAnalyze && (
+                        <Link to="/$org/analysis" params={{ org }} search={{ mode: "builder", device: d.id } as never} className="inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium hover:bg-muted">
+                          {t("registry.analyze")}
+                        </Link>
+                      )}
                       <Button type="button" variant="outline" size="sm" onClick={() => startEdit(d)}>{t("registry.edit")}</Button>
                       {canAdmin && d.device_type === "lorawan" && d.kind !== "gateway" && (
                         <Button type="button" variant={commandsFor === d.id ? "default" : "outline"} size="sm" onClick={() => setCommandsFor(commandsFor === d.id ? null : d.id)}>

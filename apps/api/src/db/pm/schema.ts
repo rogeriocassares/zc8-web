@@ -1,7 +1,7 @@
 // Project management mirror (DECISIONS.md D63): an org's OpenProject instance, mirrored -- never a
 // second task system. OpenProject is where work is planned, assigned and closed; zc8 keeps a copy
 // of its projects and work packages (refreshed by src/pm/sync.ts) only to show, next to a device,
-// asset, sensor, space or warehouse item, the work that concerns it. Tasks zc8 opens are created IN
+// asset, sensor, space or inventory item, the work that concerns it. Tasks zc8 opens are created IN
 // OpenProject (src/pm/openproject.ts) and come back through the mirror like any other.
 //
 // The link between a work package and a zc8 thing lives in OpenProject itself, as a token in its

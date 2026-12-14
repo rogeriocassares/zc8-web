@@ -125,7 +125,7 @@ export const DIAGRAMS = {
   // ---------------------------------------------------------------- devices, items, places, points, equipment (D86, D93, D94)
   devices: (l: Lang): Diagram => ({
     title: L(l, "Devices, equipment, measurement points, places and items", "Dispositivos, equipamentos, pontos de medição, locais e itens"),
-    caption: L(l, "A device (sends data) is installed at a measurement point, on equipment, or directly in a place. A point is what is measured and where -- its history survives swapping the meter. Equipment (doesn't send data) stands at a point or in a place, or moves with GPS. Places form one tree made in Smart Buildings; spaces are the places people use. Every device and every piece of equipment is one inventory item. Installations and placements are time ranges.", "Um dispositivo (envia dados) é instalado num ponto de medição, num equipamento ou direto num local. Um ponto é o que é medido e onde -- seu histórico sobrevive à troca do medidor. Um equipamento (não envia dados) fica num ponto ou num local, ou se move com GPS. Os locais formam uma árvore feita no Smart Buildings; espaços são os locais que as pessoas usam. Todo dispositivo e todo equipamento é um item do inventário. Instalações e posicionamentos são intervalos de tempo."),
+    caption: L(l, "A device (sends data) is installed at a measurement point, on equipment, or directly in a place. A point is what is measured and where -- its history survives swapping the meter. Equipment (doesn't send data) stands at a point or in a place, or moves with GPS. Places form one tree made in Places; spaces are the places people use. Every device and every piece of equipment is one inventory item. Installations and placements are time ranges.", "Um dispositivo (envia dados) é instalado num ponto de medição, num equipamento ou direto num local. Um ponto é o que é medido e onde -- seu histórico sobrevive à troca do medidor. Um equipamento (não envia dados) fica num ponto ou num local, ou se move com GPS. Os locais formam uma árvore feita no Places; espaços são os locais que as pessoas usam. Todo dispositivo e todo equipamento é um item do inventário. Instalações e posicionamentos são intervalos de tempo."),
     nodes: [
       { id: "model", label: L(l, "Device model", "Modelo de dispositivo"), sub: L(l, "decoder · sensor types (SI) · equipment type", "decodificador · tipos de sensor (SI) · tipo de equipamento"), col: 0, row: 0, kind: "store" },
       { id: "device", label: L(l, "Device", "Dispositivo"), sub: L(l, "sends data", "envia dados"), col: 1, row: 0 },
@@ -138,7 +138,7 @@ export const DIAGRAMS = {
     groups: [
       { label: L(l, "Devices app", "App Dispositivos"), ids: ["model", "device"] },
       { label: L(l, "Inventory", "Inventário"), ids: ["item", "equipment"] },
-      { label: "Smart Buildings", ids: ["place"] },
+      { label: "Places", ids: ["place"] },
     ],
     edges: [
       { from: "device", to: "model" },

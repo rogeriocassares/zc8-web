@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Building, Cctv, Navigation, Wrench } from "lucide-react";
 import type { AssetPlace } from "@zc8/assets/types";
 import type { MapStream } from "@/lib/tvs";
-import type { MapBuilding, MapOutline } from "@/lib/buildings";
+import type { MapBuilding, MapOutline } from "@/lib/places";
 import { PIN_HEX, type MapPin } from "@/lib/facilities";
 import { LAYER_COLOR, type FlowEdge, type FlowNode, type FlowValues } from "@/lib/flows";
 import { FlowLine2D, FlowLines3D } from "@/features/flows/flow-parts";
@@ -203,7 +203,25 @@ function ViewControls({
 
 export function AssetMap(props: AssetMapProps) {
   const { apiKey, mapId, onSelectAsset, onSelectCamera, onSelectRequest, editing, onReady } = props;
-  const [modeState, setMode] = useState<ViewMode>("3d");
+  // Phones and tablets (touch) start in 2D: photorealistic 3D is heavy WebGL and mobile Safari has little GPU memory.
+  // The last mode chosen is remembered per browser.
+  const [modeState, setModeState] = useState<ViewMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
+      if (saved === "2d" || saved === "3d") return saved;
+    } catch {
+      /* storage unavailable: use the default */
+    }
+    return COARSE_POINTER ? "2d" : "3d";
+  });
+  const setMode = (m: ViewMode) => {
+    setModeState(m);
+    try {
+      window.localStorage.setItem(MODE_STORAGE_KEY, m);
+    } catch {
+      /* not remembered */
+    }
+  };
   // Photorealistic 3D needs the Map Tiles API on the key and WebGL; when it fails, stay in 2D.
   const [no3d, setNo3d] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -560,6 +578,12 @@ function CircleGlyph({ color, text, ring }: { color: string; text: string; ring?
   );
 }
 
+// Touch devices (phones, tablets): no pulse rings on 3D markers. A 3D marker's picture is drawn once, so showing a pulse
+// means remounting it (its key), twice per reading -- with many live sensors that rebuilds 3D objects constantly and
+// stalls mobile Safari. The live values still update in the panel.
+const COARSE_POINTER = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+const MODE_STORAGE_KEY = "zc8:mapMode";
+
 function Layers3D(p: LayerProps) {
   const placeClusters = useMemo(() => clusterPoints(p.places, (x) => x, p.zoom), [p.places, p.zoom]);
   const placed = p.cameras.filter((c) => c.lat !== null && c.lng !== null);
@@ -573,7 +597,7 @@ function Layers3D(p: LayerProps) {
         </Marker3D>
       ))}
       {placeClusters.map((c) => {
-        const pulse = isPulsing(p.pulses, c.items.flatMap((pl) => pl.assets.map((a) => a.deviceId)), p.now);
+        const pulse = !COARSE_POINTER && isPulsing(p.pulses, c.items.flatMap((pl) => pl.assets.map((a) => a.deviceId)), p.now);
         if (c.items.length > 1)
           return (
             <Marker3D key={`pc-${c.key}-${pulse}`} position={{ lat: c.lat, lng: c.lng, altitude: 30 }} {...M3D} onClick={(e) => e.stopPropagation()}>

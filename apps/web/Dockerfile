@@ -7,7 +7,7 @@
 #     --build-arg VITE_API_URL=http://localhost:3333 \
 #     --build-arg VITE_NATS_URL=ws://localhost:4223 \
 #     --build-arg VITE_GOOGLE_MAP_ID=... \
-#     -t telemetry-apps-web:local .
+#     -t zc8-web:local .
 # (infra/docker/docker-compose.yaml does this automatically.)
 
 # The bundle is static files: build it on the build machine's own platform, only nginx is per-arch.

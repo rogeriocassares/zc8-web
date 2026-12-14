@@ -3,7 +3,8 @@ import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto
 import { setting } from "../settings/store";
 import { subjectToken } from "@zc8/types";
 import { auth } from "../lib/auth";
-import { PUBLIC_URL, natsWsUrl } from "../lib/public-url";
+import { PUBLIC_URL, natsWsUrl, natsWsUrlFor } from "../lib/public-url";
+import { isTrustedOrigin } from "../domains/origins";
 
 // Browser NATS connect (apps/docs/src/content/docs/engineering/nats-design.md §4, §5), now backed by the real Better Auth
 // session (src/lib/auth.ts) -- the userId/org query-param stand-in this route started with is
@@ -107,7 +108,9 @@ export const natsRoutes = new Elysia()
       const sentinelCreds = sentinelText();
       // Subject tokens, not dashed uuids: sub/org end up in rt.{org}.… permissions (subjectToken).
       const token = signNatsJWT(subjectToken(authSession.user.id), subjectToken(authSession.session.activeOrganizationId));
-      return { sentinelCreds, token, wsUrl: natsWsUrl() };
+      // D99: a browser on another trusted address (a LAN IP, an alias) reaches NATS through the edge on that address
+      const origin = request.headers.get("origin");
+      return { sentinelCreds, token, wsUrl: natsWsUrlFor(isTrustedOrigin(origin) ? origin : null) };
     },
     { detail: { summary: "Issue a short-lived NATS JWT + sentinel creds for the browser", tags: ["nats"] } },
   );

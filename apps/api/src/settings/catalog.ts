@@ -28,6 +28,9 @@ export type SettingDef = {
 
 export const PLATFORM_SETTINGS: SettingDef[] = [
   { key: "public.url", group: "general", kind: "url", env: ["PUBLIC_URL"], restart: true },
+  // Other addresses that reach this same platform (a LAN IP, an internal name), one origin per line -- trusted like
+  // public.url. An install on a private address also trusts any private-network origin (src/lib/public-url.ts).
+  { key: "public.aliases", group: "general", kind: "multiline", env: ["PUBLIC_ALIASES"] },
   { key: "mail.host", group: "mail", kind: "text", env: ["EMAIL_HOST"] },
   { key: "mail.port", group: "mail", kind: "number", env: ["EMAIL_PORT"], default: "587" },
   { key: "mail.user", group: "mail", kind: "text", env: ["EMAIL_USER"] },

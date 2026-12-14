@@ -37,9 +37,9 @@ How it works:
 
   See [TV agents](/docs/engineering/media-gateways/).
 
-## Kiosk
+## Kiosks
 
-`/{org}/kiosk`. Lobby screens and video walls.
+`/{org}/kiosks` ("Kiosk" until D101). Lobby screens and video walls.
 
 1. **Pairing:** install **kiozc-agent** on a player; it shows a code and a QR code. Scanning it (`/pair/{code}`) or typing the code in Kiosk › Players adds the player to the organization. The player reports its monitors.
 2. **Screens:** each monitor becomes a screen. A screen shows a **dashboard**, a **playlist** or an **app page**, such as the Safety lobby panels.

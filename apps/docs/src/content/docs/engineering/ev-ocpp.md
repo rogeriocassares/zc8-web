@@ -114,6 +114,6 @@ the documented implementation), then the EVLunic network.
   management in the local charging network".) Firmware versions of all units.
 - How do they reach zc8 (Wi-Fi/Ethernet/4G)? The CSMS URL must be reachable from them (`PUBLIC_URL`, TLS:
   `wss://`; Security Profile 1 = Basic auth over TLS).
-- RFID cards: one per user? Shared with access control / Warehouse badges?
+- RFID cards: one per user? Shared with access control / Inventory badges?
 - Keep ChargerSync (ABB's cloud) in parallel? OCPP 1.6 allows one CSMS per charger -- zc8's proxy mode
   (phase 4) is the way to keep both.

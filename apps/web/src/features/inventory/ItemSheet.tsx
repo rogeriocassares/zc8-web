@@ -6,12 +6,19 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Button } from "@/components/ui/button";
 import { assetsQuery, itemLink, itemQuery, locationPath, peopleQuery, sortedLocations, whCall, type Action, type Item, type Overview, locationIndex } from "@/lib/inventory";
 import { fmtDate, fmtDateTime, t } from "@/i18n";
+import { ItemDocuments } from "./Documents";
+import { InstallationCosts, ItemCost } from "./CostForm";
 import { field, input, label } from "./ItemForm";
 import { QrCode } from "./Labels";
 import { StatusBadge } from "./StatusBadge";
 
 // Which actions the item offers now (the API enforces the same rules: routes/inventory.ts applyAction).
+// D100: a device's item is installed / moved / removed in its Installation panel (the one install path), not here.
 function actionsFor(it: Item, me: string): Action[] {
+  const out = actionsForAny(it, me);
+  return it.device ? out.filter((a) => a !== "install" && !(a === "return" && it.status === "installed")) : out;
+}
+function actionsForAny(it: Item, me: string): Action[] {
   const ed = it.canEdit;
   const out: Action[] = [];
   switch (it.status) {
@@ -110,12 +117,16 @@ export function ItemSheet({ org, ov, id, onClose, onEdit, onPrint }: { org: stri
               <Row k={t("inventory.f.rfid")} v={it.rfidEpc} mono />
               <Row k={t("inventory.f.device")} v={it.device ? `${it.device.label}${it.device.model ? ` · ${it.device.model}` : ""}` : null} mono />
               <Row k={t("inventory.f.acquired")} v={it.acquiredAt ? fmtDate(`${it.acquiredAt}T12:00:00`) : null} />
-              <Row k={t("inventory.f.value")} v={it.value} />
               <Row k={t("inventory.f.notes")} v={it.notes} />
             </dl>
 
-            {/* D86: a device's unit: where its device has been installed (install / return with the actions above) */}
-            {it.device && <DeviceInstallation deviceId={it.device.id} canEdit={false} />}
+            {/* D98: the cost as bought, what installing it cost, and its papers */}
+            <ItemCost org={org} item={it} base={ov.settings.currency} />
+            <InstallationCosts org={org} item={it} base={ov.settings.currency} />
+            <ItemDocuments org={org} item={it} currency={ov.settings.currency} />
+
+            {/* D86/D100: a device's item: install, move or remove its device here -- the same panel as Devices */}
+            {it.device && <DeviceInstallation deviceId={it.device.id} canEdit={it.canEdit} />}
 
             <section>
               <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("inventory.item.history")}</h3>

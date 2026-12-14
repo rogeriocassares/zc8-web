@@ -37,9 +37,9 @@ Como funciona:
 
   Veja [Agentes de TV](/docs/pt-br/engineering/media-gateways/).
 
-## Quiosque
+## Quiosques
 
-`/{org}/kiosk`. Telas de recepção e videowalls.
+`/{org}/kiosks` ("Quiosque" até a D101). Telas de recepção e videowalls.
 
 1. **Pareamento:** instale o **kiozc-agent** num player; ele mostra um código e um QR code. Lendo o QR (`/pair/{código}`) ou digitando o código em Quiosque › Players, o player entra na organização. O player informa seus monitores.
 2. **Telas:** cada monitor vira uma tela. Uma tela mostra um **dashboard**, uma **playlist** ou uma **página de app**, como os painéis de recepção da Segurança.

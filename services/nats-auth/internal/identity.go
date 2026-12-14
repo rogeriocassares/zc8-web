@@ -56,7 +56,26 @@ const (
 	// Found by that public key in sites.sites. Explicit permissions: its heartbeat, events and API requests out,
 	// its org's data (the store-and-forward relay of the site's DATA stream); its config and commands in.
 	RoleSite Role = "site"
+	// RoleMeter: a meter that is its own MQTT client on NATS's MQTT listener -- a Kron KS-3000 Wi-Fi (D109). Its MQTT
+	// password is zm1_{device}_{secret} (the device credential, short enough for the meter's 60-character token field).
+	// Explicit permissions: its data topic out (MeterPermissions), its command topic in.
+	RoleMeter Role = "meter"
 )
+
+// MeterPermissions: one KS-3000 Wi-Fi meter's MQTT topics as NATS subjects (MQTT "/" = NATS "."). It publishes its readings on
+// kron/{device} (set as the meter's publish topic; services/input/lns forwards them to ingest), and subscribes to the
+// topics Kron's MQTT manual (rev 3.2 §2, §7.1) says it subscribes on connect: ks-01/{serial}/reply (commands) and
+// notify. Without a serial number in the registry it gets no command topic.
+func MeterPermissions(device, serial string) (pub, sub []string) {
+	pub = []string{"kron." + device}
+	sub = []string{"notify"}
+	if meterSerial.MatchString(serial) {
+		sub = append(sub, "ks-01."+serial+".reply")
+	}
+	return
+}
+
+var meterSerial = regexp.MustCompile(`^[0-9A-Za-z]{1,20}$`)
 
 // SitePermissions: exactly one site's subjects. Data goes to its org's DATA subjects (JetStream publish,
 // acked on its private inbox); everything else is site.{id}.* / siteapi.{id}.* / scmd.{id}.
@@ -231,6 +250,7 @@ type Directory interface {
 	AircraftLogin(aircraft string) (org, rcSN, aircraftSN, secretSHA256 string, found bool, err error)
 	TvAgentSecret(gateway string) (org string, active bool, secretSHA256 string, found bool, err error)
 	SiteByKey(publicKey string) (site, org string, active, found bool, err error)
+	MeterLogin(device string) (org string, active bool, secretSHA256, model, serial string, found bool, err error)
 }
 
 // ===== JSON directory (STUB_IDENTITIES, same shape as test_grants.py writes) =====
@@ -239,6 +259,8 @@ type stubDevice struct {
 	Org          string `json:"org"`
 	Active       bool   `json:"active"`
 	SecretSHA256 string `json:"secret_sha256"`
+	Model        string `json:"model,omitempty"`
+	Serial       string `json:"serial,omitempty"`
 }
 
 type stubMembership struct {
@@ -285,6 +307,11 @@ type stubData struct {
 }
 
 type jsonDirectory struct{ data stubData }
+
+func (j jsonDirectory) MeterLogin(device string) (string, bool, string, string, string, bool, error) {
+	d, ok := j.data.Devices[device]
+	return d.Org, d.Active, d.SecretSHA256, d.Model, d.Serial, ok, nil
+}
 
 func (j jsonDirectory) DeviceSecret(device string) (string, bool, string, bool, error) {
 	d, ok := j.data.Devices[device]
@@ -378,6 +405,8 @@ func (s *TokenResolver) Resolve(token string) (Identity, error) {
 		return s.resolveLNS(token)
 	case strings.HasPrefix(token, "zdj1_"):
 		return s.resolveDJI(token)
+	case strings.HasPrefix(token, "zm1_"):
+		return s.resolveMeter(token)
 	default:
 		return s.resolveMember(token)
 	}
@@ -406,6 +435,36 @@ func (s *TokenResolver) resolveDevice(token string) (Identity, error) {
 		Name: "dev:" + devID,
 		Tags: []string{"org:" + org, "device:" + devID},
 		TTL:  24 * time.Hour,
+	}, nil
+}
+
+func (s *TokenResolver) resolveMeter(token string) (Identity, error) {
+	parts := strings.SplitN(token, "_", 3)
+	if len(parts) != 3 {
+		return Identity{}, fmt.Errorf("malformed meter token")
+	}
+	devID, secret := parts[1], parts[2]
+	org, active, wantSHA, model, serial, ok, err := s.dir.MeterLogin(devID)
+	if err != nil {
+		return Identity{}, fmt.Errorf("meter lookup: %w", err)
+	}
+	if !ok || !active || model != "ks3000_wifi" {
+		return Identity{}, fmt.Errorf("bad meter credentials")
+	}
+	digest := sha256.Sum256([]byte(secret))
+	if !hmac.Equal([]byte(hex.EncodeToString(digest[:])), []byte(wantSHA)) {
+		return Identity{}, fmt.Errorf("bad meter credentials")
+	}
+	pub, sub := MeterPermissions(devID, serial)
+	return Identity{
+		Role: RoleMeter,
+		Name: "meter:" + devID,
+		Tags: []string{"org:" + org, "device:" + devID},
+		// Short: a revoked credential or changed serial takes effect at the meter's next connect (it reconnects at
+		// least every send interval of 10 minutes or more).
+		TTL: time.Hour,
+		Pub: pub,
+		Sub: sub,
 	}, nil
 }
 
@@ -659,6 +718,11 @@ func (p PostgresDirectory) TvAgentSecret(gateway string) (string, bool, string, 
 func (p PostgresDirectory) SiteByKey(publicKey string) (string, string, bool, bool, error) {
 	d, ok, err := p.Dir.SiteByKey(publicKey)
 	return d.ID, d.Org, d.Active, ok, err
+}
+
+func (p PostgresDirectory) MeterLogin(device string) (string, bool, string, string, string, bool, error) {
+	m, ok, err := p.Dir.MeterLogin(device)
+	return m.Org, m.Active, m.SecretSHA256, m.Model, m.Serial, ok, err
 }
 
 func (p PostgresDirectory) LNSConnectionSecret(server string) (string, string, bool, error) {

@@ -117,6 +117,8 @@ ThingPark connections publish to NATS's own MQTT listener with a password zc8 ge
 - `default_sentinel: "<sentinel bearer JWT>"` so MQTT logins reach the auth callout -- nats-bootstrap
   writes it to `keys/sentinel.conf` (`infra/nats/*.conf` include it);
 - the LNS stream and its `lns` consumer (`infra/nats/reference/03-streams.sh`);
+- the KRON stream and its `kron` consumer for Kron KS-3000 Wi-Fi meters, which log in to the same listener with their
+  `zm1_` token (D109; the `adapters` user's KRON/`ks-01.*.reply` grants are added by nats-bootstrap's `migrate_adapters_d109`);
 - `NATS_MQTT_URL` on apps/api (e.g. `mqtts://nats.example.edu.br:8883`), shown in the connection's copy fields.
 
 ## ChirpStack per-application MQTT certificates (DECISIONS.md D53)

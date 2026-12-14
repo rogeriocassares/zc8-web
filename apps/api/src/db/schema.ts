@@ -56,6 +56,7 @@ import {
   foreignKey,
   type AnyPgColumn,
   uniqueIndex,
+  doublePrecision,
 } from "drizzle-orm/pg-core";
 import { jsonb } from "./jsonb";
 import { organization, team, user } from "./auth/schema";
@@ -74,7 +75,7 @@ export type Visibility = (typeof VISIBILITIES)[number];
 // camera / recorder (D71): a video device -- its connection in security.video_endpoints, its stream(s)
 // in security.cameras; a recorder's (DVR/NVR) channels are child devices (parent_device_id + channel).
 // virtual (D88): a computed / derived data source with no hardware -- it has no inventory item.
-// D93/D94: where things are (the asset tree, see assets below): places (Smart Buildings), points, equipment.
+// D93/D94: where things are (the asset tree, see assets below): places (Places), points, equipment.
 export const ASSET_CATEGORIES = ["place", "point", "equipment"] as const;
 export type AssetCategory = (typeof ASSET_CATEGORIES)[number];
 export const PLACE_KINDS = ["site", "building", "floor", "room", "zone", "area"] as const;
@@ -105,7 +106,7 @@ const timestamps = {
 };
 
 // An ASSET (code word only -- the UI never says "asset") is any node of the one tree of where things are (D93/D94):
-//   place      -- a fixed part of the world: site > building > floor > room / zone, outdoor areas (Smart Buildings).
+//   place      -- a fixed part of the world: site > building > floor > room / zone, outdoor areas (Places).
 //                 A place people use (room, zone, area with a use) is called a SPACE.
 //   point      -- a measurement point: what is measured and where ("Water inlet - Bloco A"); history survives swaps.
 //   equipment  -- a physical thing you own that does not send data itself (hydrometer, panel, pump, vehicle, engine).
@@ -125,7 +126,7 @@ export const assets = pgTable(
     // @zc8/assets locations.ts `icon` field (DECISIONS.md D15).
     map_icon: text("map_icon"),
     parent_asset_id: uuid("parent_asset_id").references((): AnyPgColumn => assets.id),
-    // "place" (registerPlace, Smart Buildings) | "point" (registerPoint) | "equipment" (registerEquipment, gets an
+    // "place" (registerPlace, Places) | "point" (registerPoint) | "equipment" (registerEquipment, gets an
     // Inventory item) | null = not classified yet.
     category: text("category").$type<AssetCategory | null>(),
     // D94: a place's outline (GeoJSON Polygon, [lng, lat] rings): sites, buildings, outdoor areas
@@ -134,6 +135,10 @@ export const assets = pgTable(
     mobile: boolean("mobile").notNull().default(false),
     // every asset above this one, root first (trigger zc8_asset_tree) -- "everything in Block H" in one query
     ancestors: uuid("ancestors").array().notNull().default(sql`'{}'`),
+    // D103: an optional code, unique per org -- "A", "A-2", "A-201" (uppercase, hyphen-separated; CHECK in SQL)
+    code: text("code"),
+    // D108: a measurement point's utility (energy, water, gas) -- its supply tree (point_supply)
+    utility: text("utility").$type<"energy" | "water" | "gas">(),
     // Owning team (DECISIONS.md D35): who may edit the asset -- org owners/admins always, plus that
     // team's leads; team members only view. Null = org-owned (owners/admins only).
     team_id: uuid("team_id").references(() => team.id, { onDelete: "set null" }),
@@ -304,9 +309,18 @@ export const modbusChannels = pgTable(
       .references(() => sensors.id, { onDelete: "cascade" }),
     modbus_channel: integer("modbus_channel").notNull(),
     modbus_slave_id: integer("modbus_slave_id").notNull(),
+    // D109: the channel's value (0, or 1 = the second value of a quantity-2 read) and how the parser converts it to the
+    // sensor type's unit (drizzle/registry/0029); the meter profile/register/equipment it was applied from.
+    register_offset: integer("register_offset").notNull().default(0),
+    scale: doublePrecision("scale"),
+    exponent_channel: integer("exponent_channel"),
+    transform: text("transform"),
+    profile: text("profile"),
+    register_key: text("register_key"),
+    meter_asset_id: uuid("meter_asset_id").references(() => assets.id, { onDelete: "set null" }),
     ...timestamps,
   },
-  (table) => [unique().on(table.device_bus_id, table.modbus_channel, table.modbus_slave_id)]
+  (table) => [unique("modbus_channels_bus_channel_offset_key").on(table.device_bus_id, table.modbus_channel, table.register_offset)]
 );
 
 // D86: where a device has been installed / what an asset was measured by (time ranges). Written only by the
@@ -639,3 +653,37 @@ export type Device = typeof devices.$inferSelect;
 export type DeviceModel = typeof deviceModels.$inferSelect;
 export type DeviceGroup = typeof deviceGroups.$inferSelect;
 export type Command = typeof commands.$inferSelect;
+
+// D108: the supply tree -- a measurement point fed by another (same utility), with dates (rewiring never rewrites the
+// past; one open link per point), and the places a point serves. src/routes/supply.ts.
+export const pointSupply = pgTable(
+  "point_supply",
+  {
+    id: uuidv7Id(),
+    organization_id: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    point_id: uuid("point_id").notNull(),
+    fed_by: uuid("fed_by").notNull(),
+    valid_from: timestamp("valid_from", { withTimezone: true }).notNull().defaultNow(),
+    valid_to: timestamp("valid_to", { withTimezone: true }),
+    set_by: uuid("set_by").references(() => user.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("point_supply_fed_by_idx").on(t.fed_by),
+    foreignKey({ name: "point_supply_point_fk", columns: [t.organization_id, t.point_id], foreignColumns: [assets.organization_id, assets.id] }).onDelete("cascade"),
+    foreignKey({ name: "point_supply_fed_by_fk", columns: [t.organization_id, t.fed_by], foreignColumns: [assets.organization_id, assets.id] }).onDelete("cascade"),
+  ],
+);
+
+export const pointServes = pgTable(
+  "point_serves",
+  {
+    organization_id: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    point_id: uuid("point_id").notNull(),
+    place_id: uuid("place_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "point_serves_pkey", columns: [t.point_id, t.place_id] }),
+    foreignKey({ name: "point_serves_point_fk", columns: [t.organization_id, t.point_id], foreignColumns: [assets.organization_id, assets.id] }).onDelete("cascade"),
+    foreignKey({ name: "point_serves_place_fk", columns: [t.organization_id, t.place_id], foreignColumns: [assets.organization_id, assets.id] }).onDelete("cascade"),
+  ],
+);

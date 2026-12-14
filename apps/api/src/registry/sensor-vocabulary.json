@@ -190,6 +190,12 @@
     "value_type": "float",
     "verified": true
   },
+  "engine_speed": {
+    "unit": "r/min",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
   "env_sensor_fail_status": {
     "kind": "bool",
     "value_type": "bool",
@@ -212,6 +218,18 @@
   },
   "frequency": {
     "unit": "Hz",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "frequency_bus": {
+    "unit": "Hz",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "fuel_level": {
+    "unit": "%",
     "kind": "quantity",
     "value_type": "float",
     "verified": true
@@ -806,6 +824,12 @@
     "verified": true
   },
   "voltage_u_ll_avg": {
+    "unit": "V",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "voltage_u_ln_avg": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",

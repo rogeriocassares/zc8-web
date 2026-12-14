@@ -13,13 +13,13 @@ import { devices } from "../db/schema";
 import { items, movements } from "../db/inventory/schema";
 
 // deviceId -> inventory number, for device lists.
-export async function inventoryCodes(orgId: string | null, deviceIds: string[]): Promise<Map<string, string | null>> {
+export async function inventoryCodes(orgId: string | null, deviceIds: string[]): Promise<Map<string, { code: string | null; itemId: string }>> {
   if (!deviceIds.length) return new Map();
   const rows = await db
-    .select({ deviceId: items.deviceId, code: items.code })
+    .select({ deviceId: items.deviceId, code: items.code, itemId: items.id })
     .from(items)
     .where(and(inArray(items.deviceId, deviceIds), orgId ? eq(items.organizationId, orgId) : undefined));
-  return new Map(rows.filter((r) => r.deviceId).map((r) => [r.deviceId!, r.code]));
+  return new Map(rows.filter((r) => r.deviceId).map((r) => [r.deviceId!, { code: r.code, itemId: r.itemId }]));
 }
 
 // Give a device its inventory number: link the item that has it, or create that item; null unlinks

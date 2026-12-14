@@ -7,30 +7,17 @@ package kron
 
 import (
 	"log"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/zc8-io/zc8/packages/go-parse/record"
 )
 
-type Metadata struct {
-	U0  float64 `json:"U0"`
-	I0  float64 `json:"I0"`
-	F1  float64 `json:"F1"`
-	P0  float64 `json:"P0"`
-	Q0  float64 `json:"Q0"`
-	FP0 float64 `json:"FP0"`
-	EA  float64 `json:"EA"`
-	ER  float64 `json:"ER"`
-	EAN float64 `json:"EAN"`
-	ERN float64 `json:"ERN"`
-	CE  float64 `json:"CE"`
-}
-
 type Message struct {
-	Variable string   `json:"variable"`
-	Time     string   `json:"time"`
-	Metadata Metadata `json:"metadata"`
+	Variable string         `json:"variable"`
+	Time     string         `json:"time"`
+	Metadata map[string]any `json:"metadata"`
 }
 
 type jsonParser func(string, string, string) []record.SensorDataRecord
@@ -51,40 +38,44 @@ func parserKey(model, submodel string) string {
 	return strings.ToUpper(model) + "_" + strings.ToUpper(submodel)
 }
 
-func buildRecords(md Metadata, dm, deviceID, provider string, ts time.Time) []record.SensorDataRecord {
-	st := record.ST
+// wifiSymbols: the KS-3000 MQTT JSON's quantity symbols (Kron's "Konect/KS-3000 - IoT - Protocolo MQTT" rev 3.2 §4
+// table, the ones the KS-3000 sends) -> zc8 sensor types, the same types the LoRa decoder gives the same quantities.
+// Units as the manual's table: V, A, Hz, W, var, VA, kWh, kvarh, kVAh. Symbols without a zc8 sensor type (demands,
+// digital inputs/outputs, per-phase energies) are not read.
+var wifiSymbols = map[string]string{
+	"U0": record.ST.VoltageULLAvg, "U12": record.ST.VoltageU12, "U23": record.ST.VoltageU23, "U31": record.ST.VoltageU31,
+	"U1": record.ST.VoltageU1, "U2": record.ST.VoltageU2, "U3": record.ST.VoltageU3,
+	"I0": record.ST.CurrentIAvg, "IN": record.ST.CurrentIN, "I1": record.ST.CurrentI1, "I2": record.ST.CurrentI2, "I3": record.ST.CurrentI3,
+	"F1": record.ST.Frequency,
+	"P0": record.ST.PowerPTotal, "P1": record.ST.PowerP1, "P2": record.ST.PowerP2, "P3": record.ST.PowerP3,
+	"Q0": record.ST.PowerQTotal, "Q1": record.ST.PowerQ1, "Q2": record.ST.PowerQ2, "Q3": record.ST.PowerQ3,
+	"S0": record.ST.PowerSTotal, "S1": record.ST.PowerS1, "S2": record.ST.PowerS2, "S3": record.ST.PowerS3,
+	"FP0": record.ST.PowerFactor, "FP1": record.ST.PowerFactor1, "FP2": record.ST.PowerFactor2, "FP3": record.ST.PowerFactor3,
+	"HORIM": record.ST.Horimetre,
+	"EA":    record.ST.EnergyAPlus, "ER": record.ST.EnergyQPlus, "EAN": record.ST.EnergyAMinus, "ERN": record.ST.EnergyQMinus, "ES": record.ST.EnergySTotal,
+	"CE": record.ST.ErrorCode,
+}
+
+// buildRecords: one reading per known symbol the message carries (a 0 is a reading; a symbol it doesn't carry is none),
+// in a stable order.
+func buildRecords(md map[string]any, dm, deviceID, provider string, ts time.Time) []record.SensorDataRecord {
+	keys := make([]string, 0, len(md))
+	for k := range md {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	var out []record.SensorDataRecord
-	if md.U0 != 0 {
-		out = append(out, record.NewFloat(st.VoltageULLAvg, dm, deviceID, provider, md.U0, ts))
+	for _, k := range keys {
+		st, ok := wifiSymbols[k]
+		if !ok {
+			continue
+		}
+		v, ok := md[k].(float64)
+		if !ok {
+			continue
+		}
+		out = append(out, record.NewFloat(st, dm, deviceID, provider, v, ts))
 	}
-	if md.I0 != 0 {
-		out = append(out, record.NewFloat(st.CurrentIAvg, dm, deviceID, provider, md.I0, ts))
-	}
-	if md.F1 != 0 {
-		out = append(out, record.NewFloat(st.Frequency, dm, deviceID, provider, md.F1, ts))
-	}
-	if md.P0 != 0 {
-		out = append(out, record.NewFloat(st.PowerPTotal, dm, deviceID, provider, md.P0, ts))
-	}
-	if md.Q0 != 0 {
-		out = append(out, record.NewFloat(st.PowerQTotal, dm, deviceID, provider, md.Q0, ts))
-	}
-	if md.FP0 != 0 {
-		out = append(out, record.NewFloat(st.PowerFactor, dm, deviceID, provider, md.FP0, ts))
-	}
-	if md.EA != 0 {
-		out = append(out, record.NewFloat(st.EnergyAPlus, dm, deviceID, provider, md.EA, ts))
-	}
-	if md.ER != 0 {
-		out = append(out, record.NewFloat(st.EnergyQPlus, dm, deviceID, provider, md.ER, ts))
-	}
-	if md.EAN != 0 {
-		out = append(out, record.NewFloat(st.EnergyAMinus, dm, deviceID, provider, md.EAN, ts))
-	}
-	if md.ERN != 0 {
-		out = append(out, record.NewFloat(st.EnergyQMinus, dm, deviceID, provider, md.ERN, ts))
-	}
-	out = append(out, record.NewFloat(st.ErrorCode, dm, deviceID, provider, md.CE, ts))
 	return out
 }
 

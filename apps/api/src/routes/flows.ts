@@ -6,11 +6,12 @@
 //   GET /api/orgs/:org/flows            design + assets with coordinates + bindable meters
 //   PUT /api/orgs/:org/flows            owners/admins: save the design
 //   GET /api/orgs/:org/flows/values     live value per bound edge
+// D108: when the org has a supply tree (src/routes/supply.ts), the design is generated from it (generated: true).
 import { Elysia, t } from "elysia";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client";
 import { orgApps } from "../db/projects/schema";
-import { assets } from "../db/schema";
+import { assets, devices, pointSupply } from "../db/schema";
 import { isDenied, resolveAccess } from "../access/guard";
 import { latestValues, listMeters } from "../energy/overview";
 import { getWaterSettings, waterUnits } from "../water/overview";
@@ -50,10 +51,80 @@ const edgeSchema = t.Object({
 const designSchema = t.Object({ nodes: t.Array(nodeSchema, { maxItems: 300 }), edges: t.Array(edgeSchema, { maxItems: 600 }) });
 type Design = typeof designSchema.static;
 
-async function getDesign(orgId: string): Promise<Design> {
+async function getDesign(orgId: string): Promise<Design & { generated?: boolean }> {
+  const supply = await supplyDesign(orgId);
+  if (supply) return { ...supply, generated: true };
   const [row] = await db.select({ config: orgApps.config }).from(orgApps).where(and(eq(orgApps.organizationId, orgId), eq(orgApps.appSlug, "flows")));
   const c = (row?.config ?? {}) as Partial<Design>;
   return { nodes: c.nodes ?? [], edges: c.edges ?? [] };
+}
+
+
+// Live value per meter: energy = total active power (kW, a reading from the last hour), water = the hydrometer's flow
+// over the last hour (m³/h, from the counter and the meter's liters per pulse). Shared with the supply view (D108).
+export async function liveMeterValues(orgId: string, orgSlug: string, energyIds: string[], waterIds: string[]) {
+  const now = new Date();
+  const wantWater = new Set(waterIds);
+  const [latest, water, settings] = await Promise.all([energyIds.length ? latestValues(orgSlug, energyIds, ["power_p_total"], now) : new Map(), waterUnits(orgId), getWaterSettings(orgId)]);
+  const out = new Map<string, { value: number; unit: string; at: string }>();
+  for (const id of energyIds) {
+    const p = latest.get(id)?.get("power_p_total");
+    if (p && now.getTime() - p.t < 3_600_000) out.set(id, { value: p.v / 1000, unit: "kW", at: new Date(p.t).toISOString() });
+  }
+  const wm = water.meters.filter((m) => wantWater.has(m.deviceId));
+  if (wm.length) {
+    const pulses = await readSensors(orgSlug, wm.map((m) => ({ sensorId: m.sensorId, deviceId: m.deviceId, sensorType: "pulse_count" })), new Date(now.getTime() - 2 * 3_600_000), now);
+    for (const m of wm) {
+      const lpp = settings.meters[m.deviceId]?.litersPerPulse ?? settings.defaultLitersPerPulse;
+      const pts = (pulses.get(m.sensorId) ?? []).filter((x) => x.t >= now.getTime() - 3_600_000);
+      if (pts.length >= 2) {
+        const hours = (pts.at(-1)!.t - pts[0]!.t) / 3_600_000 || 1;
+        out.set(m.deviceId, { value: (usage(pts).total * lpp) / 1000 / hours, unit: "m³/h", at: new Date(pts.at(-1)!.t).toISOString() });
+      }
+    }
+  }
+  return out;
+}
+
+// D108: when the org has a supply tree, the flow map draws it -- one node per measurement point in a supply link
+// (placed at the point's coordinates or its nearest located place; points that share a spot are spread a little),
+// one edge per "fed by" link, bound to the meter installed at the fed point. Positions can be refined later; the
+// tree itself is edited in the supply view, not here.
+async function supplyDesign(orgId: string): Promise<Design | null> {
+  const links = await db.select().from(pointSupply).where(and(eq(pointSupply.organization_id, orgId), isNull(pointSupply.valid_to)));
+  if (!links.length) return null;
+  const all = await db.select({ id: assets.id, name: assets.asset_name, code: assets.code, coords: assets.asset_coords, parent: assets.parent_asset_id, utility: assets.utility }).from(assets).where(eq(assets.organization_id, orgId));
+  const byId = new Map(all.map((a) => [a.id, a]));
+  const located = (id: string) => {
+    for (let cur = byId.get(id), n = 0; cur && n < 20; cur = cur.parent ? byId.get(cur.parent) : undefined, n++) {
+      const c = cur.coords as { latitude?: number; longitude?: number } | null;
+      if (typeof c?.latitude === "number" && typeof c?.longitude === "number") return { lat: c.latitude, lng: c.longitude };
+    }
+    return null;
+  };
+  const ids = [...new Set(links.flatMap((l) => [l.point_id, l.fed_by]))];
+  const fedPoints = new Set(links.map((l) => l.point_id));
+  const meters = await db.select({ id: devices.id, at: devices.asset_id }).from(devices).where(and(eq(devices.organization_id, orgId), inArray(devices.asset_id, ids)));
+  const meterOf = new Map(meters.map((m) => [m.at!, m.id]));
+  const taken = new Map<string, number>();
+  const nodes: Design["nodes"] = [];
+  for (const id of ids) {
+    const p = byId.get(id);
+    const pos = located(id);
+    if (!p || !pos) continue;
+    const k = `${pos.lat.toFixed(5)}:${pos.lng.toFixed(5)}`;
+    const n = taken.get(k) ?? 0;
+    taken.set(k, n + 1);
+    const ang = n * 2.4; // golden-angle spiral: points on one building don't sit on top of each other
+    const r = n ? 0.00008 * Math.sqrt(n) : 0;
+    nodes.push({ id, label: p.code ? `${p.code} · ${p.name}` : p.name, assetId: id, kind: fedPoints.has(id) ? "building" : p.utility === "water" ? "source" : "substation", lat: pos.lat + r * Math.sin(ang), lng: pos.lng + r * Math.cos(ang) });
+  }
+  const placed = new Set(nodes.map((n) => n.id));
+  const edges: Design["edges"] = links
+    .filter((l) => placed.has(l.point_id) && placed.has(l.fed_by))
+    .map((l) => ({ id: l.id, from: l.fed_by, to: l.point_id, layer: byId.get(l.point_id)?.utility === "water" ? ("water" as const) : ("energy" as const), meterDeviceId: meterOf.get(l.point_id) ?? null }))
+    .filter((e) => byId.get(e.to)?.utility !== "gas");
+  return { nodes, edges };
 }
 
 export const flowRoutes = new Elysia()
@@ -75,7 +146,9 @@ export const flowRoutes = new Elysia()
         .sort((a, b) => a.name.localeCompare(b.name));
       return {
         design,
-        canEdit: ctx.role === "owner" || ctx.role === "admin",
+        // D108: a design generated from the supply tree is edited in the supply view (Energy / Water Center)
+        canEdit: !design.generated && (ctx.role === "owner" || ctx.role === "admin"),
+        generated: !!design.generated,
         assets: located,
         meters: {
           energy: energy.filter((m) => m.power).map((m) => ({ deviceId: m.deviceId, label: m.label })),
@@ -111,31 +184,13 @@ export const flowRoutes = new Elysia()
       const ctx = await access(request, set, params.org);
       if ("error" in ctx) return ctx;
       const design = await getDesign(ctx.orgId);
-      const now = new Date();
       const energyIds = [...new Set(design.edges.filter((e) => e.layer === "energy" && e.meterDeviceId).map((e) => e.meterDeviceId!))];
-      const waterIds = new Set(design.edges.filter((e) => e.layer === "water" && e.meterDeviceId).map((e) => e.meterDeviceId!));
-      const [latest, water, settings] = await Promise.all([latestValues(ctx.orgSlug, energyIds, ["power_p_total"], now), waterUnits(ctx.orgId), getWaterSettings(ctx.orgId)]);
-      const wm = water.meters.filter((m) => waterIds.has(m.deviceId));
-      const pulses = await readSensors(ctx.orgSlug, wm.map((m) => ({ sensorId: m.sensorId, deviceId: m.deviceId, sensorType: "pulse_count" })), new Date(now.getTime() - 2 * 3_600_000), now);
-      const flow = new Map<string, { v: number; t: number }>();
-      for (const m of wm) {
-        const lpp = settings.meters[m.deviceId]?.litersPerPulse ?? settings.defaultLitersPerPulse;
-        const pts = (pulses.get(m.sensorId) ?? []).filter((p) => p.t >= now.getTime() - 3_600_000);
-        if (pts.length >= 2) {
-          const hours = (pts.at(-1)!.t - pts[0]!.t) / 3_600_000 || 1;
-          flow.set(m.deviceId, { v: (usage(pts).total * lpp) / 1000 / hours, t: pts.at(-1)!.t });
-        }
-      }
+      const waterIds = [...new Set(design.edges.filter((e) => e.layer === "water" && e.meterDeviceId).map((e) => e.meterDeviceId!))];
+      const live = await liveMeterValues(ctx.orgId, ctx.orgSlug, energyIds, waterIds);
       const out: Record<string, { value: number; unit: string; at: string }> = {};
       for (const e of design.edges) {
-        if (!e.meterDeviceId) continue;
-        if (e.layer === "energy") {
-          const p = latest.get(e.meterDeviceId)?.get("power_p_total");
-          if (p && now.getTime() - p.t < 3_600_000) out[e.id] = { value: p.v / 1000, unit: "kW", at: new Date(p.t).toISOString() };
-        } else {
-          const f = flow.get(e.meterDeviceId);
-          if (f) out[e.id] = { value: f.v, unit: "m³/h", at: new Date(f.t).toISOString() };
-        }
+        const v = e.meterDeviceId ? live.get(e.meterDeviceId) : undefined;
+        if (v && ((e.layer === "energy" && v.unit === "kW") || (e.layer === "water" && v.unit === "m³/h"))) out[e.id] = v;
       }
       return out;
     },

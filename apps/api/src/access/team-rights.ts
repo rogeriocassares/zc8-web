@@ -1,5 +1,5 @@
 // Team-level rights inside an org (DECISIONS.md D35), shared by every route that edits team-owned
-// rows (assets, Industry Process lines, test benches). What a team sees in an org app is its grant
+// rows (assets, Manufacturing lines, test benches). What a team sees in an org app is its grant
 // (src/access/app-view.ts, DECISIONS.md D43):
 //
 //   org owner/admin       -- edits everything in the org, sees every slice

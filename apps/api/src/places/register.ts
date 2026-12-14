@@ -1,5 +1,5 @@
 // D93/D94: one way in for each kind of node in the asset tree (public.assets, one id space):
-//   places     -- registerPlace, called by Smart Buildings only (its managers create the place tree): site > building >
+//   places     -- registerPlace, called by Places only (its managers create the place tree): site > building >
 //                 floor > room / zone, and outdoor areas. Sites, buildings and areas may have an outline (boundary).
 //   points     -- registerPoint: a measurement point ("Water inlet - Bloco A") in a place or in equipment. Created by
 //                 whoever installs a meter (Devices). No Inventory item, no placement history: it doesn't move.
@@ -69,7 +69,24 @@ export function normalizeBoundary(kind: string, b: unknown): GeoPolygon | null {
   return { type: "Polygon", coordinates: [pts] };
 }
 
-export type PlaceInput = { orgId: string; kind: PlaceKind; name: string; parentId?: string | null; teamId?: string | null; coords?: unknown; boundary?: unknown };
+export type PlaceInput = { orgId: string; kind: PlaceKind; name: string; code?: string | null; parentId?: string | null; teamId?: string | null; coords?: unknown; boundary?: unknown };
+
+// D103: a place code as people type it ("a 201", "a_201", "A.201") -> the convention ("A-201"); null when empty.
+// Uppercase letters and digits, the hyphen the only separator. Throws a PlaceError when it can't be one.
+export const PLACE_CODE = /^[A-Z0-9]+(-[A-Z0-9]+)*$/;
+export function normalizePlaceCode(raw: string | null | undefined): string | null {
+  const c = (raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s_.\/]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (!c) return null;
+  if (c.length > 40 || !PLACE_CODE.test(c)) throw new PlaceError("a code is letters and digits, parts joined by a hyphen (A-201)");
+  return c;
+}
 
 export async function registerPlace(tx: Tx, i: PlaceInput) {
   if (!(PLACE_KINDS as readonly string[]).includes(i.kind)) throw new PlaceError(`kind: one of ${PLACE_KINDS.join(", ")}`);
@@ -86,6 +103,7 @@ export async function registerPlace(tx: Tx, i: PlaceInput) {
       asset_slug: await uniqueSlug(tx, i.orgId, i.name),
       asset_type: i.kind,
       category: "place",
+      code: normalizePlaceCode(i.code),
       parent_asset_id: parent?.id ?? null,
       asset_coords: (i.coords as never) ?? null,
       boundary,
@@ -118,7 +136,7 @@ export async function registerPoint(tx: Tx, i: PointInput) {
   return row!;
 }
 
-export const EQUIPMENT_VIA = ["inventory", "irrigation", "manufacturing", "testbench", "registry"] as const;
+export const EQUIPMENT_VIA = ["inventory", "irrigation", "industry", "testbench", "registry"] as const;
 export type EquipmentVia = (typeof EQUIPMENT_VIA)[number];
 
 export type EquipmentInput = {
@@ -139,7 +157,7 @@ export async function registerEquipment(tx: Tx, i: EquipmentInput) {
   const name = i.name.trim();
   if (!name) throw new PlaceError("equipment needs a name");
   const type = i.type?.trim().toLowerCase().replace(/\s+/g, "_") || null;
-  if (type && (PLACE_KINDS as readonly string[]).includes(type)) throw new PlaceError(`"${type}" is a place: places are created in Smart Buildings`);
+  if (type && (PLACE_KINDS as readonly string[]).includes(type)) throw new PlaceError(`"${type}" is a place: places are created in Places`);
   const parent = await parentOf(tx, i.orgId, i.parentId);
   if (parent && parent.category === null) throw new PlaceError("where it stands isn't classified yet (place, point or equipment)");
   // who and why for the item and the placement history (triggers read them for this transaction)
@@ -171,6 +189,6 @@ export function placeFailure(err: unknown): { status: number; error: string } | 
   const code = e?.cause?.errno ?? e?.errno;
   if (code === "23514") return { status: 400, error: e.cause?.message ?? e.message ?? "not allowed by the place rules" };
   if (code === "23503") return { status: 400, error: "team or parent isn't part of this organization" };
-  if (code === "23505") return { status: 409, error: "something with this name/slug already exists" };
+  if (code === "23505") return { status: 409, error: /assets_org_code_key/.test(`${e?.cause?.message ?? ""} ${e?.message ?? ""}`) ? "that code is already used by another place" : "something with this name/slug already exists" };
   return null;
 }

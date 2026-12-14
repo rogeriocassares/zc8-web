@@ -43,8 +43,8 @@ export const rigs = weblabSchema.table(
     // Parameters last applied to the rig (validated by its kind), and the session epoch counter.
     params: jsonb<Record<string, unknown>>("params").notNull().default({}),
     epoch: integer("epoch").notNull().default(0),
-    // A camera of the org's Cameras app (D27; RTSP ones play over WebRTC, D32) -- watched through
-    // this rig's own access, so students and public viewers don't need the Cameras app ...
+    // A camera of the org's TVs app (D27; RTSP ones play over WebRTC, D32) -- watched through
+    // this rig's own access, so students and public viewers don't need the TVs app ...
     cameraId: uuid("camera_id").references(() => streams.id, { onDelete: "set null" }),
     // ... or a direct browser-playable URL: hls | mjpeg | snapshot | embed.
     cameraKind: text("camera_kind"),

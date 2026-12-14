@@ -10,7 +10,7 @@ export type Asset = {
   asset_type?: string | null;
   // Owning team (D35): its leads may edit the asset; null = org-owned (owners/admins only).
   team_id?: string | null;
-  // D93/D94: "place" (Smart Buildings) | "point" (a measurement point) | "equipment" (Inventory) | null = to classify
+  // D93/D94: "place" (Places) | "point" (a measurement point) | "equipment" (Inventory) | null = to classify
   category?: "place" | "point" | "equipment" | null;
   mobile?: boolean;
 };
@@ -31,6 +31,8 @@ export type Device = {
   asset_id: string | null;
   // D81: the org's inventory number for this physical unit (its Inventory item), if it has one
   inventory_code?: string | null;
+  // D100: its Inventory item -- the number is changed there once the device has one
+  inventory_item_id?: string | null;
   // D43: devices are the org's (everyone with an app sees them) unless restricted to their team.
   team_id?: string | null;
   visibility?: "org" | "team" | "public";

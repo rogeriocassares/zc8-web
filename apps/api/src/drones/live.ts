@@ -1,5 +1,5 @@
 // Live video of DJI aircraft (DECISIONS.md D54, phase 2). The aircraft's camera is a security.cameras
-// row of kind "drone" -- so it also shows in the Cameras app, and plays like an RTSP camera (WebRTC /
+// row of kind "drone" -- so it also shows in the TVs app, and plays like an RTSP camera (WebRTC /
 // HLS through a video gateway). DJI Pilot 2 pushes it: zc8 asks the DJI bridge (services/input/lns,
 // over NATS dji.cmd.{aircraft}) to send live_start_push with an RTMP URL on the camera's gateway
 // (rtmp://{gateway}/pub/{camera}?token={publish token}, src/media/gateways.ts pushInfo); the bridge

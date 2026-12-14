@@ -9,9 +9,9 @@ app; recebem **acesso** a ele. Esta página explica esse modelo e lista todos os
 descrevem cada app como funciona hoje, agrupados por área:
 
 - [Dispositivos e dados](/docs/pt-br/apps/data/): Dispositivos, Mapa de sensores, Ao vivo, Alertas & Relatórios
-- [Operação do campus](/docs/pt-br/apps/campus/): Energia & Água, Prédios Inteligentes, Manutenção, Inventário, Segurança, Recarga xEV
+- [Operação do campus](/docs/pt-br/apps/campus/): Energia & Água, Locais, Manutenção, Inventário, Segurança, Recarga xEV
 - [Vídeo e telas](/docs/pt-br/apps/video/): TVs, Quiosque, Drones
-- [Laboratórios, veículos, manufatura e ensaios](/docs/pt-br/apps/labs/): WebLab, Telemetria veicular, Manufatura, Bancadas de Teste de Motores, Irrigação
+- [Laboratórios, veículos, indústria e ensaios](/docs/pt-br/apps/labs/): WebLab, Telemetria veicular, Indústria, Bancadas de Teste de Motores, Irrigação
 - [Administração e operação](/docs/pt-br/apps/administration/): SRE, a Administração da organização, o console da plataforma
 
 ## Organização, time, app
@@ -30,7 +30,7 @@ descrevem cada app como funciona hoje, agrupados por área:
     - **Escopos:** a organização inteira, os dispositivos do próprio time, alguns ativos, alguns grupos de dispositivos ou alguns itens do app (bancadas, áreas irrigadas, aeronaves).
     - Os membros do time abrem o app com o que a concessão permite. `?team=` no endereço abre a visão daquele time.
   - Alguns apps podem ser abertos por **todos os membros** da organização, sem time:
-    - Prédios Inteligentes, quando instalado com o público "organização inteira" (alunos procurando software e reservando salas);
+    - Locais, quando instalado com o público "organização inteira" (alunos procurando software e reservando salas);
     - Recarga xEV (cada membro carrega o próprio veículo);
     - WebLab, quando um experimento está aberto à organização e ligado.
 - **O que os papéis significam** depende do app. Por exemplo:
@@ -55,7 +55,7 @@ o motivo) e os times da organização.
 
 - **Áreas de trabalho:** apps relacionados aparecem como uma entrada com abas no topo:
   - **Alertas & Relatórios:** Relatórios, Alertas;
-  - **Prédios Inteligentes:** Prédios Inteligentes, Manutenção;
+  - **Locais:** Locais, Manutenção;
   - **Energia & Água:** Centro de Energia, Centro de Água;
   - **Telemetria veicular:** Telemetria, Análise de corrida.
 - Cada aba continua sendo um app com seu próprio acesso: quem tem só Manutenção vê só essa aba.
@@ -71,20 +71,20 @@ o motivo) e os times da organização.
 | Relatórios | `/{org}/reports` | **Relatórios em PDF ou planilha**, baixados, enviados por e-mail ou agendados | Em uso |
 | Centro de Energia | `/{org}/energy` | Consumo, demanda, qualidade de energia e custo dos medidores elétricos | Em uso |
 | Centro de Água | `/{org}/water` | Consumo, nível dos reservatórios e hidrômetros | Em uso |
-| Prédios Inteligentes | `/{org}/buildings` | Prédios, andares e salas nas plantas; reservas de salas; software dos PCs dos laboratórios | Em uso |
+| Locais | `/{org}/places` | Prédios, andares e salas nas plantas; reservas de salas; software dos PCs dos laboratórios | Em uso |
 | Manutenção | `/{org}/facilities` | Relatar um problema; ordens de serviço até a solução | Em uso |
 | Inventário | `/{org}/inventory` | O registro patrimonial: itens com seus números de patrimônio (código de barras, QR, RFID), onde estão, os dispositivos que são | Em uso |
 | Segurança | `/{org}/safety` | Cruzes de ocorrências do trabalho e do público, relatórios mensais, painéis de recepção | Em uso |
 | Recarga xEV | `/{org}/ev` | **Carregadores OCPP:** membros carregam; gestores cuidam de carregadores, preços e cartões RFID | Em uso (OCPP 1.6J e 2.0.1) |
 | TVs | `/{org}/tvs` | Todas as transmissões dos agentes de TV: câmeras, gravadores, drones, transmissores RTMP/SRT | Em uso |
-| Quiosque | `/{org}/kiosk` | Telas de recepção e videowalls com o kiozc-agent: dashboards, playlists, tomada de tela | Em uso |
+| Quiosques | `/{org}/kiosks` | Telas de recepção e videowalls com o kiozc-agent: dashboards, playlists, tomada de tela | Em uso |
 | Drones | `/{org}/drones` | **Aeronaves DJI:** mapa e telemetria ao vivo, voos, autorizações, rotas, vídeo ao vivo | Fase 1 |
 | WebLab | `/{org}/weblab` | Experimentos reais controlados à distância, uma pessoa por vez | Em uso, experimentos simulados marcados "Simulado" (veja [WebLab](/docs/pt-br/apps/labs/#weblab)) |
 | Telemetria | `/{org}/telemetry` | A telemetria CAN de um veículo ao vivo | Em uso |
 | Análise de corrida | `/{org}/race` | Voltas, canais e sobreposições de uma sessão registrada | Em uso |
-| Manufatura | `/{org}/manufacturing` | Linhas de produção e montagem como blocos de ativos e seus dispositivos, ao vivo | Em uso |
+| Indústria | `/{org}/industry` | Linhas de processo -- montagem, processamento de alimentos, embalagem -- como blocos de ativos e seus dispositivos, ao vivo | Em uso |
 | Bancadas de Teste de Motores | `/{org}/testbench` | Bancadas, motores e os dados de cada ensaio | Em uso |
-| Irrigação | `/{org}/irrigation` | **Áreas irrigadas em escala:** solo ao vivo por profundidade, experimentos agronômicos | Em uso |
+| Agro | `/{org}/agro` | **A fazenda.** Módulo Irrigação: áreas irrigadas em escala, solo ao vivo por profundidade, experimentos agronômicos | Em uso |
 | SRE | `/{org}/sre` | O que está no ar, fora, falhando ou esperando | Donos/admins |
 
 **Sem dados simulados (D64):** dados de demonstração não alimentam mais os apps reais. O simulador de dispositivo, o PC de demonstração da bancada e os simuladores locais de

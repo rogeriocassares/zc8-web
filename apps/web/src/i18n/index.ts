@@ -81,3 +81,12 @@ export const fmtDateTime = (d: string | number | Date) => new Date(d).toLocaleSt
 export const fmtDate = (d: string | number | Date, opts?: Intl.DateTimeFormatOptions) => new Date(d).toLocaleDateString(locale, opts);
 export const fmtTime = (d: string | number | Date, opts?: Intl.DateTimeFormatOptions) => new Date(d).toLocaleTimeString(locale, opts);
 export const fmtNumber = (n: number, opts?: Intl.NumberFormatOptions) => n.toLocaleString(locale, opts);
+// An amount of money in an ISO currency ("R$ 1.234,50"); null/empty -> "—". A bad code falls back to the plain number.
+export const fmtMoney = (n: number | string | null | undefined, currency: string, opts?: Intl.NumberFormatOptions) => {
+  if (n === null || n === undefined || n === "") return "—";
+  try {
+    return Number(n).toLocaleString(locale, { style: "currency", currency, ...opts });
+  } catch {
+    return `${Number(n).toLocaleString(locale, { maximumFractionDigits: 2 })} ${currency}`;
+  }
+};

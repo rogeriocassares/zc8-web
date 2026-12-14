@@ -260,6 +260,19 @@ migrate_adapters_d53() {
   echo "adapters user: + LNS consumer, lns.*.*.down.> (D53), adapters.creds rewritten -- restart lns, http-adapter, upload"
 }
 
+migrate_adapters_d109() {
+  local nscx=(nsc --config-dir "$NSC_DIR/config" --data-dir "$NSC_DIR/stores" --keystore-dir "$NSC_DIR/keys")
+  "${nscx[@]}" describe user --account APP --name adapters --json 2>/dev/null | jq -e '.nats.pub.allow // [] | index("$JS.API.CONSUMER.MSG.NEXT.KRON.kron")' >/dev/null && return 0
+  "${nscx[@]}" edit user --account APP --name adapters \
+    --allow-pub '$JS.API.CONSUMER.INFO.KRON.kron,$JS.API.CONSUMER.MSG.NEXT.KRON.kron,$JS.ACK.KRON.kron.>,ks-01.*.reply' >/dev/null
+  "${nscx[@]}" generate creds --account APP --name adapters > "$OUT/adapters.creds.new"
+  chmod 0600 "$OUT/adapters.creds.new"
+  mv "$OUT/adapters.creds.new" "$OUT/adapters.creds"
+  rm -f "$OUT/adapters-lns.creds"
+  export_lns_creds
+  echo "adapters user: + KRON consumer, ks-01.*.reply (D109), adapters.creds rewritten -- restart lns, http-adapter, upload"
+}
+
 if [ -f /data/auth.conf ]; then
   echo "nats-keys already bootstrapped (/data/auth.conf exists) -- skipping bootstrap"
   export_service_sk
@@ -277,6 +290,7 @@ if [ -f /data/auth.conf ]; then
   migrate_api_d71
   migrate_api_d74
   migrate_api_d84
+  migrate_adapters_d109
   export_default_sentinel
   exit 0
 fi

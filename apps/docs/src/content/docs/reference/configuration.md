@@ -18,7 +18,7 @@ sending mail.
 
 | Where | Who | What |
 | --- | --- | --- |
-| `/admin` › **Settings** | platform admins | public URL, SMTP, default maps key, NATS addresses and keys, Prometheus URL, DJI Pilot 2, OCPP URL, TURN/ICE servers, billing |
+| `/admin` › **Settings** | platform admins | public URL and its aliases (other addresses of the same platform -- e.g. a LAN IP -- whose browsers are trusted; an install on a private address trusts any LAN origin by itself, D99), SMTP, default maps key, NATS addresses and keys, Prometheus URL, DJI Pilot 2, OCPP URL, TURN/ICE servers, billing |
 | `/{org}/admin` › **Sign-in & keys** | organization owners/admins | the organization's own Microsoft Entra ID / Google / OIDC sign-in, password sign-in on or off, SSO required, auto-join by e-mail domain, its own maps key |
 | `/{org}/admin` › **Integrations** | organization owners/admins | the organization's InfluxDB (read/write), MQTT, webhooks, LoRaWAN network servers (ChirpStack, ThingPark), video gateways |
 

@@ -9,12 +9,7 @@ description: The Devices app, the Sensor map, Live, Alerts and Reports — how d
 
 | Tab | What it holds |
 | --- | --- |
-| **Devices** | Every device: model, serial or DevEUI, team, visibility, the asset it's mounted on, last activity. **New device** asks for vendor and model; the model decides how it connects (LoRaWAN, MQTT, HTTP, NATS, camera, recorder, aircraft) and which fields to fill. |
-| **Assets** | **The tree of places and things:** campus › building › floor › room, a machine, a field. Assets can belong to a team; team leads edit their team's assets. |
-| **Sensors** | **One row per measurement a device sends** (`sensor_type`), with unit and visibility. |
-| **Modbus channels** | **Registers read by Modbus devices:** address, type, scale. |
-| **Groups** | **Tags over devices, assets or sensors.** Profiles, alerts, reports and grants can use them. |
-| **Query** | **Ad-hoc history queries** over any selection: chart, table, CSV, PDF. |
+| **Devices** | **One table of every device** (D101): model, serial or DevEUI, team, visibility, where it is installed, last activity; filter by group. Opening one shows its **device view**: identity and connection, installation, **sensors** (one row per measurement it sends, with unit and visibility), **Modbus channels** (for a Modbus controller: which register is which sensor), **groups** (Manage groups creates them). Places are seen in Places, equipment in Inventory -- each with its measurement points. **Needs a look** filters the ones never heard, silent for 7+ days or with no location. **Analyze** opens its data in Data analysis. Its **Installation** panel (Edit) is where it is installed, moved or removed -- the same panel Inventory and Places use (D100). **New device** asks for vendor and model; the model decides how it connects (LoRaWAN, MQTT, HTTP, NATS, camera, recorder, aircraft) and which fields to fill. |
 | **Provisioning** | *Owners/admins.* NATS credentials per device (shown once), enable/disable, move between teams. |
 | **LoRaWAN** | **The mirror of each network server:** its devices, gateways, registration and commands, under each ChirpStack or ThingPark connection. |
 | **Tasks** | **OpenProject work packages** linked to devices and assets, when OpenProject is connected. |
@@ -76,7 +71,10 @@ time). Scheduled work runs on one API replica at a time (the background-job lead
 
 ## Data analysis
 
-`/{org}/analysis` (D89–D91): **SQL over every reading the organization keeps**, for years, in the data lake.
+`/{org}/analysis` (D89–D91, D100): **the one place to explore data**, in two modes (each shown when the organization's plan has it):
+
+- **Builder** (was Devices › Query): pick sensors, a period and a format -- chart, table, CSV, Parquet, PDF -- over the time-series API. A device's **Analyze** link opens it with that device's sensors picked; **Open in SQL** carries the selection over.
+- **SQL:** **SQL over every reading the organization keeps**, for years, in the data lake.
 
 | Part | What it does |
 | --- | --- |

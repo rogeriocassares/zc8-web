@@ -11,9 +11,9 @@ Onde as coisas estão é uma só árvore, e cada tipo de coisa tem um app que a 
 - **Uma só entrada:** todo dispositivo é cadastrado uma vez, por um serviço, só a partir dos modelos do catálogo -- de Dispositivos, do Inventário (*Receber dispositivo*, o mesmo formulário) ou importado de um network server, uma câmera, um carregador ou um drone. Dispositivos virtuais (calculados, sem hardware) não têm item.
 - **Item do inventário** (Inventário): uma caixa física que você possui -- número, série, com quem está, onde fica guardada, situação. Todo dispositivo e todo equipamento tem exatamente um; nada mais tem.
 - **Dispositivo** (Dispositivos): a caixa que **envia dados**. Seu modelo (qual decodificador), como se conecta (chaves LoRaWAN, credenciais NATS), seus sensores e comandos.
-- **Local** (Smart Buildings, criado só pelos seus gestores): uma parte fixa do mundo -- campus › prédio › andar › sala / área comum, e áreas externas (um campo de futebol, uma lavoura, um estacionamento). Campi, prédios e áreas podem ter um **contorno** desenhado no mapa. Um **espaço** é um local que as pessoas usam -- uma sala, uma área comum ou uma área externa com um uso: tem capacidade e pode ser reservado.
+- **Local** (Locais, criado só pelos seus gestores): uma parte fixa do mundo -- campus › prédio › andar › sala / área comum, e áreas externas (um campo de futebol, uma lavoura, um estacionamento). Campi, prédios e áreas podem ter um **contorno** desenhado no mapa. Um **espaço** é um local que as pessoas usam -- uma sala, uma área comum ou uma área externa com um uso: tem capacidade e pode ser reservado.
 - **Ponto de medição** (criado ao instalar um medidor, em Dispositivos): *o que é medido, e onde* -- "Entrada de água – Bloco A", "Quadro geral – circuito 3". Fica num local ou num equipamento (um quadro). As Centrais de Água e Energia e os totais dos medidores seguem o ponto, então trocar o medidor não quebra o histórico. Um ponto não é algo que você possui: não tem item.
-- **Equipamento** (Inventário, ou os apps que o modelam: Irrigação, Manufatura, Bancadas de teste): algo que você possui e que **não envia dados sozinho** -- um hidrômetro mecânico, um quadro elétrico, um reservatório, uma bomba, um veículo, um motor. Fica num local, num ponto ou em outro equipamento. Um equipamento **móvel** (um veículo) está onde o GPS do dispositivo instalado nele disser.
+- **Equipamento** (Inventário, ou os apps que o modelam: Agro, Indústria, Bancadas de teste): algo que você possui e que **não envia dados sozinho** -- um hidrômetro mecânico, um quadro elétrico, um reservatório, uma bomba, um veículo, um motor. Fica num local, num ponto ou em outro equipamento. Um equipamento **móvel** (um veículo) está onde o GPS do dispositivo instalado nele disser.
 - **Armazenamento** (Inventário): armários, prateleiras e caixas dentro de um local, onde o estoque fica.
 - **Instalações:** um dispositivo é instalado num ponto, num equipamento ou direto num local (um sensor de sala). Cada mudança fecha a instalação aberta e abre a próxima; os **posicionamentos** fazem o mesmo com as mudanças de um equipamento. Assim, o local de um dispositivo nunca é digitado: dispositivo → ponto / equipamento → árvore de locais, em qualquer momento. As leituras guardam onde o dispositivo estava na hora, então mover um sensor não move seus dados antigos.
 
@@ -41,3 +41,41 @@ Um **tipo de sensor** (`air_temp`, `co2`, `energy_a_plus`...) é o que um decodi
 unidade**, em símbolos SI quando se aplica (°C, %, V, A, W, kW·h, lx, µg/m³...), ou uma natureza quando não tem
 (contagem, liga/desliga, código, leitura bruta, índice). A unidade é definida junto aos decodificadores e eles
 convertem para ela; as leituras são gravadas e enviadas **sem** unidade, e as telas mostram a unidade do tipo.
+
+
+## Exemplo: o quadro elétrico principal de um prédio
+
+O quadro geral (QGBT) do Bloco A, medindo a entrada principal do prédio:
+
+```
+Bloco A                                  local (prédio)              -- Locais
+└─ QGBT Bloco A                          equipamento: electrical_panel -- Inventário › Equipamentos (um item)
+   ├─ Entrada principal - Bloco A        ponto de medição            -- criado quando o medidor é instalado
+   ├─ Circuito 1 - Iluminação            ponto de medição
+   └─ o medidor (um dos dois abaixo)
+```
+
+- **Um medidor que envia os próprios dados -- um KS3000-LORA:** é um **dispositivo** (Dispositivos, com seu próprio
+  item no Inventário). Instale-o **no ponto** "Entrada principal" (no painel Instalação; o ponto pode ser criado ali
+  mesmo). As leituras pertencem à entrada principal; trocar o medidor depois mantém o histórico do ponto.
+- **Um KS3000-WIFI** é o mesmo tipo de dispositivo, mas é o próprio cliente MQTT (D109): informe o **número de série**
+  no zc8, e Administração › Dispositivos › **Emitir** credencial mostra o que digitar no RedeMB TCP da Kron -- o broker
+  (o endereço MQTT do zc8), client ID = o número de série, o token de 60 caracteres, tópico de publicação
+  `kron/{device}`. As leituras seguem o mesmo pipeline; a rotação de grandezas (Comandos › Medições) é enviada logo
+  depois de cada mensagem que ele publica: a seleção e depois a Coil 080 (firmware 2.0+). O medidor reinicia a cada
+  troca de seleção.
+- **Um controlador Modbus lendo medidores em RS485 -- um UC100:** o UC100 é o **dispositivo**, instalado **no
+  quadro** (o equipamento). Os medidores RS485 (um Mult-K por circuito) não enviam dados sozinhos: cada um é um
+  **equipamento** dentro do quadro (um item do Inventário, com série e custo). Na visão do dispositivo UC100,
+  **Medidores no barramento RS-485 › Adicionar medidor** (D109): escolha o modelo (Kron Mult-K Série 2 / NG, Schneider
+  PM5500 / PM810MG, ou um controlador de gerador Deep Sea DSE8610 / DSE8660), o **slave id**, o **ponto** que ele mede
+  e as grandezas -- os canais padrão do perfil, ou registradores escolhidos do mapa dele. O zc8 numera os canais do
+  UC100, cria um **sensor** por grandeza atribuído a esse ponto e grava as configurações do UC100 (porta RS-485, canais
+  com nomes); **Comandos › Configurações › Aplicar** as envia. Todos os medidores de um barramento usam a mesma
+  configuração serial. As leituras chegam já convertidas (kW → W, os registradores de escala do PM810, o fator de
+  potência de 4 quadrantes do PM5500).
+- **Tudo fica no Bloco A:** os pontos ficam no quadro, o quadro no prédio, então o Centro de Energia e os relatórios
+  encontram a entrada principal do prédio pelo local, e o Inventário lista o quadro, os medidores e os dispositivos
+  como patrimônio (custo, notas fiscais, custos de instalação).
+
+- **O que alimenta o quê (D108):** nos pontos do quadro, "Circuito 1" é **alimentado por** "Entrada principal" (seu botão Alimentação, ou Centro de Energia › Distribuição). O Centro de Energia mostra então o consumo da entrada dividido nos circuitos mais o resto não medido, e o mapa de sensores desenha a linha entrada → circuito com seus kW ao vivo.

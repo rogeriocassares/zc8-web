@@ -65,6 +65,12 @@ func decodeKS3000LORA(payload []byte, deviceID, provider string, ts time.Time) [
 		return nil
 	}
 	const dm = "ks3000_lora"
+	// Command replies are ASCII text (Kron "LoRa - Uplink e Downlink" rev 1.5: "COMM":OK after CFG/COIL, HRR:/HRW:
+	// echoes), not measurements: read as 4-byte groups their digits would pass for ids (0x30/0x31 = EAN/ERN).
+	if isKS3000Reply(payload) {
+		log.Printf("[kron] DecodeKS3000LORA[%s]: command reply %q", deviceID, string(payload))
+		return nil
+	}
 	i := 2
 	// Bytes here are the device's own onboard-clock timestamp, deliberately
 	// skipped rather than decoded: confirmed live against real traffic that
@@ -94,4 +100,14 @@ func decodeKS3000LORA(payload []byte, deviceID, provider string, ts time.Time) [
 		i += 4
 	}
 	return out
+}
+
+// isKS3000Reply: an ASCII command reply rather than a measurement frame.
+func isKS3000Reply(p []byte) bool {
+	for _, prefix := range []string{`"COMM"`, "COMM", "HRR:", "HRW:", "CFG:", "COIL:"} {
+		if len(p) >= len(prefix) && string(p[:len(prefix)]) == prefix {
+			return true
+		}
+	}
+	return false
 }

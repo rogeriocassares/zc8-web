@@ -1,5 +1,6 @@
 // D86: where a device is installed and has been (Devices, Inventory), and what a place / point / equipment has been
-// measured by. Every change is recorded by the database (public.device_installations); installing here also records
+// measured by. D100: this is the ONE way a device's location changes, in every app -- Devices, Inventory (a device's item)
+// and Places (a place's devices) all call installDevice / show DeviceInstallation; the API refuses any other path. Every change is recorded by the database (public.device_installations); installing here also records
 // who and why. D94: a meter goes to a measurement point ("Water inlet - Bloco A") -- pick one, or create it inside a
 // place or equipment -- so its history survives swapping the device. Times in the viewer's locale.
 import { useMemo, useState } from "react";
@@ -7,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { fmtDateTime, t } from "@/i18n";
 import { registryFetch } from "./api";
+import { assetTreeQuery, installDevice, type TreeNode } from "./install";
 
 export type Installation = {
   id: string;
@@ -25,6 +27,7 @@ export type Installation = {
 };
 
 const deviceKey = (id: string) => ["installations", "device", id];
+
 const assetKey = (id: string) => ["installations", "asset", id];
 
 function Period({ r }: { r: Installation }) {
@@ -48,7 +51,6 @@ function Who({ r }: { r: Installation }) {
 }
 
 // A device: where it is now, Install / Move / Remove (canEdit), and where it has been.
-type TreeNode = { id: string; asset_name: string; parent_asset_id?: string | null; category?: string | null };
 const GROUPS = ["point", "place", "equipment", null] as const;
 
 // Every node with its path ("Campus › Bloco A › Water inlet"), grouped points / places / equipment / to classify.
@@ -60,13 +62,16 @@ function useTargets(assets: TreeNode[] | undefined) {
       for (let cur: TreeNode | undefined = a, i = 0; cur && i < 12; cur = cur.parent_asset_id ? byId.get(cur.parent_asset_id) : undefined, i++) out.unshift(cur.asset_name);
       return out.join(" › ");
     };
-    const rows = (assets ?? []).map((a) => ({ id: a.id, category: a.category ?? null, label: path(a) })).sort((x, y) => x.label.localeCompare(y.label));
+    // D105: a place's code first ("A-201 · Campus › Bloco A › Lab"), so it can be found by code in the list
+    const rows = (assets ?? []).map((a) => ({ id: a.id, category: a.category ?? null, label: a.code ? `${a.code} · ${path(a)}` : path(a) })).sort((x, y) => x.label.localeCompare(y.label, undefined, { numeric: true }));
     return GROUPS.map((g) => ({ group: g, rows: rows.filter((r) => r.category === g) })).filter((g) => g.rows.length);
   }, [assets]);
 }
 
-export function DeviceInstallation({ deviceId, assets, canEdit, onChanged }: { deviceId: string; assets?: TreeNode[]; canEdit: boolean; onChanged?: () => void }) {
+export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged }: { deviceId: string; assets?: TreeNode[]; canEdit: boolean; onChanged?: () => void }) {
   const qc = useQueryClient();
+  const tree = useQuery({ ...assetTreeQuery, enabled: canEdit && !given });
+  const assets = given ?? tree.data;
   const q = useQuery({ queryKey: deviceKey(deviceId), queryFn: () => registryFetch<Installation[]>(`/devices/${deviceId}/installations`) });
   const open = q.data?.find((r) => !r.removed_at);
   const [assetId, setAssetId] = useState("");
@@ -83,11 +88,11 @@ export function DeviceInstallation({ deviceId, assets, canEdit, onChanged }: { d
     setError(null);
     try {
       const point = target && canHoldPoint && pointName.trim() ? { name: pointName.trim() } : undefined;
-      await registryFetch(`/devices/${deviceId}/installation`, { method: "PUT", body: JSON.stringify({ asset_id: target, note: note.trim() || undefined, point }) });
+      await installDevice(deviceId, target, { note, point });
       setAssetId("");
       setNote("");
       setPointName("");
-      await qc.invalidateQueries({ queryKey: ["installations"] });
+      await Promise.all([qc.invalidateQueries({ queryKey: ["installations"] }), qc.invalidateQueries({ queryKey: ["registry"] }), qc.invalidateQueries({ queryKey: ["inventory"] }), qc.invalidateQueries({ queryKey: ["places"] })]);
       onChanged?.();
     } catch (err) {
       setError((err as Error).message);

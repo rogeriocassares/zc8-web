@@ -1,6 +1,6 @@
 ---
-title: Labs, vehicles, manufacturing and testing
-description: WebLab, Vehicle telemetry (Telemetry and Race Analysis), Manufacturing, Engine Test Benches and Irrigation.
+title: Labs, vehicles, production and testing
+description: WebLab, Vehicle telemetry (Telemetry and Race Analysis), Industry, Engine Test Benches and Agro.
 ---
 
 ## WebLab
@@ -48,17 +48,17 @@ RaceStudio CSV/TSV):
 
 The analysis runs in the browser.
 
-## Manufacturing
+## Industry
 
-`/{org}/manufacturing` (was "Industry Process" until D80): a team's
-production and assembly lines as ordered **blocks** of assets (robots, conveyors, stations), each with its
+`/{org}/industry` ("Industry Process" until D80, "Manufacturing" until D101, "Production" until D105): a team's
+process lines -- assembly, food processing, packing -- as ordered **blocks** of assets (robots, conveyors, stations, mixers, fillers), each with its
 devices' live values. Team leads edit their team's lines. Its data class is `manufacturing` (default 365 days,
 chosen per InfluxDB server).
 
 ## Engine Test Benches
 
 `/{org}/testbench`, its own menu entry since D80. Engine testing is a service (benches, the engines tested on
-them, runs), not a production process, so it no longer shares a menu entry with Manufacturing. Its data class
+them, runs), not a production process, so it no longer shares a menu entry with Industry. Its data class
 is `testbench` (90 days, like vehicles).
 - **Benches:** fixed assets.
 - **Engines:** tested on them.
@@ -66,9 +66,9 @@ is `testbench` (90 days, like vehicles).
 - The bench PC can report through the test-bench agent; see [Test bench agent](/docs/engineering/testbench-agent/).
 - Teams are granted benches (scope "items"). Operators record runs; managers manage benches.
 
-## Irrigation
+## Agro
 
-`/{org}/irrigation`:
+`/{org}/agro` ("Irrigation" until D101): the farm app. Its first module, **Irrigation**:
 - **Sites:** irrigated areas (a soccer field, an experimental plot), drawn to scale in meters.
 - **Elements:** sprinklers, valves, pumps, tanks, pipes, zones, soil probes by depth, hydrometers, pressure and weather.
 - **Live tab:** soil moisture by depth and the other live values on the layout.

@@ -612,7 +612,7 @@ services:
   # to the browser at runtime via GET /config -- see apps/web's web service above for why those
   # aren't build args on that image instead.
   api:
-    image: telemetry-apps-api
+    image: zc8-api
     build:
       context: ../..
       dockerfile: apps/api/Dockerfile

@@ -26,9 +26,12 @@ const TAG_PLACEHOLDERS: Record<string, string> = {
 
 type RunResult = { kind: "idle" } | { kind: "loading" } | { kind: "exported" } | { kind: "done"; status: number; statusText: string; body: unknown } | { kind: "error"; message: string };
 
-export function QueryBuilder() {
+// D100: Data analysis' Builder mode (it was Devices › Query). `org` = the org the app was opened in; `device` = Devices'
+// "Analyze" link: that device's sensors pre-selected on the first resource that takes sensors.
+export function QueryBuilder({ org: routeOrg, device }: { org?: string; device?: string } = {}) {
   const [version, setVersion] = useState(API_VERSIONS[0]);
   const [org, setOrg] = useState("");
+  const [prefilled, setPrefilled] = useState(!device);
   const [resourceKey, setResourceKey] = useState("");
   const [endpoint, setEndpoint] = useState<"response" | "export">("response");
   const [format, setFormat] = useState<"parquet" | "csv" | "json">("parquet");
@@ -97,7 +100,11 @@ order by r.time desc`;
       const res = await apiFetch(`${apiBase}/_meta`);
       if (!res.ok) throw new Error(`_meta responded ${res.status}`);
       const meta: TimeseriesMeta = await res.json();
-      if (!org && meta.orgs.length > 0) setOrg(meta.orgs[0]);
+      if (!org && meta.orgs.length > 0) setOrg(routeOrg && meta.orgs.includes(routeOrg) ? routeOrg : meta.orgs[0]);
+      if (device && !resourceKey) {
+        const first = Object.entries(meta.domains).flatMap(([d, rs]) => Object.entries(rs).filter(([, m]) => m.tags.includes("sensorId")).map(([r]) => `${d}/${r}`))[0];
+        if (first) setResourceKey(first);
+      }
       return meta;
     },
   });
@@ -121,7 +128,12 @@ order by r.time desc`;
     queryKey: ["timeseries-sensors", version, org],
     queryFn: async (): Promise<Sensor[]> => {
       const res = await apiFetch(`${apiBase}/${org}/sensors`);
-      return res.ok ? res.json() : [];
+      const list: Sensor[] = res.ok ? await res.json() : [];
+      if (!prefilled && device) {
+        setSelectedSensorIds(new Set(list.filter((x) => x.device_id === device).map((x) => x.sensor_id)));
+        setPrefilled(true);
+      }
+      return list;
     },
     enabled: Boolean(org) && hasSensorPicker,
   });
@@ -407,7 +419,7 @@ order by r.time desc`;
         </Button>
       )}
       {canAnalysis && (
-        <Button variant="outline" className="ml-2" disabled={!org} title={t("query.analysisHelp")} onClick={() => window.location.assign(`/${org}/analysis?sql=${encodeURIComponent(analysisSql())}`)}>
+        <Button variant="outline" className="ml-2" disabled={!org} title={t("query.analysisHelp")} onClick={() => window.location.assign(`/${org}/analysis?mode=sql&sql=${encodeURIComponent(analysisSql())}`)}>
           {t("query.analysis")}
         </Button>
       )}

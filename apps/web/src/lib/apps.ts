@@ -6,8 +6,8 @@ import { t } from "@/i18n";
 // UI half of the app catalog (@zc8/types' APP_CATALOG holds slug + data scope). Which of
 // these a user actually sees comes from /api/me/context (lib/me-context.ts), never from here.
 //
-// `devices` and `query` are separate entitlements but one workspace in the UI: the Devices app
-// (/$org/devices) shows the registry tabs and/or the Query tab depending on which the org has.
+// `query` and `analysis` are separate entitlements but one app in the UI (D100): Data analysis (/$org/analysis) shows
+// its Builder (query) and/or SQL (analysis) mode depending on which the org has.
 // Both map to the same entry, so menus show "Devices" once (orgAppsUi dedups by route).
 export const ORG_APP_UI = {
   maps: { to: "/$org/maps", icon: Map, label: t("apps.maps") },
@@ -16,11 +16,11 @@ export const ORG_APP_UI = {
   reports: { to: "/$org/reports", icon: FileText, label: t("apps.reports") },
   safety: { to: "/$org/safety", icon: HardHat, label: t("apps.safety") },
   devices: { to: "/$org/devices", icon: Cpu, label: t("apps.devices") },
-  query: { to: "/$org/devices", icon: Cpu, label: t("apps.devices") },
-  kiosk: { to: "/$org/kiosk", icon: MonitorPlay, label: t("apps.kiosk") },
+  query: { to: "/$org/analysis", icon: Database, label: t("apps.analysis") },
+  kiosks: { to: "/$org/kiosks", icon: MonitorPlay, label: t("apps.kiosks") },
   alerts: { to: "/$org/alerts", icon: BellRing, label: t("apps.alerts") },
   inventory: { to: "/$org/inventory", icon: Package, label: t("apps.inventory") },
-  buildings: { to: "/$org/buildings", icon: Building, label: t("apps.buildings") },
+  places: { to: "/$org/places", icon: Building, label: t("apps.places") },
   facilities: { to: "/$org/facilities", icon: Wrench, label: t("apps.facilities") },
   // Org apps since D43 (one of each per org; teams are granted access, not copies).
   testbench: { to: "/$org/testbench", icon: Gauge, label: t("apps.testbench") },
@@ -28,9 +28,9 @@ export const ORG_APP_UI = {
   live: { to: "/$org/live", icon: Activity, label: t("apps.live") },
   race: { to: "/$org/race", icon: Flag, label: t("apps.race") },
   tvs: { to: "/$org/tvs", icon: Cctv, label: t("apps.tvs") },
-  manufacturing: { to: "/$org/manufacturing", icon: Factory, label: t("apps.manufacturing") },
+  industry: { to: "/$org/industry", icon: Factory, label: t("apps.industry") },
   weblab: { to: "/$org/weblab", icon: FlaskConical, label: t("apps.weblab") },
-  irrigation: { to: "/$org/irrigation", icon: Sprout, label: t("apps.irrigation") },
+  agro: { to: "/$org/agro", icon: Sprout, label: t("apps.agro") },
   drones: { to: "/$org/drones", icon: Plane, label: t("apps.drones") },
   sre: { to: "/$org/sre", icon: HeartPulse, label: t("apps.sre") },
   ev: { to: "/$org/ev", icon: PlugZap, label: t("apps.ev") },
@@ -47,21 +47,21 @@ export const APP_BLURB: Partial<Record<AppSlug, string>> = {
   water: t("apps.blurb.water"),
   race: t("apps.blurb.race"),
   tvs: t("apps.blurb.tvs"),
-  manufacturing: t("apps.blurb.manufacturing"),
+  industry: t("apps.blurb.industry"),
   weblab: t("apps.blurb.weblab"),
   testbench: t("apps.blurb.testbench"),
   reports: t("apps.blurb.reports"),
   safety: t("apps.blurb.safety"),
   devices: t("apps.blurb.devices"),
-  query: t("apps.blurb.devices"),
-  kiosk: t("apps.blurb.kiosk"),
+  query: t("apps.blurb.analysis"),
+  kiosks: t("apps.blurb.kiosks"),
   alerts: t("apps.blurb.alerts"),
   inventory: t("apps.blurb.inventory"),
-  buildings: t("apps.blurb.buildings"),
+  places: t("apps.blurb.places"),
   facilities: t("apps.blurb.facilities"),
   telemetry: t("apps.blurb.telemetry"),
   live: t("apps.blurb.live"),
-  irrigation: t("apps.blurb.irrigation"),
+  agro: t("apps.blurb.agro"),
   drones: t("apps.blurb.drones"),
   sre: t("apps.blurb.sre"),
   ev: t("apps.blurb.ev"),
@@ -82,11 +82,11 @@ export const WORKSPACES = {
       { slug: "alerts", to: "/$org/alerts", label: t("apps.alerts") },
     ],
   },
-  buildings: {
-    label: t("apps.buildings"),
+  places: {
+    label: t("apps.places"),
     icon: Building,
     members: [
-      { slug: "buildings", to: "/$org/buildings", label: t("apps.buildings") },
+      { slug: "places", to: "/$org/places", label: t("apps.places") },
       { slug: "facilities", to: "/$org/facilities", label: t("apps.facilities") },
     ],
   },
@@ -110,7 +110,7 @@ export const WORKSPACES = {
 export type WorkspaceKey = keyof typeof WORKSPACES;
 const workspaceOf = (slug: string) => (Object.entries(WORKSPACES) as [WorkspaceKey, (typeof WORKSPACES)[WorkspaceKey]][]).find(([, w]) => w.members.some((m) => m.slug === slug));
 
-// One entry per route: registry + query collapse into the single Devices entry.
+// One entry per route: query + analysis collapse into the single Data analysis entry.
 function dedupByRoute<T extends { to: string }>(items: T[]): T[] {
   const seen = new Set<string>();
   return items.filter((i) => (seen.has(i.to) ? false : (seen.add(i.to), true)));

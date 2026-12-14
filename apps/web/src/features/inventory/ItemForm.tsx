@@ -25,7 +25,6 @@ export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org:
     rfidEpc: item?.rfidEpc ?? "",
     locationId: item?.locationId ?? "",
     acquiredAt: item?.acquiredAt ?? "",
-    value: item?.value ?? "",
     notes: item?.notes ?? "",
   });
   const [busy, setBusy] = useState(false);
@@ -48,7 +47,6 @@ export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org:
       rfidEpc: v.rfidEpc || null,
       locationId: v.locationId || null,
       acquiredAt: v.acquiredAt || null,
-      value: v.value === "" ? null : Number(v.value),
       notes: v.notes || null,
     };
     try {
@@ -173,10 +171,6 @@ export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org:
             <label className={field}>
               <span className={label}>{t("inventory.f.acquired")}</span>
               <input type="date" className={input} value={v.acquiredAt} onChange={set("acquiredAt")} />
-            </label>
-            <label className={field}>
-              <span className={label}>{t("inventory.f.value")}</span>
-              <input type="number" min={0} step="0.01" className={input} value={v.value} onChange={set("value")} />
             </label>
           </div>
           <label className={field}>

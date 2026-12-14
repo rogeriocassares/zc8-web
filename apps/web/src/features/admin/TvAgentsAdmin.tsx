@@ -65,7 +65,8 @@ function LogsPanel({ base, g, onClose }: { base: string; g: TvAgent; onClose: ()
   const [filter, setFilter] = useState("");
   const q = useQuery({
     queryKey: ["zctv-logs", g.id, source, filter],
-    queryFn: () => call<{ data?: string[] }>("POST", `${base}/${g.id}/command`, { command: "logs", source, lines: 300, ...(filter ? { filter } : {}) }),
+    // reading logs is a POST command, not a write (it must not refresh everything: this query would re-run forever)
+    queryFn: () => call<{ data?: string[] }>("POST", `${base}/${g.id}/command`, { command: "logs", source, lines: 300, ...(filter ? { filter } : {}) }, true),
     retry: false,
   });
   return (
@@ -108,8 +109,8 @@ function agentStatusText(name: string, r: { data?: AgentStatus }) {
   }) + (d.error ? ` -- ${d.error}` : "");
 }
 
-async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await apiFetch(`${API_URL}${url}`, { method, headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+async function call<T>(method: string, url: string, body?: unknown, readOnly = false): Promise<T> {
+  const res = await apiFetch(`${API_URL}${url}`, { method, readOnly, headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `${res.status}`);
   return res.json() as Promise<T>;
 }

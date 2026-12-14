@@ -135,8 +135,8 @@ Browser (apps/web) ──GET /api/nats/connect──▶ apps/api ──EdDSA JWT
 | `dispatcher` | `services/dispatcher` | `dispatcher` | Durable consumer `dispatcher` on COMMANDS → device request-reply; outcome → `public.commands` |
 | `ocpp` | `services/input/ocpp` | `adapters` | zc8's CSMS for OCPP 1.6J and 2.0.1 EV chargers (`/ocpp/{id}` via the edge; smart-charging limits come from apps/api `src/ev/smart.ts`): status/sessions in schema `ev`, MeterValues -> `ingest.{org}.{device}` (provider `ocpp`), commands from apps/api as NATS requests on `ocpp.cmd.{device}`; `cmd/ocpp-sim` = a charger stand-in (D60) |
 | `lns` | `services/input/lns` | — (MQTT + Postgres) | ChirpStack MQTT events for every `lns.servers` row: uplinks → `lns.uplinks` + forward to `device/{devEui}/telemetry`; txack/ack → downlink status (D31; replaced the old ChirpStack bridge) |
-| `kiozc-agent` | `tools/kiozc-agent` | kiosk player token (`zk1_...`) | The Kiosk app's player (D74, D75). Runs on each player (Pi, Linux, Mac, Windows): pairing (code + QR, reports its monitors), one Chromium-family kiosk window per screen on its monitor, heartbeat, commands; `kiozc-agent install` registers it per OS (systemd user unit / LaunchAgent / logon task) (D34, D49) |
-| `pc-agent` | `tools/pc-agent` | — (HTTPS to apps/api, PC token `zpc1_...`) | Runs on each lab PC (PowerShell / Python): in use (unlocked session) + installed software for Smart Buildings (D42) |
+| `kiozc-agent` | `tools/kiozc-agent` | kiosk player token (`zk1_...`) | The Kiosks app's player (D74, D75, D101). Runs on each player (Pi, Linux, Mac, Windows): pairing (code + QR, reports its monitors), one Chromium-family kiosk window per screen on its monitor, heartbeat, commands; `kiozc-agent install` registers it per OS (systemd user unit / LaunchAgent / logon task) (D34, D49) |
+| `pc-agent` | `tools/pc-agent` | — (HTTPS to apps/api, PC token `zpc1_...`) | Runs on each lab PC (PowerShell / Python): in use (unlocked session) + installed software for Places (D42) |
 | `zctv-agent` | `services/zctv-agent` | gateway token (`ztv1_...`, `ZCTV_TOKEN`, role `zctv`) | Security cameras (CFTV) agent, sidecar of one video gateway (MediaMTX): config over NATS (HTTPS long-poll fallback), heartbeat, readings, commands status/resync/restart/probe/discover (ONVIF), public hosts -> MediaMTX; is MediaMTX's auth hook (D32, D74; apps/docs/src/content/docs/engineering/media-gateways.md) |
 | `zc-agent` | `services/zc-agent` | site key: `zst1_{NKey}_{signed nonce}` (role `site`) | A managed site's supervisor (D84): enrolls with a one-time code, heartbeat, relays the site's DATA stream to the SaaS, commands, applies signed releases via `docker compose` with rollback; `deploy/node` profile `site` |
 | `zc-release` | `tools/zc-release` | — | Signs site/agent releases (Ed25519; `packages/go-update`); the key stays offline, its public key is `sites.releaseKeys` + each agent's `ZC_RELEASE_KEYS` |
@@ -259,7 +259,7 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   `packages/create-zc8-app/template/src/zc8.ts` (`node packages/create-zc8-app/scripts/sync-sdk.mjs`). A sensor type's
   `personal` flag (units.go) decides the 1-year retention class. The parser resolves Modbus channels from the registry.
 - D93/D94: one tree of where things are. In code, an *asset* (`public.assets`, `asset_id`) is ANY node of it; the UI never
-  says "asset". `category` = `place` (Smart Buildings only: `registerPlace`; a *space* = a place people use: room, zone,
+  says "asset". `category` = `place` (Places only: `registerPlace`; a *space* = a place people use: room, zone,
   area -- use/capacity/booking; sites, buildings, areas may have `boundary`, a GeoJSON outline), `point` (a measurement
   point: what is measured and where, in a place or equipment; `registerPoint`; meters are installed at points so history
   survives swaps; no item) or `equipment` (a thing you own that doesn't send data: `registerEquipment` -- Inventory,
@@ -267,7 +267,7 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   one item: a box that sends data is a device (a LoRaWAN hydrometer, a KS3000: kind from `device_models.equipment_type`),
   never also equipment. Every equipment gets an Inventory item (trigger); `asset_placements` is its history (trigger on
   `parent_asset_id`, who/why via `set_config('zc8.place_by'/'zc8.place_note', ..., true)`); `ancestors` is the cached path.
-  Smart Buildings' per-place details: `buildings.place_details`. Inventory `locations` are storage only
+  Places' per-place details: `buildings.place_details`. Inventory `locations` are storage only
   (cabinet/shelf/bin/other, `place_id`). A device's location: `src/places/locate.ts`.
 - D95: three stores, three jobs -- JetStream = transport, site buffer, `LAST`/`rt.*`; InfluxDB = the hot window (SaaS 7 days,
   `lake.influxDays` 3) and, at a site, the long buffer (30 days); the lake = all history, central only (commits every 10 min:
@@ -281,6 +281,39 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   from the signed zc8 releases (`packages/go-agent`: own keys, SHA-256, `.prev`, rollback after 3 starts without a
   heartbeat); `GET /api/agents/release|download`, install scripts `/api/install/{agent}.sh|.ps1`, `agents.releaseBaseUrl`.
   Paired kiosk players get live points: nats-auth grants `pub.{dashboard}.>` for their screens' dashboards.
+- D98: an item's cost is its own, as bought (currency BRL/USD/EUR, unit price, shipping, tax lines, the rate of the acquisition date:
+  PTAX from `src/inventory/fx.ts` or typed); the API computes the landed cost `items.value` with `@zc8/types` `landedCost` -- set only via
+  `PUT .../items/:id/cost`; `inventory.installation_costs` (labor/materials/travel per installation); report `GET .../inventory/reports/installations`;
+  invoices = `inventory.documents` (bytea, <= 10 MB, type sniffed) -- `src/routes/inventory-costs.ts`. Item status: *in use* = lent to a person
+  (holder, due date); *installed* = mounted in a place/point/equipment.
+- D109: a UC100's RS-485 meters come from meter profiles (`apps/api/src/modbus/profiles.json`, generated from the UC100 payload workbook --
+  never type vendor addresses by hand); Add meter (`src/routes/modbus-meters.ts`) writes sensors (attributed to the point), `modbus_channels`
+  (offset/scale/exponent/transform for the parser) and the UC100's desired settings -- sent only when applied. The parser resolves
+  (channel, offset). KS-3000 selection = Kron's ASCII `CFG:` (LoRa) / JSON on `ks-01/{serial}/reply` (MQTT), `src/lns/codecs/kron.ts`.
+  KS-3000 Wi-Fi = its own MQTT client on NATS (token `zm1_`, role `meter`, stream KRON -> services/input/lns `KronBridge`; commands
+  queued in `lns.meter_commands`, sent after its next message). Per-sensor rollups `rollups.sensor_days` (`queryBuckets({ bySensor })`);
+  LAST keeps sensor-attributed records per sensor (`{type}@{sensor id}`).
+- D107/D108: lab PCs = Inventory equipment type `computer` (trigger keeps `buildings.computers` in step; software/token: room managers or
+  equipment editors). Supply tree: `assets.utility`, `point_supply` (fed_by, dated), `point_serves`; `src/routes/supply.ts` (tree, balance,
+  live); Energy/Water › Supply; the map's flow lines are generated from it (`flows.ts` `supplyDesign`).
+- D105/D106: app id `industry` (was production); touch devices start the map in 2D, no 3D pulse remounts; the tree orders by
+  `place_details.sort` (floors drag too). An electrical panel = equipment in the building, points in the panel, a KS3000 device AT the point
+  or a UC100 device ON the panel with RS485 meters as equipment and its sensors attributed to points (`test/electrical-panel.test.ts`).
+- D104: places reorder by drag and drop (`PUT /api/orgs/:org/places/order`); place CRUD is `/api/orgs/:org/places[/:id]`; codes show as a tag
+  (`PlaceName`), never an empty one.
+- D103: app id `places` (was `buildings`, "Smart Buildings"): the place tree is sites, buildings, floors, rooms and outdoor areas; schema `buildings.*`
+  keeps its name. Places have an optional `code` (`assets.code`, unique per org, `^[A-Z0-9]+(-[A-Z0-9]+)*$`: A, A-2, A-201), normalized by
+  `normalizePlaceCode`, suggested by the web (`suggestPlaceCode`), shown as "A-201 · name" (`placeLabel`).
+- D102: every successful write refreshes the screen (`apiFetch` -> `writeHappened`, `apps/web/src/lib/query-client.ts`); a query that reads
+  through POST must pass `readOnly: true` (else it refetches forever). Places' tree (All sites) moves places by drag and drop.
+- D101: app ids `industry` (was manufacturing; `production` until D105), `kiosks` (was kiosk), `agro` (was irrigation; Irrigation is its first module, API paths
+  `/api/orgs/:org/irrigation` keep the module name); schemas keep their names. Devices = one table + a device view (sensors, Modbus
+  channels, installation, groups); places/equipment and their measurement points are seen in Places / Inventory.
+- D100: one owner per domain -- devices: Devices; places: Places; equipment: Inventory; points: Devices; item number/cost/documents:
+  Inventory; exploring data: Data analysis (Builder + SQL). A device's location changes ONLY via `PUT .../devices/:id/installation`
+  (web: `features/registry/install.ts` + `DeviceInstallation`); never add another path that writes `devices.asset_id`.
+- D99: trusted browser origins = `public.url` + `public.aliases` + verified domains; an install on a private address also trusts any
+  private-network origin (phones on the LAN) -- `src/domains/origins.ts`; never widen this for public installs.
 - D92: Apache-2.0 (`LICENSE`, `NOTICE`); "zc8" is a trademark (`TRADEMARKS.md`); contributions signed off (DCO, `CONTRIBUTING.md`).
 - D85: the legacy writers are deleted (direct MQTT writer, ZC2X CAN pipeline); NATS is the only pipeline and installs start
   from an empty database `zc8`. Vehicle telemetry / Race still read the ZC2X subjects and the `zc2x` database, which nothing
@@ -340,7 +373,7 @@ zc8.example.com/{org}/{team}              PUBLIC    team's white-labeled home (t
   ├─ /{org}/water                     PRIVATE   org-scoped app   │  (Water Center D24; flows live in /maps, D28;
   │                                                                │   ?team= = a team's slice, D35)
   ├─ /{org}/inventory                 PRIVATE   org-scoped app   │  (Inventory D39/D81, was Warehouse: property register, equipment, storage)
-  ├─ /{org}/buildings                 PRIVATE   org-scoped app   │  (Smart Buildings D40/D93/D94: the place tree, outlines,
+  ├─ /{org}/places                 PRIVATE   org-scoped app   │  (Places D40/D93/D94: the place tree, outlines,
   │                                                                │   floor plans as bytea, map layer; D42: ?tab=schedule
   │                                                                │   room bookings, ?tab=software PC search, manager teams)
   ├─ /{org}/facilities                PRIVATE   org-scoped app   │  (Facilities D44: service requests -> work orders,
@@ -355,14 +388,14 @@ zc8.example.com/{org}/{team}              PUBLIC    team's white-labeled home (t
   │                                                       ─┘  require-session.ts
   │
   ├─ /{org}/telemetry, /live, /race   PRIVATE   org-scoped apps  │  (were /{org}/{team}/...: every app is an org app
-  ├─ /{org}/tvs, /manufacturing       PRIVATE   org-scoped apps  │   since D43, a team's view is ?team=; no redirects for old URLs;
+  ├─ /{org}/tvs, /industry            PRIVATE   org-scoped apps  │   since D43, a team's view is ?team=; no redirects for old URLs;
   │                                                                │   TVs = every zctv-agent stream, was /cameras, D75)
   ├─ /{org}/weblab                    PRIVATE   org-scoped app   │   Race D26, Cameras D27, Manufacturing D35/D80, WebLab D36)
-  ├─ /{org}/irrigation                PRIVATE   org-scoped app   │  (Irrigation D51: field layouts, soil by depth, experiments)
+  ├─ /{org}/agro                      PRIVATE   org-scoped app   │  (Agro D101; its Irrigation module D51: field layouts, soil, experiments)
   ├─ /{org}/drones                    PRIVATE   org-scoped app   │  (Drones D54: DJI Pilot 2 cloud, flights, routes as WPML)
   ├─ /{org}/sre                       PRIVATE   org-scoped app   │  (SRE D56: what is up/down/failing/waiting; owners/admins)
   │  workspaces (D59): one menu entry, tabs on top -- Alerts & Reports (/reports + /alerts),
-  │  Smart Buildings (/buildings + /facilities), Energy & Water, Vehicle telemetry (/telemetry + /race);
+  │  Places (/places + /facilities), Energy & Water, Vehicle telemetry (/telemetry + /race);
   │  Manufacturing and Engine Test Benches are separate entries (D80); an app's tabs are its modules; /{org}/live = the live feed + pinned real-time charts
   ├─ /{org}/ev                        PRIVATE   org-scoped app   │  (xEV Charging D60: open to every member -- charge, my month;
   │                                                                │   managers: chargers, prices, RFID cards, statement)
@@ -379,9 +412,9 @@ zc8.example.com/dji                       PUBLIC    DJI Pilot 2's third-party cl
                                                  pushes live video (RTMP) to a video gateway on zc8's command (dji.cmd.*)
 zc8.example.com/d, /d/{screen}            DEVICE    player screens (D49): /d/{screen} = one monitor of a paired player
                                                  (zk1_ token); unpaired: a pairing code + QR
-zc8.example.com/pair/{code}               SIGNED IN what a player's pairing QR opens: Displays with the code filled
-zc8.example.com/{org}/kiosk               PRIVATE   Kiosk app (pair kiozc-agent players, playlists, dashboards; slug "kiosk",
-                                                 schema kiosk.*, D75)
+zc8.example.com/pair/{code}               SIGNED IN what a player's pairing QR opens: Kiosk with the code filled
+zc8.example.com/{org}/kiosks              PRIVATE   Kiosks app (pair kiozc-agent players, playlists, dashboards; app id "kiosks",
+                                                 schema kiosk.*, D75, D101)
 zc8.example.com/{org}/admin, /admin       PRIVATE   org admin console / platform console
 zc8.example.com/accept-invitation/{id}    PUBLIC    invitation landing (sign in / sign up, verify, accept)
 zc8.example.com/signup                    PUBLIC    create an account (verified email; grants nothing by itself)
@@ -403,7 +436,7 @@ gate itself by inheriting a guard that doesn't exist at its parent.
 **UI language:** every user-visible string goes through `apps/web/src/i18n` (`t("key")`): English
 (`en.ts`) is the source and default, `pt-BR.ts` is typed against it so a missing key fails `tsc`.
 Never hardcode UI text or `toLocaleString("pt-BR")` -- use `t` and the `fmt*` helpers there.
-The Devices app (`/{org}/devices`) groups the `devices` (was `registry`) and `query` entitlements;
+The Devices app (`/{org}/devices`) is the `devices` entitlement; the `query` entitlement is Data analysis' Builder mode (D100);
 owners/admins get provisioning columns on its Devices table and a Groups tab; the platform console
 only holds the device *model* catalog. Alerts (`/{org}/alerts`, D21) and Reports (`/{org}/reports`,
 D22) run background work through `apps/api/src/jobs/leader.ts` (one replica, advisory lock); new
@@ -421,9 +454,9 @@ through TV agents ("TV agents" in the UI, zctv-agent in code: `tv.agents`, `src/
 **Apps belong to the org (D43):** a team's `projects.team_apps` row is a grant (role viewer/operator/manager + scope
 org/owned/assets/groups/items), never a copy; `src/access/app-view.ts` (`appView`) is the one resolver -- every org-app data
 route filters through it (main view = the org minus devices restricted to other teams; `?team=` = that team's grant), and
-devices are the org's unless `visibility = "team"`. An org app opened with `org_apps.config.audience = "org"` is usable by every org member (D42; Smart Buildings,
-so students need no team); Smart Buildings' manager teams are the teams' buildings grants (`src/buildings/access.ts`), and lab PCs
-report through `tools/pc-agent` (`zpc1_` token, `POST /api/buildings/agent/report`). Devices have a `kind` (D37): `end_device`, `gateway` (identified by `gateway_id`, never `dev_eui`), `camera` or `recorder` (D71: connection in `tv.endpoints`, stream in `tv.streams`, a recorder's channels are child devices; model video in `device_models.video`, protocol code in `apps/api/src/cameras/profiles.ts`). Field agents' presence (D50): heartbeats flip `kiosk.players.agent_state`, the leader job marks silent agents offline, each change is a `fleet.agent_events` row (`src/fleet/presence.ts`); alert mode `agent_offline` watches it.
+devices are the org's unless `visibility = "team"`. An org app opened with `org_apps.config.audience = "org"` is usable by every org member (D42; Places,
+so students need no team); Places' manager teams are the teams' places grants (`src/places/access.ts`), and lab PCs
+report through `tools/pc-agent` (`zpc1_` token, `POST /api/places/agent/report`). Devices have a `kind` (D37): `end_device`, `gateway` (identified by `gateway_id`, never `dev_eui`), `camera` or `recorder` (D71: connection in `tv.endpoints`, stream in `tv.streams`, a recorder's channels are child devices; model video in `device_models.video`, protocol code in `apps/api/src/cameras/profiles.ts`). Field agents' presence (D50): heartbeats flip `kiosk.players.agent_state`, the leader job marks silent agents offline, each change is a `fleet.agent_events` row (`src/fleet/presence.ts`); alert mode `agent_offline` watches it.
 
 ## Settings and sign-in (D61)
 
@@ -437,8 +470,8 @@ forms in /admin > Settings and /{org}/admin > Sign-in & keys pick it up. Each or
 API logs. Existing installs: `bun scripts/import-env-settings.ts`. `MAIL_DISABLED=true` keeps a test
 process from sending mail.
 
-**D75 names:** apps `kiosk` (players, schema `kiosk.*`: players, player_pairings, screens, dashboards, playlists,
-dashboard_shares; API `/api/orgs/:org/kiosk`, `/api/kiosk/me`; token `zk1_`) and `tvs` (every zctv-agent stream, schema
+**D75 names** (D101/D105: app ids `kiosks`, `industry`, `agro`; one player is still "a kiosk" in code): apps `kiosks` (players, schema `kiosk.*`: players, player_pairings, screens, dashboards, playlists,
+dashboard_shares; API `/api/orgs/:org/kiosks`, the player's `/api/kiosk/me`; token `zk1_`) and `tvs` (every zctv-agent stream, schema
 `tv.*`: streams, endpoints, stream_shares, agents; API `/api/orgs/:org/tvs`, `/api/orgs/:org/tv/agents`, agents on
 `/api/tv/agent/*`; token `ztv1_`). No old prefixes, paths or page redirects are accepted (D82: nothing was deployed).
 Code follows the names too (D82): `players`/`playerPairings`/`playerId` (kiosk), `streams`/`streamShares`/`agentId`/`streamId` and

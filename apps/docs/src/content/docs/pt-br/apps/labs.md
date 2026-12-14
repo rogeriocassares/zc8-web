@@ -1,6 +1,6 @@
 ---
-title: Laboratórios, veículos, manufatura e ensaios
-description: WebLab, Telemetria veicular (Telemetria e Análise de corrida), Manufatura, Bancadas de Teste de Motores e Irrigação.
+title: Laboratórios, veículos, indústria e ensaios
+description: WebLab, Telemetria veicular (Telemetria e Análise de corrida), Indústria, Bancadas de Teste de Motores e Agro.
 ---
 
 ## WebLab
@@ -49,9 +49,9 @@ Uma área de trabalho com dois apps.
 
 A análise roda no navegador.
 
-## Manufatura
+## Indústria
 
-`/{org}/manufacturing` (era "Processo Industrial" até a D80): as linhas
+`/{org}/industry` (era "Processo Industrial" até a D80, "Manufatura" até a D101, "Produção" até a D105): as linhas
 de produção e montagem de um time como **blocos** ordenados de ativos (robôs, esteiras, estações), cada um com
 os valores ao vivo dos seus dispositivos. Líderes editam as linhas do seu time. Sua classe de dados é
 `manufacturing` (padrão 365 dias, escolhida por servidor InfluxDB).
@@ -60,16 +60,16 @@ os valores ao vivo dos seus dispositivos. Líderes editam as linhas do seu time.
 
 `/{org}/testbench`, uma entrada própria no menu desde a D80. Ensaiar motores é um serviço (bancadas, os motores
 ensaiados nelas, ensaios), não um processo de produção, então não divide mais a entrada do menu com a
-Manufatura. Sua classe de dados é `testbench` (90 dias, como os veículos).
+Indústria. Sua classe de dados é `testbench` (90 dias, como os veículos).
 - **Bancadas:** ativos fixos.
 - **Motores:** ensaiados nelas.
 - **Ensaios:** os dados de cada ensaio, lidos do InfluxDB onde seus dispositivos escrevem.
 - O PC da bancada pode informar pelo agente da bancada; veja [Agente da bancada](/docs/pt-br/engineering/testbench-agent/).
 - Os times recebem bancadas (escopo "itens"). Operadores registram ensaios; gestores cuidam das bancadas.
 
-## Irrigação
+## Agro
 
-`/{org}/irrigation`:
+`/{org}/agro` ("Irrigação" até a D101): o app da fazenda. Seu primeiro módulo, **Irrigação**:
 - **Áreas:** áreas irrigadas (um campo de futebol, uma parcela experimental), desenhadas em escala, em metros.
 - **Elementos:** aspersores, válvulas, bombas, reservatórios, tubulações, setores, sondas de solo por profundidade, hidrômetros, pressão e clima.
 - **Aba Ao vivo:** umidade do solo por profundidade e os outros valores ao vivo no desenho.

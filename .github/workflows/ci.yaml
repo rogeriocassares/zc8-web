@@ -48,7 +48,7 @@ jobs:
             matrix=$(jq -c --arg name "$1" --arg context "$2" --arg dockerfile "$3" --arg image "$4" \
               '. + [{"name":$name,"context":$context,"dockerfile":$dockerfile,"image":$image}]' <<< "$matrix")
           }
-          [ "${{ steps.filter.outputs.api }}" = "true" ] && add api . apps/api/Dockerfile telemetry-apps-api
+          [ "${{ steps.filter.outputs.api }}" = "true" ] && add api . apps/api/Dockerfile zc8-api
           [ "${{ steps.filter.outputs.parser }}" = "true" ] && add parser . services/parser/Dockerfile telemetry-services-parser
           [ "${{ steps.filter.outputs.lake }}" = "true" ] && add lake . services/output/lake/Dockerfile telemetry-services-output-lake
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

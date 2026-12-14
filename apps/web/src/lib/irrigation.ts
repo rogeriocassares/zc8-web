@@ -2,7 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { API_URL, apiFetch } from "./api";
 import { withTeam } from "./team-search";
 
-// Irrigation app API (apps/api/src/routes/irrigation.ts; DECISIONS.md D51). Layout coordinates are
+// The Agro app's Irrigation module API (apps/api/src/routes/irrigation.ts; DECISIONS.md D51, D101). Layout coordinates are
 // meters from the site's top-left corner.
 
 export const BACKGROUNDS = ["soccer", "plot", "blank"] as const;

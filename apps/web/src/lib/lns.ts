@@ -46,7 +46,8 @@ export type LnsDevice = {
 };
 export type Param =
   | { name: string; label: string; type: "number"; min: number; max: number; unit?: string; default?: number }
-  | { name: string; label: string; type: "enum"; options: { value: number; label: string }[]; default?: number };
+  | { name: string; label: string; type: "enum"; options: { value: number; label: string }[]; default?: number }
+  | { name: string; label: string; type: "text"; maxLength: number; optional?: boolean };
 export type SettingsField =
   | { name: string; label: string; type: "number"; min: number; max: number; unit?: string }
   | { name: string; label: string; type: "list"; item: Param[]; maxItems: number; key: string };
@@ -70,10 +71,10 @@ export type DeviceCommands = {
   reason: string | null;
   events: boolean;
   link: { devEui: string; lastSeenAt: string | null; batteryLevel: number | null; rssi: number | null; snr: number | null; dr: number | null } | null;
-  lastUplink: { at: string; sensorTypes: string[]; dr: number | null; fCnt: number | null } | null;
+  lastUplink: { at: string; sensorTypes: string[]; dr?: number | null; fCnt?: number | null } | null; // dr/fCnt: LoRaWAN only
   commands: { name: string; label: string; transport: "lorawan" | "nats"; params: Param[] }[];
   settingsFields: SettingsField[] | null;
-  measurements: { available: string[]; frameConfigured: boolean; maxIds: number | null } | null;
+  measurements: { available: string[]; frameConfigured: boolean; maxIds: number | null; fields: { name: string; label: string; min: number; max: number; step?: number; help?: string }[] } | null;
   configs: Partial<Record<"measurements" | "settings", { desired: Record<string, unknown>; desiredVersion: number; appliedVersion: number | null; updatedAt: string }>>;
   jobs: { id: string; kind: "command" | "rotation" | "settings"; label: string; status: JobStatus; step: number; steps: string[]; cycles: number; attempts: number; error: string | null; source: string; createdAt: string; updatedAt: string }[];
   recent: { id: string; command: string; status: DownlinkStatus; error: string | null; createdAt: string; sentAt: string | null; ackedAt: string | null }[];

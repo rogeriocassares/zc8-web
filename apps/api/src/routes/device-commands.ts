@@ -19,7 +19,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, ownerDb } from "../db/client";
 import { teamMember } from "../db/auth/schema";
 import { deviceGroups, devices } from "../db/schema";
-import { type ScheduleAction, commandJobs, commandSchedules, deviceConfigs, lnsDownlinks, lnsUplinks, modelCapabilities } from "../db/lns/schema";
+import { type ScheduleAction, commandJobs, commandSchedules, deviceConfigs, lnsDownlinks, lnsUplinks, meterCommands, meterUplinks, modelCapabilities } from "../db/lns/schema";
 import { isDenied, resolveAccess } from "../access/guard";
 import { requirePlatformAdmin } from "./platform";
 import { CommandError, applySettings, availableCommands, cancelJob, lnsLink, runAction, sendCommand, startRotation } from "../lns/engine";
@@ -47,7 +47,7 @@ async function canSendTo(a: { role: string | null; userId: string }, device: typ
   return m?.role === "lead";
 }
 
-async function deviceAccess(request: Request, set: Set, orgSlug: string, deviceId: string, write: boolean) {
+export async function deviceAccess(request: Request, set: Set, orgSlug: string, deviceId: string, write: boolean) {
   const a = await access(request, set, orgSlug);
   if ("error" in a) return a;
   const [device] = await db.select().from(devices).where(and(eq(devices.id, deviceId), eq(devices.organization_id, a.orgId)));
@@ -87,22 +87,36 @@ export const deviceCommandRoutes = new Elysia()
       ]);
       const codec = codecFor(device.device_model);
       const nats = cmds.some((c) => c.transport === "nats");
+      // D109: a meter that is its own MQTT client (KS-3000 Wi-Fi) -- its messages and commands, no network server
+      const mqtt = !!codec?.mqtt;
       const [lastUp] = link
         ? await db.select({ at: lnsUplinks.receivedAt, sensorTypes: lnsUplinks.sensorTypes, dr: lnsUplinks.dr, fCnt: lnsUplinks.fCnt }).from(lnsUplinks).where(eq(lnsUplinks.lnsDeviceId, link.device.id)).orderBy(desc(lnsUplinks.receivedAt)).limit(1)
-        : [];
+        : mqtt
+          ? await db.select({ at: meterUplinks.receivedAt, sensorTypes: meterUplinks.sensorTypes }).from(meterUplinks).where(eq(meterUplinks.registryDeviceId, device.id)).orderBy(desc(meterUplinks.receivedAt)).limit(1)
+          : [];
+      const meterRecent = mqtt ? await db.select().from(meterCommands).where(eq(meterCommands.registryDeviceId, device.id)).orderBy(desc(meterCommands.createdAt)).limit(12) : [];
       return {
         model: device.device_model,
-        canSend: ctx.canSend && (!!link || nats),
-        reason: link || nats ? null : "this device isn't linked to a LoRaWAN network server device",
+        canSend: ctx.canSend && (!!link || nats || (mqtt && !!device.serial_number)),
+        reason: link || nats ? null : mqtt ? (device.serial_number ? null : "set the meter's serial number: it names the MQTT topic the meter takes commands on") : "this device isn't linked to a LoRaWAN network server device",
         events: !!link?.server.mqttUrl,
         link: link ? { devEui: link.device.devEui, lastSeenAt: link.device.lastSeenAt, batteryLevel: link.device.batteryLevel, rssi: link.device.lastRssi, snr: link.device.lastSnr, dr: link.device.lastDr } : null,
         lastUplink: lastUp ?? null,
         commands: cmds,
         settingsFields: codec?.settings?.fields ?? null,
-        measurements: codec?.measurementIds ? { available: Object.keys(codec.measurementIds).sort(), frameConfigured: !!cap?.measurementFrame, maxIds: cap?.measurementFrame?.maxIds ?? null } : null,
+        measurements: codec?.measurementIds
+          ? {
+              available: Object.keys(codec.measurementIds).sort(),
+              frameConfigured: mqtt ? !!device.serial_number : codec.selection ? !!cap?.downlinkFPort : !!cap?.measurementFrame,
+              maxIds: codec.selection?.maxIds ?? cap?.measurementFrame?.maxIds ?? null,
+              fields: codec.selection?.fields ?? [],
+            }
+          : null,
         configs: Object.fromEntries(configs.map((c) => [c.kind, { desired: c.desired, desiredVersion: c.desiredVersion, appliedVersion: c.appliedVersion, updatedAt: c.updatedAt }])),
         jobs: jobs.map((j) => ({ id: j.id, kind: j.kind, label: j.label, status: j.status, step: j.step, steps: j.steps.map((s) => s.label), cycles: j.cycles, attempts: j.attempts, error: j.error, source: j.source, createdAt: j.createdAt, updatedAt: j.updatedAt })),
-        recent: recent.map((r) => ({ id: r.id, command: r.command, status: r.status, error: r.error, createdAt: r.createdAt, sentAt: r.sentAt, ackedAt: r.ackedAt })),
+        recent: mqtt
+          ? meterRecent.map((r) => ({ id: r.id, command: r.command, status: r.status, error: r.error, createdAt: r.createdAt, sentAt: r.sentAt, ackedAt: null }))
+          : recent.map((r) => ({ id: r.id, command: r.command, status: r.status, error: r.error, createdAt: r.createdAt, sentAt: r.sentAt, ackedAt: r.ackedAt })),
         schedules: schedules.map((s) => ({ ...s, nextRunAt: s.enabled ? safeNext(s.cron) : null })),
       };
     },
@@ -138,6 +152,8 @@ export const deviceCommandRoutes = new Elysia()
         const list = [...((d.pinned as string[]) ?? []), ...((d.rotating as string[]) ?? [])];
         if (!Array.isArray(d.pinned ?? []) || !Array.isArray(d.rotating ?? []) || list.some((s) => typeof s !== "string" || !(s in codec.measurementIds!)))
           return fail(set, 400, "pinned/rotating must list this model's measurements");
+        const selErr = codec.selection?.validate(body.desired);
+        if (selErr) return fail(set, 400, selErr);
       }
       const [prev] = await db.select().from(deviceConfigs).where(and(eq(deviceConfigs.registryDeviceId, ctx.device.id), eq(deviceConfigs.kind, params.kind)));
       const values = { desired: body.desired, desiredVersion: (prev?.desiredVersion ?? 0) + 1, updatedBy: ctx.a.userId, updatedAt: new Date() };

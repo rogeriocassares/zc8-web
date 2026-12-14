@@ -55,7 +55,8 @@ export interface MapLayer {
   color: string;
 }
 export * from "./apps";
-export * from "./buildings";
+export * from "./places";
 export * from "./centers";
+export * from "./costs";
 export * from "./devices";
 export * from "./influx";

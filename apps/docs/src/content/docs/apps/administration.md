@@ -59,7 +59,7 @@ is set. How InfluxDB writing and reading work: [InfluxDB: storage, writes and re
 
 Our software running on the organization's hosts (D83), in one list with kind, state, version and last contact:
 **TV agents** (next to the cameras, managed here: URLs, versions, public hosts, MediaMTX settings, logs, update,
-restart), **kiosk players** (paired and managed in the Kiosk app) and **lab PCs** (Smart Buildings). An agent isn't
+restart), **kiosk players** (paired and managed in the Kiosks app) and **lab PCs** (Places). An agent isn't
 a device: a device produces data about the world; an agent does work for the platform and may bring devices in.
 
 ### Sites

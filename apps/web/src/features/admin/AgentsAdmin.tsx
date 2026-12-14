@@ -8,7 +8,7 @@ import { TvAgentsTab } from "./TvAgentsAdmin";
 // Administration > Agents (D83; apps/api/src/routes/agents.ts): our software running on the org's hosts -- TV agents,
 // kiosk players, lab PCs -- in one list with state, version and last contact. Agents aren't devices (a device
 // produces data about the world, in Devices) and aren't integrations (external systems, in Integrations). TV agents
-// are managed here; players in Kiosk (screens, playlists), PCs in Smart Buildings.
+// are managed here; players in Kiosk (screens, playlists), PCs in Places.
 
 type Kind = "tv" | "kiosk" | "pc";
 type Agent = { kind: Kind; id: string; name: string; state: "online" | "offline" | "never" | "disabled"; version: string | null; seenAt: string | null; shared: boolean; detail: string | null };
@@ -79,13 +79,13 @@ export function AgentsTab({ org }: { org: string }) {
       <AccordionItem title={t("agents.kind.kiosk")} meta={meta("kiosk")} remember={`${org}:agents:kiosk`}>
         <p className="text-sm text-muted-foreground">
           {t("agents.kioskHelp")}{" "}
-          <Link to="/$org/kiosk" params={{ org }} className="text-primary hover:underline">{t("agents.openKiosk")}</Link>
+          <Link to="/$org/kiosks" params={{ org }} className="text-primary hover:underline">{t("agents.openKiosk")}</Link>
         </p>
       </AccordionItem>
       <AccordionItem title={t("agents.kind.pc")} meta={meta("pc")} remember={`${org}:agents:pc`}>
         <p className="text-sm text-muted-foreground">
           {t("agents.pcHelp")}{" "}
-          <Link to="/$org/buildings" params={{ org }} search={{ tab: "software" }} className="text-primary hover:underline">{t("agents.openBuildings")}</Link>
+          <Link to="/$org/places" params={{ org }} search={{ tab: "software" }} className="text-primary hover:underline">{t("agents.openPlaces")}</Link>
         </p>
       </AccordionItem>
     </div>

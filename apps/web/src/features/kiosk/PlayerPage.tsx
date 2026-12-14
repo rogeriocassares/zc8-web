@@ -88,13 +88,13 @@ function PairingScreen({ onPaired }: { onPaired: (token: string) => void }) {
 }
 
 // The code, big, and a QR of it: point a phone's camera at it (zc8 opens, signed in, ready to pair
-// this code) or type the 6 digits in Displays > Pair.
+// this code) or type the 6 digits in Kiosk > Pair.
 function PairingCode({ code, hint }: { code: string | null; hint: string }) {
   return (
     <div className="flex h-full items-center justify-center gap-[6vmin] p-[4vmin] text-center max-md:flex-col">
       <div className="flex flex-col items-center gap-[3vmin]">
         <p className="max-w-[60vw] text-[3vmin] text-white/70">
-          {t("player.pairBefore")} <strong>{t("apps.kiosk")}</strong> {t("player.pairAfter")}
+          {t("player.pairBefore")} <strong>{t("apps.kiosks")}</strong> {t("player.pairAfter")}
         </p>
         <p className="font-mono text-[16vmin] font-bold leading-none tracking-[0.15em] tabular-nums" aria-live="polite">
           {code ? `${code.slice(0, 3)} ${code.slice(3)}` : "··· ···"}

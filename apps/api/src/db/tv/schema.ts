@@ -1,4 +1,4 @@
-// Cameras app (DECISIONS.md D27; an org app since D43): the org's cameras -- a lobby live stream, a
+// TVs app (DECISIONS.md D27, Cameras until D75; an org app since D43): the org's cameras -- a lobby live stream, a
 // lab's view, the Security team's video wall. Like devices, a camera is everyone's who uses the app
 // (visibility "org") unless restricted to its team ("team": that team's members and org
 // owners/admins only). A camera whose analytics produce data (people counted, plates read) has that
@@ -20,7 +20,7 @@ import { jsonb } from "../jsonb";
 // videoEndpoints, cameraShares) predate it; tables: streams, endpoints, stream_shares.
 export const tvSchema = pgSchema("tv");
 
-// Kinds people add in the Cameras app.
+// Kinds people add in the TVs app.
 // "srt" (D78): an encoder / OBS / vMix / remote site pushes it over SRT to a ZCTV agent's pub/{stream};
 // played like "rtsp". Its `url` is empty: the publish link comes from GET .../tvs/:id/srt.
 export const STREAM_KINDS = ["hls", "mjpeg", "snapshot", "embed", "rtsp", "srt"] as const;

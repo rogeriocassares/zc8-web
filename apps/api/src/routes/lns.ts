@@ -31,6 +31,7 @@
 //   GET    /api/orgs/:org/lns/servers/:id/events            MQTT event settings (never the password)
 //   PUT    /api/orgs/:org/lns/servers/:id/events            { mqttUrl, mqttUsername?, mqttPassword?, mqttTopic?, forwardUplinks? }
 // Device commands, jobs, settings and schedules: src/routes/device-commands.ts.
+import { natsMqttUrl } from "../lns/mqtt-url";
 import { Elysia, t } from "elysia";
 import { registerDevice as registerOne, registerFailure, type RegisteredVia } from "../devices/register";
 import { and, asc, count, eq, isNotNull, isNull, sql } from "drizzle-orm";
@@ -45,7 +46,6 @@ import { MirrorGuardError, clientFor, syncServer, thingParkFor } from "../lns/sy
 import { THINGPARK_COMMUNITY, ThingPark, ThingParkError } from "../lns/thingpark";
 import { certificateStatus, ensureCertificates } from "../lns/certs";
 import { oneOf } from "../lib/one-of";
-import { setting } from "../settings/store";
 
 type Set = { status?: number | string };
 const fail = (set: Set, status: number, error: string) => {
@@ -65,7 +65,7 @@ const view = (s: typeof lnsServers.$inferSelect) => {
 const hex = (uuid: string) => uuid.replaceAll("-", "");
 // NATS's MQTT listener as network servers reach it (D53): NATS_MQTT_URL (production, e.g.
 // mqtts://nats.example.edu.br:8883), else the public host on 1883 (local stacks).
-const natsMqttUrl = () => setting("nats.mqttUrl") || `mqtt://${new URL(setting("public.url") || "http://localhost").hostname}:1883`;
+
 const natsTopics = (orgId: string, serverId: string) => {
   const base = `lns/${hex(orgId)}/${hex(serverId)}`;
   return { uplinkTopic: `${base}/up/{DevEUI}`, downlinkTopic: `${base}/down/+` };

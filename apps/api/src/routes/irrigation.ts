@@ -1,4 +1,4 @@
-// Irrigation app API (DECISIONS.md D51) -- one org app (D43): every site is the org's, usually run by
+// The Agro app's Irrigation module API (DECISIONS.md D51, D101; app id "agro", these paths keep /irrigation) -- one org app (D43): every site is the org's, usually run by
 // a team (irrigation.sites.team_id: the Agro team). Every app user sees every site (?team= narrows to
 // that team's grant); per site (itemRights) org owners/admins, the owning team's leads and teams
 // granted "manager" edit the layout and experiments, operators (and the team's members) write the
@@ -55,12 +55,12 @@ type Status = { status?: number | string };
 type Ctx = AppView;
 
 async function access(request: Request, set: Status, orgSlug: string, teamSlug?: string) {
-  const a = await resolveAccess(request, ["irrigation"], { orgParam: "org" }, { org: orgSlug });
+  const a = await resolveAccess(request, ["agro"], { orgParam: "org" }, { org: orgSlug });
   if (isDenied(a)) {
     set.status = a.status;
     return { error: a.error } as const;
   }
-  const v = await appView(a, "irrigation", teamSlug);
+  const v = await appView(a, "agro", teamSlug);
   if (isDeniedView(v)) {
     set.status = v.status;
     return { error: v.error } as const;
@@ -444,7 +444,7 @@ export const irrigationRoutes = new Elysia()
     },
     { params: orgParams, query: teamQ, detail: { summary: "Irrigation sites (the caller's view)", tags: ["irrigation"] } },
   )
-  // D93: the places an area can be (Smart Buildings' tree: outdoor areas first), for the new-site form
+  // D93: the places an area can be (Places' tree: outdoor areas first), for the new-site form
   .get(
     "/api/orgs/:org/irrigation/places",
     async ({ request, set, params, query }) => {
@@ -469,9 +469,9 @@ export const irrigationRoutes = new Elysia()
       const teamId = ownerFor(c, body.teamId);
       if (!mayOwn(c, teamId)) return fail(set, 403, "you can't create sites for that team");
       if (teamId && !(await db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, teamId), eq(projects.organizationId, c.orgId)))).length) return fail(set, 400, "unknown team");
-      // D93: the area is a place from Smart Buildings (an outdoor area, or any place); Irrigation doesn't create places
+      // D93: the area is a place from Places (an outdoor area, or any place); Irrigation doesn't create places
       const [place] = await db.select({ id: assets.id, category: assets.category }).from(assets).where(and(eq(assets.organization_id, c.orgId), eq(assets.id, body.placeId)));
-      if (!place || place.category !== "place") return fail(set, 400, "pick the place this area is (Smart Buildings › an outdoor area or other place)");
+      if (!place || place.category !== "place") return fail(set, 400, "pick the place this area is (Places › an outdoor area or other place)");
       const row = await db.transaction(async (tx) => {
         const a = place;
         const [s] = await tx
@@ -502,7 +502,7 @@ export const irrigationRoutes = new Elysia()
         widthM: t.Optional(t.Number({ minimum: 1, maximum: 2000 })),
         lengthM: t.Optional(t.Number({ minimum: 1, maximum: 2000 })),
         teamId: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])),
-        // D93: the Smart Buildings place this area is
+        // D93: the Places place this area is
         placeId: t.String({ format: "uuid" }),
       }),
       detail: { summary: "Create an irrigation site on a place", tags: ["irrigation"] },

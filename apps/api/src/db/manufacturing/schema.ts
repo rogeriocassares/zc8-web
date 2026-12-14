@@ -1,5 +1,5 @@
-// D80: schema "manufacturing" (was "industry"); migrations keep drizzle/industry (history).
-// Industry Process app (DECISIONS.md D35; one org app since D43): the org's production lines, each
+// D80: schema "manufacturing" (was "industry"); migrations keep drizzle/industry (history). The app is Industry (D105; Production in D101).
+// Industry app (DECISIONS.md D35, D101; Industry Process until D80, Manufacturing until D101; one org app since D43): the org's production lines, each
 // usually run by a team, drawn as ordered blocks.
 // Every block is a registry asset (public.assets -- a robot, a conveyor, a station, ...) with the
 // devices mounted on it; a line is an ordered list of those assets, reordered by drag and drop.

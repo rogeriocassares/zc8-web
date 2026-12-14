@@ -980,3 +980,22 @@ creds and its own `zk1_` token (`GET /api/kiosk/me/live` gives the creds, the NA
 **Permission change:** `KioskPermissions(org, display, dashboards...)`; a failed lookup grants no `pub.*`.
 **Where:** `packages/go-infra/postgres/directory.go` (`PlayerDashboards`, `PublicBindings`),
 `services/nats-auth/internal/identity.go`, `apps/api/src/routes/kiosk.ts`, `apps/web/src/lib/kiosk.ts`, `PlayerPage.tsx`.
+
+## D109 — KS-3000 Wi-Fi meters on NATS's MQTT listener (2026-12-13)
+
+**What:** Kron KS-3000 Wi-Fi meters connect to NATS's MQTT listener themselves (Kron's "Konect/KS-3000 - IoT - Protocolo
+MQTT" rev 3.2): client id = serial number, password = a `zm1_{device}_{secret}` token (the device credential, at most 60
+characters: the meter's token field). **New role** `meter` (`RoleMeter`, explicit permissions, APP plain key like
+`lns`/`dji`): publish `kron.{device}` (the meter's publish topic, set in Kron's RedeMB TCP), subscribe `notify` and
+`ks-01.{serial}.reply` (the topics the manual says the meter subscribes to on connect; without a serial number in the
+registry, no command topic). Login only for model `ks3000_wifi`, an enabled device and an active credential.
+**New stream** `KRON` (`kron.*`, 48 h, file) with durable consumer `kron` (`03-streams.sh`), read by
+services/input/lns (`KronBridge`): ingest envelope (provider `custom`) to `ingest.{org}.{device}`, the readings'
+sensor types in `lns.meter_uplinks`, then the oldest queued `lns.meter_commands` row published on its command topic.
+**Permission change:** user `adapters` + `$JS.API.CONSUMER.INFO.KRON.kron`, `$JS.API.CONSUMER.MSG.NEXT.KRON.kron`,
+`$JS.ACK.KRON.kron.>`, `ks-01.*.reply` (publish) -- `01-bootstrap-auth.sh` and, for existing volumes,
+`migrate_adapters_d109` in `infra/docker/nats-bootstrap/entrypoint.sh` (adapters.creds rewritten: restart lns,
+http-adapter, upload). **KV LAST:** a record attributed to a sensor (a UC100 channel) is merged per sensor, key and
+`times` `"{type}@{sensor id}"` (`proto.LastKey`); entries written before keep working (time falls back to the bare type).
+**Where:** `services/nats-auth/internal/identity.go`, `services/nats-auth/main.go`, `packages/go-infra/postgres/directory.go`
+(`MeterLogin`), `services/input/lns/internal/kron.go`, `packages/go-proto/last.go`, `infra/nats/reference/{01-bootstrap-auth,03-streams}.sh`.

@@ -6,32 +6,40 @@ import "time"
 // LAST state: per sensor type, the newer reading wins, so out-of-order messages from several
 // parser replicas or a backfill never overwrite fresher values, and types a message doesn't carry
 // keep their last value. Returns false when nothing changed (no write needed).
+//
+// A record attributed to a sensor (a UC100 channel, D109) is kept per sensor: one controller reading two
+// meters sends two energy_a_plus records, one per meter, and both stay (key and Times "{type}@{sensor id}").
 func (cur LastState) Merge(msg LastState) (LastState, bool) {
 	times := make(map[string]time.Time, len(cur.Records)+len(msg.Records))
-	byType := make(map[string]SensorRecord, len(cur.Records)+len(msg.Records))
+	byKey := make(map[string]SensorRecord, len(cur.Records)+len(msg.Records))
 	order := make([]string, 0, len(cur.Records)+len(msg.Records))
 	for _, r := range cur.Records {
-		t, ok := cur.Times[r.SensorType]
+		k := LastKey(r)
+		t, ok := cur.Times[k]
+		if !ok {
+			t, ok = cur.Times[r.SensorType] // written before per-sensor keys
+		}
 		if !ok {
 			t = cur.Timestamp
 		}
-		if _, seen := byType[r.SensorType]; !seen {
-			order = append(order, r.SensorType)
+		if _, seen := byKey[k]; !seen {
+			order = append(order, k)
 		}
-		byType[r.SensorType] = r
-		times[r.SensorType] = t
+		byKey[k] = r
+		times[k] = t
 	}
 	changed := false
 	for _, r := range msg.Records {
-		t, seen := times[r.SensorType]
+		k := LastKey(r)
+		t, seen := times[k]
 		if seen && !msg.Timestamp.After(t) {
 			continue
 		}
 		if !seen {
-			order = append(order, r.SensorType)
+			order = append(order, k)
 		}
-		byType[r.SensorType] = r
-		times[r.SensorType] = msg.Timestamp
+		byKey[k] = r
+		times[k] = msg.Timestamp
 		changed = true
 	}
 	if !changed {
@@ -41,8 +49,16 @@ func (cur LastState) Merge(msg LastState) (LastState, bool) {
 	if msg.Timestamp.After(next.Timestamp) {
 		next.Timestamp = msg.Timestamp
 	}
-	for _, st := range order {
-		next.Records = append(next.Records, byType[st])
+	for _, k := range order {
+		next.Records = append(next.Records, byKey[k])
 	}
 	return next, true
+}
+
+// LastKey: a record's key in LAST -- its sensor type, or "{type}@{sensor id}" when it is attributed to a sensor.
+func LastKey(r SensorRecord) string {
+	if r.SensorID != "" {
+		return r.SensorType + "@" + r.SensorID
+	}
+	return r.SensorType
 }

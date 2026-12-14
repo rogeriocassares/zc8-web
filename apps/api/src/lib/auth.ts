@@ -48,7 +48,7 @@ export const auth = betterAuth({
   // WEB_ORIGIN plus verified white-label hosts (src/domains/origins.ts, DECISIONS.md D17).
   // ...plus the origins of the orgs' own sign-in providers (their discovery, token and key
   // endpoints are fetched by the SSO plugin, which only fetches trusted origins).
-  trustedOrigins: async () => [...(await trustedOrigins()), ...(await ssoOrigins())],
+  trustedOrigins: async (request) => [...(await trustedOrigins(request)), ...(await ssoOrigins())],
   database: drizzleAdapter(db, {
     provider: "pg",
     // billing.subscription is the Stripe plugin's "subscription" model (dormant until enabled).

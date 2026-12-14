@@ -941,3 +941,23 @@ credenciais, o endereço do NATS e o mapa de sensores).
 **Mudança de permissão:** `KioskPermissions(org, display, dashboards...)`; uma consulta que falha não concede `pub.*`.
 **Onde:** `packages/go-infra/postgres/directory.go` (`PlayerDashboards`, `PublicBindings`),
 `services/nats-auth/internal/identity.go`, `apps/api/src/routes/kiosk.ts`, `apps/web/src/lib/kiosk.ts`, `PlayerPage.tsx`.
+
+## D109 — medidores KS-3000 Wi-Fi no listener MQTT do NATS (2026-12-13)
+
+**O quê:** os medidores Kron KS-3000 Wi-Fi se conectam sozinhos ao listener MQTT do NATS ("Konect/KS-3000 - IoT -
+Protocolo MQTT" rev 3.2 da Kron): client id = número de série, senha = um token `zm1_{device}_{secret}` (a credencial
+do dispositivo, no máximo 60 caracteres: o campo de token do medidor). **Novo papel** `meter` (`RoleMeter`, permissões
+explícitas, chave simples da conta APP como `lns`/`dji`): publicar em `kron.{device}` (o tópico de publicação do medidor,
+configurado no RedeMB TCP da Kron), assinar `notify` e `ks-01.{serial}.reply` (os tópicos que o manual diz que o medidor
+assina ao conectar; sem número de série no registro, sem tópico de comando). Login só para o modelo `ks3000_wifi`, um
+dispositivo habilitado e uma credencial ativa. **Novo stream** `KRON` (`kron.*`, 48 h, arquivo) com o consumer durável
+`kron` (`03-streams.sh`), lido pelo services/input/lns (`KronBridge`): envelope de ingest (provider `custom`) para
+`ingest.{org}.{device}`, os tipos de sensor das leituras em `lns.meter_uplinks`, e então a linha mais antiga em fila de
+`lns.meter_commands` publicada no tópico de comando. **Mudança de permissão:** usuário `adapters` +
+`$JS.API.CONSUMER.INFO.KRON.kron`, `$JS.API.CONSUMER.MSG.NEXT.KRON.kron`, `$JS.ACK.KRON.kron.>`, `ks-01.*.reply`
+(publicar) -- `01-bootstrap-auth.sh` e, para volumes existentes, `migrate_adapters_d109` em
+`infra/docker/nats-bootstrap/entrypoint.sh` (adapters.creds reescrito: reinicie lns, http-adapter, upload). **KV LAST:**
+um registro atribuído a um sensor (um canal de UC100) é mesclado por sensor, chave e `times` `"{type}@{sensor id}"`
+(`proto.LastKey`); entradas gravadas antes continuam funcionando (o horário cai para o tipo puro).
+**Onde:** `services/nats-auth/internal/identity.go`, `services/nats-auth/main.go`, `packages/go-infra/postgres/directory.go`
+(`MeterLogin`), `services/input/lns/internal/kron.go`, `packages/go-proto/last.go`, `infra/nats/reference/{01-bootstrap-auth,03-streams}.sh`.

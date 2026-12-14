@@ -2,8 +2,8 @@
 //
 //   DMV  -- Energy Center + Water Center grants on the team's own devices (?team=dmv; D43),
 //           and its own TV content: a dashboard with an energy widget for DMV's meters, in a "DMV"
-//           playlist (pair the TV in the Displays app and pick that playlist).
-//   NSPI -- Industry Process (team app): production lines of assets (blocks) + their devices.
+//           playlist (pair the player in the Kiosk app and pick that playlist).
+//   NSPI -- Manufacturing: production lines of assets (blocks) + their devices.
 //
 // Also gives the maintenance team the whole org in Energy and Water Center as managers (D43): it
 // looks after every meter and keeps the settings.
@@ -57,7 +57,7 @@ const dmv = await ensureTeam("dmv", "DMV");
 const nspi = await ensureTeam("nspi", "NSPI");
 await ensureApp(dmv.id, "energy", "Energia DMV");
 await ensureApp(dmv.id, "water", "Água DMV");
-await ensureApp(nspi.id, "manufacturing", "Manufacturing", { role: "operator", scope: { kind: "owned" } });
+await ensureApp(nspi.id, "industry", "Industry", { role: "operator", scope: { kind: "owned" } });
 console.log("DMV uses energy + water; NSPI uses manufacturing");
 
 // Maintenance looks after the whole campus: org-wide managers of Energy and Water Center.

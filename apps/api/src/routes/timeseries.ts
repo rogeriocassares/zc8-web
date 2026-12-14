@@ -1251,6 +1251,7 @@ async function queryExportBytes(
 export type BucketRow = {
   deviceId: string;
   sensorType: string;
+  sensorId?: string; // with bySensor only
   t: number;
   min: number;
   max: number;
@@ -1275,6 +1276,9 @@ export async function queryBuckets(
     originMs: number;
     // Skip the in-memory cache (a deliberate recompute: late data may have changed a closed day).
     fresh?: boolean;
+    // One row per sensor_id tag too (D109: a UC100 reads several meters, each its own sensors of one type);
+    // readings without a sensor_id are left out.
+    bySensor?: boolean;
   },
 ): Promise<BucketRow[]> {
   const deviceIds = [...new Set(q.deviceIds.map(DASHED))].filter((d) => SAFE_ID.test(d));
@@ -1304,7 +1308,13 @@ export async function queryBuckets(
   const horizon = influxHorizonMs();
   const out: BucketRow[] = [];
   for (const g of groups.values()) {
-    const [hasFloat, hasInt] = await Promise.all([columnExists(g.database, table, "value_float", g.target), columnExists(g.database, table, "value_int", g.target)]);
+    const [hasFloat, hasInt, hasSensor] = await Promise.all([
+      columnExists(g.database, table, "value_float", g.target),
+      columnExists(g.database, table, "value_int", g.target),
+      q.bySensor ? columnExists(g.database, table, "sensor_id", g.target) : false,
+    ]);
+    if (q.bySensor && !hasSensor) continue;
+    const bySensor = q.bySensor ? { col: `, "sensor_id"`, where: ` AND "sensor_id" IS NOT NULL`, group: `, "sensor_id"`, kind: ":s" } : { col: "", where: "", group: "", kind: "" };
     const value = hasFloat && hasInt ? `coalesce("value_float", CAST("value_int" AS DOUBLE))` : hasFloat ? `"value_float"` : hasInt ? `CAST("value_int" AS DOUBLE)` : null;
     if (!value) continue;
     const scoped = await scopeToTenant({ whereTags: "", tagBindParams: {} as Record<string, string> }, org.tenantOrg, g.database, table, g.target);
@@ -1331,6 +1341,7 @@ export async function queryBuckets(
             max: Number(r.mx),
             avg: Number(r.av),
             n,
+            ...(q.bySensor ? { sensorId: String(r.sensor_id).toLowerCase() } : {}),
           });
         }
       }
@@ -1360,28 +1371,28 @@ export async function queryBuckets(
       const sql = `SELECT device_id, sensor_type,
             CAST(epoch_ms(time_bucket(INTERVAL '${q.bucketSec} seconds', time, make_timestamp(${q.originMs * 1000})::TIMESTAMPTZ)) AS VARCHAR) AS t,
             min(coalesce(value_float, CAST(value_int AS DOUBLE))) AS mn, max(coalesce(value_float, CAST(value_int AS DOUBLE))) AS mx,
-            avg(coalesce(value_float, CAST(value_int AS DOUBLE))) AS av, count(coalesce(value_float, CAST(value_int AS DOUBLE))) AS n
+            avg(coalesce(value_float, CAST(value_int AS DOUBLE))) AS av, count(coalesce(value_float, CAST(value_int AS DOUBLE))) AS n${bySensor.col.replaceAll('"', "")}
           FROM lake.zc8.readings
           WHERE org = $lakeOrg AND time >= make_timestamp(${a * 1000})::TIMESTAMPTZ AND time < make_timestamp(${b * 1000})::TIMESTAMPTZ
-            AND sensor_type IN (${typeList}) AND device_id IN (${lakeIds})
-          GROUP BY 1, 2, 3`;
-      const key = buildCacheKey({ host: "lake", database: "zc8", table: "readings", kind: `buckets:${q.bucketSec}:${q.originMs}:${types.join(",")}:${g.ids.join(",")}`, startNs: BigInt(a) * 1_000_000n, endNs: BigInt(b) * 1_000_000n, bindParams: { lakeOrg } });
+            AND sensor_type IN (${typeList}) AND device_id IN (${lakeIds})${bySensor.where.replaceAll('"', "")}
+          GROUP BY 1, 2, 3${bySensor.group.replaceAll('"', "")}`;
+      const key = buildCacheKey({ host: "lake", database: "zc8", table: "readings", kind: `buckets${bySensor.kind}:${q.bucketSec}:${q.originMs}:${types.join(",")}:${g.ids.join(",")}`, startNs: BigInt(a) * 1_000_000n, endNs: BigInt(b) * 1_000_000n, bindParams: { lakeOrg } });
       const run = () => lakeQuery(sql, { lakeOrg }, 60_000, utc) as Promise<InfluxRow[]>;
       return q.fresh ? run() : withMemoryCache(key, rangeTtlMs(BigInt(b) * 1_000_000n), run);
     };
     const bucketQuery = async (a: number, b: number): Promise<InfluxRow[]> => {
       const sql = `SELECT "device_id", "sensor_type",
             CAST(CAST(date_bin(INTERVAL '${q.bucketSec} seconds', time, ${tsLiteral(q.originMs)}) AS BIGINT) / 1000000 AS VARCHAR) AS t,
-            min(${value}) AS mn, max(${value}) AS mx, avg(${value}) AS av, count(${value}) AS n
+            min(${value}) AS mn, max(${value}) AS mx, avg(${value}) AS av, count(${value}) AS n${bySensor.col}
           FROM "${table}"
           WHERE ${scoped.whereTags} time >= ${tsLiteral(a)} AND time < ${tsLiteral(b)}
-            AND "sensor_type" IN (${typeList}) AND "device_id" IN (${idList})
-          GROUP BY 1, 2, 3`;
+            AND "sensor_type" IN (${typeList}) AND "device_id" IN (${idList})${bySensor.where}
+          GROUP BY 1, 2, 3${bySensor.group}`;
       const key = buildCacheKey({
         host: g.target.host,
         database: g.database,
         table,
-        kind: `buckets:${q.bucketSec}:${q.originMs}:${types.join(",")}:${g.ids.join(",")}`,
+        kind: `buckets${bySensor.kind}:${q.bucketSec}:${q.originMs}:${types.join(",")}:${g.ids.join(",")}`,
         startNs: BigInt(a) * 1_000_000n,
         endNs: BigInt(b) * 1_000_000n,
         bindParams: scoped.tagBindParams,
@@ -1394,7 +1405,7 @@ export async function queryBuckets(
   // The two spellings of one device land in the same bucket twice: merge them.
   const merged = new Map<string, BucketRow>();
   for (const r of out) {
-    const k = `${r.deviceId}|${r.sensorType}|${r.t}`;
+    const k = `${r.deviceId}|${r.sensorType}|${r.sensorId ?? ""}|${r.t}`;
     const p = merged.get(k);
     merged.set(
       k,

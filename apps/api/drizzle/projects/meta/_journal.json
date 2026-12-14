@@ -120,6 +120,27 @@
       "when": 1796500000025,
       "tag": "0016_analysis_app",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796500000120,
+      "tag": "0017_production_kiosks_agro",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796500000130,
+      "tag": "0018_places_app",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796500000160,
+      "tag": "0019_industry_app",
+      "breakpoints": true
     }
   ]
 }

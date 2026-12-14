@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""zc8 PC agent for Linux and macOS (Smart Buildings, apps/docs/src/content/docs/engineering/decisions.md D42).
+"""zc8 PC agent for Linux and macOS (Places, apps/docs/src/content/docs/engineering/decisions.md D42).
 
 Every run (cron/systemd timer every 5 minutes, as root) tells zc8 whether someone is using this PC
 and, when the installed applications changed (or once a day), the list of them. It sends no user
@@ -121,7 +121,7 @@ def main() -> None:
         body["software"] = software
 
     req = urllib.request.Request(
-        a.api.rstrip("/") + "/api/buildings/agent/report",
+        a.api.rstrip("/") + "/api/places/agent/report",
         data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         method="POST",

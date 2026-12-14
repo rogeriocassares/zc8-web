@@ -38,14 +38,16 @@ import { flowRoutes } from "./routes/flows";
 import { raceRoutes } from "./routes/race";
 import { tvRoutes } from "./routes/tvs";
 import { videoDeviceRoutes } from "./routes/video-devices";
-import { manufacturingRoutes } from "./routes/manufacturing";
+import { industryRoutes } from "./routes/industry";
 import { weblabRoutes } from "./routes/weblab";
 import { tvAgentRoutes } from "./routes/tv-agents";
 import { testbenchRoutes } from "./routes/testbench";
 import { siteRoutes } from "./routes/site";
-import { buildingsRoutes } from "./routes/buildings";
-import { buildingsRoomsRoutes } from "./routes/buildings-rooms";
+import { placesRoutes } from "./routes/places";
+import { placesRoomsRoutes } from "./routes/places-rooms";
 import { inventoryRoutes } from "./routes/inventory";
+import { inventoryCostRoutes } from "./routes/inventory-costs";
+import { supplyRoutes } from "./routes/supply";
 import { facilitiesRoutes } from "./routes/facilities";
 import { irrigationRoutes } from "./routes/irrigation";
 import { droneRoutes } from "./routes/drones";
@@ -64,6 +66,7 @@ import { siteLocalRoutes } from "./routes/site-local";
 import { pmRoutes } from "./routes/pm";
 import "./pm/sync";
 import { deviceCommandRoutes } from "./routes/device-commands";
+import { modbusMeterRoutes } from "./routes/modbus-meters";
 import { apiV1Routes } from "./routes/api-v1";
 import { lakeRoutes } from "./routes/lake";
 import { lakeExportRoutes } from "./routes/lake-exports";
@@ -227,11 +230,13 @@ const app = new Elysia()
   .use(raceRoutes)
   .use(tvRoutes)
   .use(videoDeviceRoutes)
-  .use(manufacturingRoutes)
+  .use(industryRoutes)
   .use(weblabRoutes)
   .use(tvAgentRoutes)
   .use(testbenchRoutes)
   .use(inventoryRoutes)
+  .use(inventoryCostRoutes)
+  .use(supplyRoutes)
   .use(facilitiesRoutes)
   .use(irrigationRoutes)
   .use(droneRoutes)
@@ -240,8 +245,8 @@ const app = new Elysia()
   .use(evRoutes)
   .use(djiPilotRoutes)
   .use(siteRoutes)
-  .use(buildingsRoutes)
-  .use(buildingsRoomsRoutes)
+  .use(placesRoutes)
+  .use(placesRoomsRoutes)
   .use(mapLayerRoutes)
   .use(lnsRoutes)
   .use(influxRoutes)
@@ -252,6 +257,7 @@ const app = new Elysia()
   .use(siteLocalRoutes)
   .use(pmRoutes)
   .use(deviceCommandRoutes)
+  .use(modbusMeterRoutes)
   .use(apiV1Routes)
   .use(lakeRoutes)
   .use(lakeExportRoutes)

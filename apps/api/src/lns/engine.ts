@@ -9,6 +9,10 @@
 //           expect: the next uplink carries exactly these sensor types     -> verified
 //   then step k+1; after the last: done, or back to step 0 for a rotation (repeat).
 //
+// Meters that are their own MQTT client (KS-3000 Wi-Fi, D109) take the same jobs: a step is a message queued in
+// lns.meter_commands, published by services/input/lns right after the meter's next message (sent), verified by the
+// sensor types of the messages after it (lns.meter_uplinks).
+//
 // A failed/expired/unverified step is retried up to 3 times, then the job fails. One job runs per
 // device at a time: commands and settings first (oldest first); a rotation pauses meanwhile.
 // NATS devices (transport "nats") skip jobs: the command goes straight to JetStream COMMANDS and
@@ -31,6 +35,8 @@ import {
   lnsDownlinks,
   lnsServers,
   lnsUplinks,
+  meterCommands,
+  meterUplinks,
   modelCapabilities,
 } from "../db/lns/schema";
 import { registerJob } from "../jobs/leader";
@@ -145,36 +151,69 @@ export async function startRotation(s: Start) {
   const codec = codecFor(s.device.device_model);
   const cap = await capability(s.device.device_model);
   if (!codec?.measurementIds) throw new CommandError(`${s.device.device_model} has no selectable measurements`);
+  const d = cfg.desired as { pinned?: string[]; rotating?: string[] } & Record<string, unknown>;
+  // The codec's own command (KS-3000 CFG, D109) on the model's downlink port, or a binary frame from model data.
+  const sel = codec.selection;
+  if (codec.mqtt) return startMqttRotation(s, codec.mqtt, sel?.maxIds ?? 10, d, cfg.desiredVersion);
   const frame = cap?.measurementFrame;
-  if (!frame) throw new CommandError(`the ${s.device.device_model} measurement-selection frame isn't configured yet (from the vendor's manual)`);
-  const d = cfg.desired as { pinned?: string[]; rotating?: string[] };
+  const fPort = sel ? cap?.downlinkFPort : frame?.fPort;
+  if (sel && !fPort) throw new CommandError(`set the ${s.device.device_model} downlink port first (Platform › LoRaWAN models): Kron's manual leaves it to the network setup`);
+  if (!sel && !frame) throw new CommandError(`the ${s.device.device_model} measurement-selection frame isn't configured yet (from the vendor's manual)`);
   let pages: string[][];
+  let payloads: number[][];
   try {
-    pages = planRotation(d.pinned ?? [], d.rotating ?? [], frame.maxIds);
+    pages = planRotation(d.pinned ?? [], d.rotating ?? [], sel ? sel.maxIds : frame!.maxIds);
+    payloads = pages.map((page) => (sel?.encode ? sel.encode(page, d) : encodeMeasurementPage(frame!, codec.measurementIds!, page)));
   } catch (err) {
     throw new CommandError((err as Error).message);
   }
+  const max = cap?.maxPayload ?? 51;
+  const big = payloads.findIndex((p) => p.length > max);
+  if (big >= 0) throw new CommandError(`page ${big + 1} is ${payloads[big]!.length} bytes, over this model's ${max}-byte downlink: select fewer or smaller-addressed quantities per page`);
   const steps: JobStep[] = pages.map((page, i) => ({
     label: `page ${i + 1}/${pages.length}`,
-    fPort: frame.fPort,
-    payloadB64: toB64(encodeMeasurementPage(frame, codec.measurementIds!, page)),
+    fPort: fPort!,
+    payloadB64: toB64(payloads[i]!),
     confirmed: false,
     expect: page,
   }));
-  await db
+  return insertRotation(s, steps, pages.length, cfg.desiredVersion);
+}
+
+// D109: the rotation of a meter on MQTT -- each page's messages (KS-3000: the selection, then Coil 080) as steps.
+async function startMqttRotation(s: Start, mqtt: NonNullable<ReturnType<typeof codecFor>>["mqtt"] & {}, maxIds: number, d: { pinned?: string[]; rotating?: string[] }, version: number) {
+  const serial = s.device.serial_number?.trim();
+  if (!serial) throw new CommandError("set the meter's serial number first: it names the MQTT topic the meter takes commands on");
+  let steps: JobStep[];
+  let pages: string[][];
+  try {
+    pages = planRotation(d.pinned ?? [], d.rotating ?? [], maxIds);
+    steps = pages.flatMap((page, i) =>
+      mqtt.pageMessages(page, serial).map((m) => ({ label: `page ${i + 1}/${pages.length}: ${m.label}`, fPort: 0, payloadB64: "", confirmed: false, expect: m.expect, mqtt: { topic: m.topic, payload: m.payload } })),
+    );
+  } catch (err) {
+    throw new CommandError((err as Error).message);
+  }
+  return insertRotation(s, steps, pages.length, version);
+}
+
+async function insertRotation(s: Start, steps: JobStep[], pages: number, version: number) {
+  const replaced = await db
     .update(commandJobs)
     .set({ status: "cancelled", error: "replaced by a new rotation", updatedAt: new Date() })
-    .where(and(eq(commandJobs.registryDeviceId, s.device.id), eq(commandJobs.kind, "rotation"), eq(commandJobs.status, "running")));
+    .where(and(eq(commandJobs.registryDeviceId, s.device.id), eq(commandJobs.kind, "rotation"), eq(commandJobs.status, "running")))
+    .returning({ id: commandJobs.id });
+  await cancelQueued(replaced.map((j) => j.id));
   const [job] = await db
     .insert(commandJobs)
     .values({
       organizationId: s.device.organization_id,
       registryDeviceId: s.device.id,
       kind: "rotation",
-      label: `measurement rotation (${pages.length} pages)`,
+      label: `measurement rotation (${pages} pages)`,
       steps,
-      repeat: pages.length > 1,
-      configVersion: cfg.desiredVersion,
+      repeat: pages > 1,
+      configVersion: version,
       source: s.source,
       scheduleId: s.scheduleId ?? null,
       createdBy: s.userId,
@@ -230,7 +269,13 @@ export async function cancelJob(orgId: string, jobId: string) {
     .set({ status: "cancelled", error: "cancelled", updatedAt: new Date() })
     .where(and(eq(commandJobs.id, jobId), eq(commandJobs.organizationId, orgId), eq(commandJobs.status, "running")))
     .returning({ id: commandJobs.id });
+  if (j) await cancelQueued([j.id]);
   return !!j;
+}
+
+// A cancelled job's MQTT messages still waiting for the meter are never sent.
+async function cancelQueued(jobIds: string[]) {
+  if (jobIds.length) await db.update(meterCommands).set({ status: "cancelled", updatedAt: new Date() }).where(and(inArray(meterCommands.jobId, jobIds), eq(meterCommands.status, "queued")));
 }
 
 // ---------------------------------------------------------------- the state machine
@@ -264,6 +309,14 @@ async function processDeviceLocked(deviceId: string) {
   if (!job) return;
   const [device] = await db.select().from(devices).where(eq(devices.id, deviceId));
   if (!device) return;
+  if (codecFor(device.device_model)?.mqtt) {
+    try {
+      await advanceMqtt(job, device);
+    } catch (err) {
+      console.warn(`[commands] job ${job.id}:`, (err as Error).message);
+    }
+    return;
+  }
   const link = await lnsLink(device);
   if (!link) return finish(job, "failed", "device isn't linked to a LoRaWAN network server device");
   try {
@@ -319,6 +372,51 @@ async function advance(job: Job, device: Device, link: NonNullable<Awaited<Retur
   }
   if (dl.status === "delivered" || !step.confirmed || !link.server.mqttUrl) return next(job);
   if (ups.length >= UNVERIFIED_UPLINKS) return retry(job, "the device didn't acknowledge the downlink");
+}
+
+// D109: one step of a meter on MQTT. queued -> sent by services/input/lns after the meter's next message -> verified by
+// the messages after it (or, without `expect`, done once sent).
+async function advanceMqtt(job: Job, device: Device) {
+  const step = job.steps[job.step];
+  if (!step) return finish(job, "done");
+  if (!step.mqtt) return finish(job, "failed", `${step.label}: not an MQTT message`);
+  const [cmd] = await db
+    .select()
+    .from(meterCommands)
+    .where(and(eq(meterCommands.jobId, job.id), eq(meterCommands.jobStep, job.step), gt(meterCommands.createdAt, new Date(job.updatedAt.getTime() - 1))))
+    .orderBy(desc(meterCommands.createdAt))
+    .limit(1);
+  if (!cmd) {
+    await db.insert(meterCommands).values({
+      organizationId: job.organizationId,
+      registryDeviceId: device.id,
+      topic: step.mqtt.topic,
+      payload: step.mqtt.payload,
+      command: `${job.label}: ${step.label}`,
+      jobId: job.id,
+      jobStep: job.step,
+      requestedBy: job.createdBy,
+    });
+    return;
+  }
+  if (cmd.status === "queued") {
+    if (Date.now() - cmd.createdAt.getTime() > QUEUE_EXPIRY_MS) {
+      await db.update(meterCommands).set({ status: "expired", error: "the meter sent nothing within 24 h", updatedAt: new Date() }).where(eq(meterCommands.id, cmd.id));
+      return retry(job, "the meter sent nothing within 24 h");
+    }
+    return;
+  }
+  if (cmd.status !== "sent") return retry(job, cmd.error ?? cmd.status);
+  if (!step.expect?.length) return next(job);
+  const ups = await db
+    .select({ sensorTypes: meterUplinks.sensorTypes })
+    .from(meterUplinks)
+    .where(and(eq(meterUplinks.registryDeviceId, device.id), gt(meterUplinks.receivedAt, cmd.sentAt ?? cmd.updatedAt)))
+    .orderBy(asc(meterUplinks.receivedAt))
+    .limit(UNVERIFIED_UPLINKS);
+  if (ups.some((u) => step.expect!.every((s) => u.sensorTypes.includes(s)))) return next(job);
+  // With a send interval of 10 minutes or more the meter disconnects right after publishing: a message may miss it.
+  if (ups.length >= UNVERIFIED_UPLINKS) return retry(job, `messages after the command don't carry ${step.expect.join(", ")}`);
 }
 
 async function enqueue(job: Job, device: Device, link: NonNullable<Awaited<ReturnType<typeof lnsLink>>>, step: JobStep) {

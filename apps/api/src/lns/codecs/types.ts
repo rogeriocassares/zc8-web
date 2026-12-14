@@ -4,7 +4,8 @@
 
 export type Param =
   | { name: string; label: string; type: "number"; min: number; max: number; unit?: string; default?: number }
-  | { name: string; label: string; type: "enum"; options: { value: number; label: string }[]; default?: number };
+  | { name: string; label: string; type: "enum"; options: { value: number; label: string }[]; default?: number }
+  | { name: string; label: string; type: "text"; maxLength: number; optional?: boolean };
 
 export type Action = {
   name: string;
@@ -35,6 +36,19 @@ export type Codec = {
   settings?: SettingsCodec;
   // Measurement id per sensor_type, for models with a selectable measurement set (KS3000).
   measurementIds?: Record<string, number>;
+  // How a page of selected measurements becomes a downlink, when the codec builds it itself (the KS-3000's ASCII CFG
+  // command, D109) instead of a model_capabilities.measurement_frame; `fields` = the extra values the command needs.
+  selection?: {
+    maxIds: number;
+    fields: { name: string; label: string; min: number; max: number; step?: number; help?: string }[];
+    validate: (desired: Record<string, unknown>) => string | null;
+    encode?: (page: string[], desired: Record<string, unknown>) => number[];
+  };
+  // A meter that is its own MQTT client (KS-3000 Wi-Fi, D109): a page of the selection becomes these messages, published
+  // on its command topic one per message it sends (services/input/lns). Needs the device's serial number (the topic).
+  mqtt?: {
+    pageMessages: (page: string[], serial: string) => { label: string; topic: string; payload: string; expect?: string[] }[];
+  };
 };
 
 export class CodecError extends Error {}

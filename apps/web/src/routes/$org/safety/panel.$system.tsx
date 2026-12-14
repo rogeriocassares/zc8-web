@@ -136,7 +136,7 @@ type KioskData = { playlists: { id: string; name: string; items: { dashboardId: 
 
 function ToKiosk({ org, system, onClose }: { org: string; system: PanelSystem; onClose: () => void }) {
   const page = `safety/${system}`;
-  const q = useQuery({ queryKey: ["kiosk-admin", org, "for-safety"], queryFn: () => call<KioskData>("GET", `/api/orgs/${org}/admin/kiosk`), retry: false });
+  const q = useQuery({ queryKey: ["kiosk-admin", org, "for-safety"], queryFn: () => call<KioskData>("GET", `/api/orgs/${org}/admin/kiosks`), retry: false });
   const [playlist, setPlaylist] = useState("");
   const [seconds, setSeconds] = useState(30);
   const [note, setNote] = useState<string | null>(null);
@@ -171,8 +171,8 @@ function ToKiosk({ org, system, onClose }: { org: string; system: PanelSystem; o
           <Button size="sm" disabled={!playlist || add.isPending} onClick={() => add.mutate()}>
             {t("safety.share.addToPlaylist")}
           </Button>
-          <Link to="/$org/kiosk" params={{ org }} className="text-primary hover:underline">
-            {t("apps.kiosk")} →
+          <Link to="/$org/kiosks" params={{ org }} className="text-primary hover:underline">
+            {t("apps.kiosks")} →
           </Link>
         </div>
       )}

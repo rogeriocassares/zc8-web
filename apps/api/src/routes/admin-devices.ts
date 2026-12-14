@@ -19,14 +19,15 @@
 //
 // Every write is scoped by organization_id in its WHERE; cross-org ids are additionally rejected
 // by the composite same-org foreign keys (src/db/schema.ts), surfaced here as 400.
-import { DATA_CLASS_CODES } from "@zc8/types";
+import { DATA_CLASS_CODES, subjectToken } from "@zc8/types";
 import { Elysia, t } from "elysia";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "../db/client";
 import { requireOrgAdmin } from "../access/org-admin";
 import { checkLimit } from "../billing/limits";
 import { registerDevice, registerFailure } from "../devices/register";
-import { issueDeviceCredential, revokeDeviceCredential } from "../devices/credentials";
+import { MQTT_METER_MODELS, issueDeviceCredential, revokeDeviceCredential } from "../devices/credentials";
+import { natsMqttUrl } from "../lns/mqtt-url";
 import {
   assets,
   deviceCredentials,
@@ -226,16 +227,19 @@ export const adminDeviceRoutes = new Elysia()
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
       const [device] = await db
-        .select({ id: devices.id })
+        .select({ id: devices.id, model: devices.device_model, serial: devices.serial_number })
         .from(devices)
         .where(and(eq(devices.id, params.id), eq(devices.organization_id, ctx.org.id)));
       if (!device) {
         set.status = 404;
         return { error: "device not found" };
       }
-      const { token } = await issueDeviceCredential(device.id);
+      const { token } = await issueDeviceCredential(device.id, device.model);
       // The only time the secret leaves the server.
       set.headers["cache-control"] = "no-store";
+      // A KS-3000 Wi-Fi (D109): what to type in Kron's RedeMB TCP -- the broker, the token as password, the publish topic.
+      if (MQTT_METER_MODELS.has(device.model))
+        return { token, mqtt: { url: natsMqttUrl(), clientId: device.serial ?? null, username: `zc8-${subjectToken(device.id).slice(-8)}`, topic: `kron/${subjectToken(device.id)}`, commandTopic: device.serial ? `ks-01/${device.serial}/reply` : null } };
       return { token };
     },
     { params: idParams, detail: { summary: "Issue or rotate a device's NATS credential (token shown once)", tags: ["admin"] } },

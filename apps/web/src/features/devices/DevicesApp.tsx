@@ -1,39 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { meContextQuery } from "@/lib/me-context";
-import { RegistryPage, type RegistryTab } from "@/features/registry/RegistryPage";
-import { QueryBuilder } from "@/features/query-builder/QueryBuilder";
-import { GroupsTab } from "./GroupsTab";
+import { RegistryPage } from "@/features/registry/RegistryPage";
 import { TasksTab } from "./TasksTab";
 import { t } from "@/i18n";
 import { REGISTRY_TABS, availableDevicesTabs, type DevicesTabKey } from "./tabs";
 
-// The Devices app (/{org}/devices): one workspace for everything about an org's devices. Each tab
-// is gated by what actually authorizes it, so grouping them in the UI changes no access rule:
-//   Devices, Assets, Sensors, Modbus channels  -- the `devices` entitlement (registry API); owners/
-//                                                 admins also see provisioning columns on Devices
-//   Query                                      -- the `query` entitlement (timeseries API)
-//   Groups                                     -- org owner/admin role (apps/api admin-devices routes)
-// LoRaWAN devices and gateways are created here (New device: the model decides, the network server
-// is picked in the form, D55); each network server's mirror lives in Administration > Integrations.
-// The platform console keeps only the *device model catalog* (vendors/models = decoder keys),
-// which is platform-wide, not any one org's devices.
+// The Devices app (/{org}/devices, the `devices` entitlement): one device table (D101). Opening a device shows its view --
+// identity and connection, installation, sensors, Modbus channels, groups -- with Analyze (Data analysis) and its
+// Inventory item. Owners/admins also see provisioning columns. Places are Places' place view, equipment
+// Inventory's equipment view. Tasks: the org's OpenProject mirror. LoRaWAN devices and gateways are created here (New
+// device: the model decides, the network server is picked in the form, D55); each network server's mirror lives in
+// Administration > Integrations. The platform console keeps only the device model catalog.
 const LABEL: Record<DevicesTabKey, string> = {
   devices: t("devices.tabs.devices"),
-  assets: t("devices.tabs.assets"),
-  sensors: t("devices.tabs.sensors"),
-  channels: t("devices.tabs.channels"),
-  query: t("devices.tabs.query"),
-  groups: t("devices.tabs.groups"),
   tasks: t("devices.tabs.tasks"),
 };
 const HELP: Record<DevicesTabKey, string> = {
   devices: t("devices.help.devices"),
-  assets: t("devices.help.assets"),
-  sensors: t("devices.help.sensors"),
-  channels: t("devices.help.channels"),
-  query: t("devices.help.query"),
-  groups: t("devices.help.groups"),
   tasks: t("devices.help.tasks"),
 };
 
@@ -68,9 +52,7 @@ export function DevicesApp({ org, tab: wanted }: { org: string; tab?: DevicesTab
       </nav>
 
       {!tab && <p className="text-sm text-muted-foreground">{t("devices.noAccess")}</p>}
-      {tab && REGISTRY_TABS.includes(tab) && <RegistryPage tab={tab as RegistryTab} org={org} canAdmin={canAdmin} />}
-      {tab === "query" && <QueryBuilder />}
-      {tab === "groups" && <GroupsTab org={org} />}
+      {tab && REGISTRY_TABS.includes(tab) && <RegistryPage org={org} canAdmin={canAdmin} />}
       {tab === "tasks" && <TasksTab org={org} />}
     </main>
   );

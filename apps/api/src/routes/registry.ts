@@ -32,6 +32,8 @@ import { organization, user } from "../db/auth/schema";
 import { isDenied, legacyDataOrg, resolveAccess, type Access } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
 import { projects } from "../db/projects/schema";
+import { chain, managerRows, manages } from "../places/access";
+import { placements as planPlacements } from "../db/buildings/schema";
 import { lnsDevices, lnsGateways } from "../db/lns/schema";
 import { lastStatesOf } from "../live/last";
 import { queryLatest } from "./timeseries";
@@ -59,13 +61,29 @@ function pgErrorCode(err: unknown): string | undefined {
 
 // read: the three lists (devices, assets, sensors) also serve the Live app's feed (D59) -- names
 // for what streams by; every write still needs the Devices app.
-async function registryAccess(request: Request, set: { status?: number | string }, read = false): Promise<Access | { error: string }> {
-  const access = await resolveAccess(request, read ? ["devices", "live"] : ["devices"]);
+// D100: installing a device has one route for every app, so the apps that install devices (Inventory: a device's item;
+// Places: a place's devices) reach it and the place tree it reads; who may move what is checked in the route.
+const INSTALL_APPS = ["devices", "inventory", "places"] as const;
+async function registryAccess(request: Request, set: { status?: number | string }, read: boolean | "install" = false): Promise<Access | { error: string }> {
+  const access = await resolveAccess(request, read === "install" ? [...INSTALL_APPS] : read ? ["devices", "live"] : ["devices"]);
   if (isDenied(access)) {
     set.status = access.status;
     return { error: access.error };
   }
   return access;
+}
+
+// D101: a measurement point is renamed or deleted from the place or equipment it is in -- Places' place view,
+// Inventory's equipment view -- so those apps' users reach these two routes for points only (team rights still apply).
+async function pointAccess(request: Request, set: { status?: number | string }, assetId: string): Promise<Access | { error: string }> {
+  const full = await resolveAccess(request, ["devices"]);
+  if (!isDenied(full)) return full;
+  const any = await registryAccess(request, set, "install");
+  if ("error" in any) return any;
+  const [a] = await db.select({ category: assets.category }).from(assets).where(and(eq(assets.id, assetId), inOrg(assets.organization_id, any)));
+  if (a?.category !== "point") return (set.status = 403), { error: "edit places in Places and equipment in Inventory" };
+  set.status = 200;
+  return any;
 }
 
 // Narrows a query to the caller's org; undefined (no extra predicate) for the service token.
@@ -208,7 +226,14 @@ async function withNetworkServer<T extends { id: string }>(rows: T[]) {
 export const registry = new Elysia()
   // ── assets ──────────────────────────────────────────────────────────────────────────────
   .get("/api/registry/v0.1/assets", async ({ request, set }) => {
-    const access = await registryAccess(request, set, true);
+    const access = (await registryAccess(request, set, true)) as Access | { error: string };
+    if ("error" in access) {
+      // D100: the installation panel's place tree, for Inventory / Places users without Devices
+      const again = await registryAccess(request, set, "install");
+      if ("error" in again) return again;
+      set.status = 200;
+      return db.select().from(assets).where(inOrg(assets.organization_id, again));
+    }
     if ("error" in access) return access;
     return db.select().from(assets).where(inOrg(assets.organization_id, access));
   })
@@ -254,7 +279,7 @@ export const registry = new Elysia()
         return { error: "only org owners/admins create org assets; team leads create their team's assets" };
       }
       // D93: this API registers equipment only (registerEquipment: its Inventory item comes with it); places are
-      // created in Smart Buildings.
+      // created in Places.
       try {
         const row = await db.transaction((tx) =>
           registerEquipment(tx, {
@@ -303,7 +328,7 @@ export const registry = new Elysia()
   .patch(
     "/api/registry/v0.1/assets/:id",
     async ({ params, body, request, set }) => {
-      const access = await registryAccess(request, set);
+      const access = await pointAccess(request, set, params.id);
       if ("error" in access) return access;
       if (body.asset_slug !== undefined && !ASSET_SLUG_PATTERN.test(body.asset_slug)) {
         set.status = 400;
@@ -357,7 +382,7 @@ export const registry = new Elysia()
   .delete(
     "/api/registry/v0.1/assets/:id",
     async ({ params, request, set }) => {
-      const access = await registryAccess(request, set);
+      const access = await pointAccess(request, set, params.id);
       if ("error" in access) return access;
       const current = await assetOwner(params.id, access);
       if (!current) {
@@ -409,7 +434,8 @@ export const registry = new Elysia()
     const rows = await db.select().from(devices).where(and(inOrg(devices.organization_id, access), await deviceVisible(access)));
     // D81: each device's inventory number (its inventory item), when it has one
     const codes = await inventoryCodes(access.kind === "user" ? access.orgId : null, rows.map((r) => r.id));
-    return withNetworkServer(rows.map((r) => ({ ...r, inventory_code: codes.get(r.id) ?? null })));
+    // D100: its item's id too -- Devices links to it; the number is changed in Inventory once given
+    return withNetworkServer(rows.map((r) => ({ ...r, inventory_code: codes.get(r.id)?.code ?? null, inventory_item_id: codes.get(r.id)?.itemId ?? null })));
   })
   // Last activity of every device the caller sees, and the newest value of each of its sensor types
   // (the Devices app's "Last activity" / "Last value" columns). Sources, freshest wins:
@@ -565,7 +591,7 @@ export const registry = new Elysia()
   .get(
     "/api/registry/v0.1/devices/:id/installations",
     async ({ params, request, set }) => {
-      const access = await registryAccess(request, set, true);
+      const access = await registryAccess(request, set, "install");
       if ("error" in access) return access;
       const [d] = await db.select({ id: devices.id }).from(devices).where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access), await deviceVisible(access)));
       if (!d) {
@@ -579,7 +605,7 @@ export const registry = new Elysia()
   .get(
     "/api/registry/v0.1/assets/:id/installations",
     async ({ params, request, set }) => {
-      const access = await registryAccess(request, set, true);
+      const access = await registryAccess(request, set, "install");
       if ("error" in access) return access;
       const [a] = await db.select({ id: assets.id }).from(assets).where(and(eq(assets.id, params.id), inOrg(assets.organization_id, access)));
       if (!a) {
@@ -600,7 +626,7 @@ export const registry = new Elysia()
   .put(
     "/api/registry/v0.1/devices/:id/installation",
     async ({ params, body, request, set }) => {
-      const access = await registryAccess(request, set);
+      const access = await registryAccess(request, set, "install");
       if ("error" in access) return access;
       if (access.kind !== "user") {
         set.status = 403;
@@ -614,9 +640,22 @@ export const registry = new Elysia()
         set.status = 404;
         return { error: "device not found" };
       }
-      if (!canEditTeamRow(await teamRights(access), d.team_id)) {
-        set.status = 403;
-        return { error: "only org owners/admins and the device's team leads can install it" };
+      const rights = await teamRights(access);
+      if (!canEditTeamRow(rights, d.team_id)) {
+        // D100: Places' manager teams (D42) place the org's devices (and their own teams') in the buildings
+        // they manage -- both where it is now and where it goes must be inside one of them
+        const mgr = await managerRows(access.orgId, rights.member);
+        let allowed = (d.team_id === null || rights.member.has(d.team_id)) && mgr.some((m) => m.role === "admin");
+        if (allowed) {
+          const parentOf = new Map((await db.select({ id: assets.id, p: assets.parent_asset_id }).from(assets).where(eq(assets.organization_id, access.orgId))).map((r) => [r.id, r.p]));
+          const r = { orgAdmin: false, mgr };
+          for (const at of [d.asset_id, body.asset_id ?? null]) if (at && !manages(r, chain(parentOf, at), "admin")) allowed = false;
+          if (!d.asset_id && !body.asset_id) allowed = false;
+        }
+        if (!allowed) {
+          set.status = 403;
+          return { error: "only org owners/admins, the device's team leads or the managers of the building can install it" };
+        }
       }
       let mobileTarget = false;
       let target: { id: string; category: string | null; team_id: string | null } | null = null;
@@ -638,6 +677,13 @@ export const registry = new Elysia()
           if (body.point && target) assetId = (await registerPoint(tx, { orgId: access.orgId, name: body.point.name, type: body.point.type ?? null, parentId: target.id, teamId: target.team_id })).id;
           await tx.execute(sql`select set_config('zc8.install_by', ${access.userId}, true), set_config('zc8.install_note', ${body.note?.trim() || ""}, true)`);
           await tx.update(devices).set({ asset_id: assetId, updated_at: new Date() }).where(eq(devices.id, d.id));
+          // its pin on a floor plan stays only while it is still on that plan (the plan's place or inside it)
+          await tx.delete(planPlacements).where(
+            and(
+              eq(planPlacements.deviceId, d.id),
+              assetId ? sql`not (${planPlacements.planAssetId} = ${assetId}::uuid or ${planPlacements.planAssetId} = any((select ancestors from public.assets where id = ${assetId}::uuid)))` : undefined,
+            ),
+          );
           // D93: a tracker on a mobile asset (a vehicle) reports the vehicle's position: class vehicle (2-year retention),
           // unless the device already says otherwise
           if (mobileTarget && !body.point) await tx.update(devices).set({ data_class: "vehicle" }).where(and(eq(devices.id, d.id), isNull(devices.data_class)));
@@ -736,7 +782,7 @@ export const registry = new Elysia()
       if (access.kind !== "user") return (set.status = 403), { error: "users only" };
       const [a] = await db.select({ id: assets.id, category: assets.category, team_id: assets.team_id, parent: assets.parent_asset_id }).from(assets).where(and(eq(assets.id, params.id), eq(assets.organization_id, access.orgId)));
       if (!a) return (set.status = 404), { error: "asset not found" };
-      if (a.category !== "equipment" && a.category !== "point") return (set.status = 400), { error: "only equipment and measurement points move here; places are arranged in Smart Buildings" };
+      if (a.category !== "equipment" && a.category !== "point") return (set.status = 400), { error: "only equipment and measurement points move here; places are arranged in Places" };
       if (!canEditTeamRow(await teamRights(access), a.team_id)) return (set.status = 403), { error: "only org owners/admins and the asset's team leads can move it" };
       if ((body.parent_id ?? null) === a.parent) return { ok: true, unchanged: true };
       try {
@@ -794,8 +840,7 @@ export const registry = new Elysia()
       detail: { summary: "Classify an asset as a place, a measurement point or equipment (D93/D94)", tags: ["registry"] },
     },
   )
-  // Attaching/detaching a device to/from an asset is just this: set or null out asset_id. Same
-  // route the "attach from a device list" UI flow uses, not a separate attach/detach endpoint.
+  // A device's own fields. Where it is installed is PUT .../installation (D100), never this.
   .patch(
     "/api/registry/v0.1/devices/:id",
     async ({ params, body, request, set }) => {
@@ -806,7 +851,7 @@ export const registry = new Elysia()
         return { error: `device_type must be one of: ${DEVICE_TYPES.join(", ")}` };
       }
       const [current] = await db
-        .select({ team_id: devices.team_id, visibility: devices.visibility })
+        .select({ team_id: devices.team_id, visibility: devices.visibility, asset_id: devices.asset_id })
         .from(devices)
         .where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access), await deviceVisible(access)));
       if (!current) {
@@ -820,14 +865,13 @@ export const registry = new Elysia()
           return { error: denied };
         }
       }
-      // Mounting a device on an asset changes that asset (D35): same right as editing it.
-      if (body.asset_id) {
-        const target = await assetOwner(body.asset_id, access);
-        if (target && !canEditTeamRow(await teamRights(access), target.team_id)) {
-          set.status = 403;
-          return NOT_YOURS;
-        }
+      // D100: where a device is installed changes in one place only -- PUT .../devices/:id/installation (who, why,
+      // measurement point, floor-plan pin). Sending the current asset_id back is harmless.
+      if (body.asset_id !== undefined && (body.asset_id ?? null) !== current.asset_id) {
+        set.status = 400;
+        return { error: "install, move or remove a device with PUT /api/registry/v0.1/devices/:id/installation" };
       }
+      delete (body as { asset_id?: unknown }).asset_id;
       try {
         const [row] = await db
           .update(devices)

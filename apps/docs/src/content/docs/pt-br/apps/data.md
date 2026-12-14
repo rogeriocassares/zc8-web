@@ -9,12 +9,7 @@ description: O app Dispositivos, o Mapa de sensores, Ao vivo, Alertas e Relatór
 
 | Aba | O que contém |
 | --- | --- |
-| **Dispositivos** | Todos os dispositivos: modelo, número de série ou DevEUI, time, visibilidade, o ativo onde está montado, última atividade. **Novo dispositivo** pede fabricante e modelo; o modelo decide como ele se conecta (LoRaWAN, MQTT, HTTP, NATS, câmera, gravador, aeronave) e quais campos preencher. |
-| **Ativos** | **A árvore de lugares e coisas:** campus › prédio › andar › sala, uma máquina, um campo. Ativos podem pertencer a um time; os líderes do time editam os ativos do time. |
-| **Sensores** | **Uma linha por medida que um dispositivo envia** (`sensor_type`), com unidade e visibilidade. |
-| **Canais Modbus** | **Registradores lidos por dispositivos Modbus:** endereço, tipo, escala. |
-| **Grupos** | **Etiquetas sobre dispositivos, ativos ou sensores.** Perfis, alertas, relatórios e concessões podem usá-las. |
-| **Consulta** | **Consultas de histórico livres** sobre qualquer seleção: gráfico, tabela, CSV, PDF. |
+| **Dispositivos** | **Uma tabela com todos os dispositivos** (D101): modelo, número de série ou DevEUI, time, visibilidade, onde está instalado, última atividade; filtro por grupo. Abrir um mostra a **visão do dispositivo**: identidade e conexão, instalação, **sensores** (uma linha por medida que ele envia, com unidade e visibilidade), **canais Modbus** (para um controlador Modbus: qual registrador é qual sensor), **grupos** (Gerenciar grupos cria grupos). Locais são vistos no app Locais, equipamentos no Inventário -- cada um com seus pontos de medição. **Precisa de atenção** filtra os nunca ouvidos, em silêncio há 7+ dias ou sem local. **Analisar** abre seus dados na Análise de dados. O painel **Instalação** (Editar) é onde ele é instalado, movido ou retirado -- o mesmo painel que o Inventário e o app Locais usam (D100). **Novo dispositivo** pede fabricante e modelo; o modelo decide como ele se conecta (LoRaWAN, MQTT, HTTP, NATS, câmera, gravador, aeronave) e quais campos preencher. |
 | **Provisionamento** | *Donos/admins.* Credenciais NATS por dispositivo (mostradas uma vez), ativar/desativar, mudar de time. |
 | **LoRaWAN** | **O espelho de cada servidor de rede:** seus dispositivos, gateways, registro e comandos, em cada conexão ChirpStack ou ThingPark. |
 | **Tarefas** | **Pacotes de trabalho do OpenProject** ligados a dispositivos e ativos, quando o OpenProject está conectado. |
@@ -78,7 +73,10 @@ organização). O trabalho agendado roda em uma réplica da API por vez (o líde
 
 ## Análise de dados
 
-`/{org}/analysis` (D89–D91): **SQL sobre todas as leituras que a organização guarda**, por anos, no data lake.
+`/{org}/analysis` (D89–D91, D100): **o único lugar para explorar dados**, em dois modos (cada um aparece quando o plano da organização o inclui):
+
+- **Construtor** (era Dispositivos › Consulta): escolha sensores, um período e um formato -- gráfico, tabela, CSV, Parquet, PDF -- pela API de séries temporais. O link **Analisar** de um dispositivo abre com os sensores dele escolhidos; **Abrir em SQL** leva a seleção.
+- **SQL:** **SQL sobre todas as leituras que a organização guarda**, por anos, no data lake.
 
 | Parte | O que faz |
 | --- | --- |

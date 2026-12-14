@@ -33,7 +33,7 @@ export const Route = createFileRoute("/$org/facilities")({
     const { team, ...search } = Route.useSearch();
     return (
       <>
-        <WorkspaceTabs org={org} workspace="buildings" current="facilities" />
+        <WorkspaceTabs org={org} workspace="places" current="facilities" />
         <FacilitiesApp org={org} team={team} search={search} />
       </>
     );

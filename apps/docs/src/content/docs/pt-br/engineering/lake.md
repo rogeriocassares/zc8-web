@@ -85,7 +85,7 @@ commit do gravador do lake (conferido uma vez por minuto), e um dia que o lake n
 - `queryBuckets` (agregados) e as leituras brutas de séries mandam ao lake os dias inteiros antes de `agora - lake.influxDays`.
 - As respostas mantêm as mesmas colunas, filtros e resultados. Isso foi conferido contra o InfluxDB no mesmo período: mesmos buckets, mesmos pontos.
 
-**Exportações** (os downloads CSV, JSON e Parquet de Dispositivos › Consulta, `GET /api/timeseries/v0.4/.../export`) seguem a mesma regra. Cada dia antes da janela é escrito pelo DuckDB a partir do lake, com exatamente as colunas e a ordem da tabela do InfluxDB, então um download que abrange os dois continua alinhado. Conferido: as mesmas linhas do InfluxDB para o mesmo dispositivo e dia. O botão **Abrir na Análise de dados** da Consulta abre a mesma seleção em SQL.
+**Exportações** (os downloads CSV, JSON e Parquet de Análise de dados › Construtor, `GET /api/timeseries/v0.4/.../export`) seguem a mesma regra. Cada dia antes da janela é escrito pelo DuckDB a partir do lake, com exatamente as colunas e a ordem da tabela do InfluxDB, então um download que abrange os dois continua alinhado. Conferido: as mesmas linhas do InfluxDB para o mesmo dispositivo e dia. O botão **Abrir na Análise de dados** da Consulta abre a mesma seleção em SQL.
 
 **Desenvolvimento no host:** uma API rodada por `pnpm dev` no host alcança o lake em localhost. O `apps/api/.env` define `LAKE_CATALOG_URL=http://localhost:8182/catalog` e `LAKE_S3_ENDPOINT=localhost:3900` (o Garage publica a 3900 em 127.0.0.1); eles substituem as configurações (ambiente primeiro), e o contêiner da API define os nomes dos serviços. Suba a stack com `DEV_PROFILES="lake" pnpm dev`.
 

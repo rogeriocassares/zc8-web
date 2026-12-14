@@ -47,7 +47,7 @@ export function KioskAdmin({ org, pair }: { org: string; pair?: string }) {
 
   return (
     <main className="mx-auto max-w-7xl p-4 md:p-6">
-      <h1 className="text-xl font-bold">{t("apps.kiosk")}</h1>
+      <h1 className="text-xl font-bold">{t("apps.kiosks")}</h1>
       <p className="mb-4 max-w-3xl text-sm text-muted-foreground">{t("kiosk.help")}</p>
       <nav className="mb-5 flex gap-1 border-b" role="tablist">
         {TABS.map((k) => (
@@ -88,7 +88,7 @@ export function AgentRow({ org, d }: { org: string; d: Data["players"][number] }
     queryKey: ["display-screenshot", org, d.id, d.screenshotAt],
     enabled: showShot && d.hasScreenshot,
     queryFn: async () => {
-      const r = await apiFetch(`${API_URL}/api/orgs/${org}/kiosk/${d.id}/screenshot`);
+      const r = await apiFetch(`${API_URL}/api/orgs/${org}/kiosks/${d.id}/screenshot`);
       if (!r.ok) throw new Error(`${r.status}`);
       return (await r.json()) as { image: string; at: string };
     },
@@ -110,7 +110,7 @@ export function AgentRow({ org, d }: { org: string; d: Data["players"][number] }
     setBusy(a);
     setMsg(null);
     try {
-      const r = await apiFetch(`${API_URL}/api/orgs/${org}/kiosk/${d.id}/agent/${a}`, { method: "POST" });
+      const r = await apiFetch(`${API_URL}/api/orgs/${org}/kiosks/${d.id}/agent/${a}`, { method: "POST" });
       const body = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; data?: { current?: boolean; version?: string; from?: string; to?: string } };
       if (!r.ok || !body.ok) throw new Error(body.error ?? `${r.status}`);
       // D97: the player installs the newest signed release itself and restarts into it
@@ -175,7 +175,7 @@ function AgentHistory({ org, id }: { org: string; id: string }) {
     queryKey: ["display-events", org, id],
     refetchInterval: 30_000,
     queryFn: async () => {
-      const r = await apiFetch(`${API_URL}/api/orgs/${org}/kiosk/${id}/events?limit=30`);
+      const r = await apiFetch(`${API_URL}/api/orgs/${org}/kiosks/${id}/events?limit=30`);
       if (!r.ok) throw new Error(`${r.status}`);
       return (await r.json()) as AgentEvent[];
     },

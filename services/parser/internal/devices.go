@@ -24,7 +24,7 @@ type DeviceProfile struct {
 	// D79: a reading's data class, per sensor type (pgdir.DeviceProfile.ClassOf); nil = always "iot".
 	ClassOf func(sensorType string) string
 	// Modbus channel -> the registry sensor wired to it (UC100/UC300); nil = none configured.
-	ModbusChannels map[int]pgdir.ChannelSensor
+	ModbusChannels map[pgdir.ChannelKey]pgdir.ChannelSensor
 }
 
 type DeviceProfiles interface {

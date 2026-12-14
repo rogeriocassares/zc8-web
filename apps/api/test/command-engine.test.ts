@@ -8,9 +8,9 @@ import { ownerDb as db } from "../src/db/client";
 import { organization } from "../src/db/auth/schema";
 import { devices } from "../src/db/schema";
 import { items } from "../src/db/inventory/schema";
-import { commandJobs, deviceConfigs, lnsApplications, lnsDevices, lnsDownlinks, lnsServers, lnsUplinks, modelCapabilities } from "../src/db/lns/schema";
+import { commandJobs, deviceConfigs, lnsApplications, lnsDevices, lnsDownlinks, lnsServers, lnsUplinks, meterCommands, meterUplinks, modelCapabilities } from "../src/db/lns/schema";
 import { encryptSecret } from "../src/lib/secrets";
-import { applySettings, processDeviceForTest, sendCommand, startRotation } from "../src/lns/engine";
+import { applySettings, cancelJob, processDeviceForTest, sendCommand, startRotation } from "../src/lns/engine";
 import { SEED_ORG } from "../scripts/seed-identity";
 
 // ---- fake ChirpStack ----
@@ -58,6 +58,7 @@ let orgId = "";
 let serverId = "";
 const created: string[] = [];
 let savedFrame: unknown = null;
+let savedPort: number | null = null;
 
 async function testDevice(model: string, devEui: string) {
   const [d] = await db.insert(devices).values({ organization_id: orgId, device_model: model, device_type: "lorawan", dev_eui: devEui, serial_number: "engine-test" }).returning();
@@ -85,6 +86,7 @@ beforeAll(async () => {
   await db.insert(lnsApplications).values({ organizationId: orgId, serverId, externalId: "app-1", name: "engine-test" });
   const [cap] = await db.select().from(modelCapabilities).where(eq(modelCapabilities.deviceModel, "ks3000_lora"));
   savedFrame = cap?.measurementFrame ?? null;
+  savedPort = cap?.downlinkFPort ?? null;
 });
 
 afterAll(async () => {
@@ -93,7 +95,7 @@ afterAll(async () => {
     await db.delete(items).where(eq(items.deviceId, id)); // the item the database made for it (D86)
     await db.delete(devices).where(eq(devices.id, id)); // cascades configs/jobs
   }
-  await db.update(modelCapabilities).set({ measurementFrame: savedFrame as never }).where(eq(modelCapabilities.deviceModel, "ks3000_lora"));
+  await db.update(modelCapabilities).set({ measurementFrame: savedFrame as never, downlinkFPort: savedPort }).where(eq(modelCapabilities.deviceModel, "ks3000_lora"));
   fake.stop(true);
 });
 
@@ -134,32 +136,75 @@ describe("command engine", () => {
   });
 
   test("a rotation advances when the uplink carries the page, retries when it doesn't", async () => {
-    await db.update(modelCapabilities).set({ measurementFrame: { fPort: 7, prefixHex: "a0", countByte: true, suffixHex: "", maxIds: 2 } }).where(eq(modelCapabilities.deviceModel, "ks3000_lora"));
+    // D109: the KS-3000's selection is Kron's ASCII CFG command, 10 quantities per page, on the model's downlink port
+    const [cap] = await db.select().from(modelCapabilities).where(eq(modelCapabilities.deviceModel, "ks3000_lora"));
+    if (cap) await db.update(modelCapabilities).set({ downlinkFPort: 7 }).where(eq(modelCapabilities.deviceModel, "ks3000_lora"));
+    else await db.insert(modelCapabilities).values({ deviceModel: "ks3000_lora", downlinkFPort: 7 });
     const { device, lns } = await testDevice("ks3000_lora", "fffe000000000003");
-    await db.insert(deviceConfigs).values({ organizationId: orgId, registryDeviceId: device.id, kind: "measurements", desired: { pinned: ["power_p_total"], rotating: ["current_i1", "current_i2"] } });
+    const rotating = ["current_i1", "current_i2", "current_i3", "voltage_u1", "voltage_u2", "voltage_u3", "power_p1", "power_p2", "power_p3", "current_i_avg"];
+    await db.insert(deviceConfigs).values({ organizationId: orgId, registryDeviceId: device.id, kind: "measurements", desired: { pinned: ["power_p_total"], rotating, intervalMin: 15, tp: 1, tc: 40, tl: 0 } });
     const j = await startRotation({ device, userId: null, source: "manual" });
-    expect(j.steps.map((s) => s.expect)).toEqual([["power_p_total", "current_i1"], ["power_p_total", "current_i2"]]);
-    expect(enqueued.at(-1)).toMatchObject({ fPort: 7, hex: "a002" + "10" + "09", confirmed: false }); // count 2, P total 0x10, I1 0x09
+    expect(j.steps.map((s) => s.expect)).toEqual([["power_p_total", ...rotating.slice(0, 9)], ["power_p_total", "current_i_avg"]]);
+    const ascii = (h: string) => Buffer.from(h, "hex").toString("ascii");
+    expect(enqueued.at(-1)).toMatchObject({ fPort: 7, confirmed: false });
+    expect(ascii(enqueued.at(-1)!.hex)).toBe("CFG:15 34 20 22 24 10 12 14 36 38 40 1.0 40.0 0");
 
     const p1 = await lastDownlink(device.id);
     await markSent(p1.id, new Date(Date.now() - 500));
-    await uplink(lns.id, lns.devEui, ["power_p_total", "current_i1"]);
+    await uplink(lns.id, lns.devEui, ["power_p_total", ...rotating.slice(0, 9)]);
     await processDeviceForTest(device.id); // verified -> step 2
     expect((await job(j.id)).step).toBe(1);
     await processDeviceForTest(device.id); // enqueue page 2
-    expect(enqueued.at(-1)!.hex).toBe("a002100a");
+    expect(ascii(enqueued.at(-1)!.hex)).toBe("CFG:15 34 16 0 0 0 0 0 0 0 0 1.0 40.0 0");
 
     const p2 = await lastDownlink(device.id);
     await markSent(p2.id, new Date(Date.now() - 500));
-    await uplink(lns.id, lns.devEui, ["power_p_total", "current_i1"]); // still the old page
-    await uplink(lns.id, lns.devEui, ["power_p_total", "current_i1"]);
+    await uplink(lns.id, lns.devEui, ["power_p_total", ...rotating.slice(0, 9)]); // still the old page
+    await uplink(lns.id, lns.devEui, ["power_p_total", ...rotating.slice(0, 9)]);
     await processDeviceForTest(device.id);
     const after = await job(j.id);
     expect(after.step).toBe(1);
     expect(after.attempts).toBe(1);
-    expect(after.error).toContain("current_i2");
+    expect(after.error).toContain("current_i_avg");
     await processDeviceForTest(device.id); // re-sends page 2
     const resent = await db.select().from(lnsDownlinks).where(and(eq(lnsDownlinks.jobId, j.id), eq(lnsDownlinks.jobStep, 1)));
     expect(resent).toHaveLength(2);
+  });
+
+  test("a KS-3000 Wi-Fi rotation: each page's selection, verified by the meter's next message, then coil 080 (D109)", async () => {
+    const [d] = await db.insert(devices).values({ organization_id: orgId, device_model: "ks3000_wifi", device_type: "ip" }).returning();
+    created.push(d!.id);
+    await db.insert(deviceConfigs).values({ organizationId: orgId, registryDeviceId: d!.id, kind: "measurements", desired: { pinned: ["energy_a_plus"], rotating: ["voltage_u1", "voltage_u2", "voltage_u3", "current_i1", "current_i2", "current_i3", "power_p1", "power_p2", "power_p3", "power_factor"] } });
+    // no serial number: no command topic
+    await expect(startRotation({ device: d!, userId: null, source: "manual" })).rejects.toThrow("serial number");
+    const [device] = await db.update(devices).set({ serial_number: "0000123" }).where(eq(devices.id, d!.id)).returning();
+    const j = await startRotation({ device: device!, userId: null, source: "manual" });
+    expect(j.steps.map((s) => s.label)).toEqual(["page 1/2: select", "page 1/2: clear the MQTT buffer (coil 080)", "page 2/2: select", "page 2/2: clear the MQTT buffer (coil 080)"]);
+    const queued = async () => (await db.select().from(meterCommands).where(eq(meterCommands.registryDeviceId, device!.id)).orderBy(desc(meterCommands.createdAt)).limit(1))[0]!;
+    // What services/input/lns does: publish after the meter's message, then record the meter's next readings.
+    const bridgeSends = (id: string) => db.update(meterCommands).set({ status: "sent", sentAt: new Date() }).where(eq(meterCommands.id, id));
+    const meterSends = (types: string[]) => db.insert(meterUplinks).values({ organizationId: orgId, registryDeviceId: device!.id, receivedAt: new Date(Date.now() + 1000), sensorTypes: types });
+
+    let c = await queued();
+    expect(c).toMatchObject({ topic: "ks-01/0000123/reply", status: "queued", jobStep: 0 });
+    expect(JSON.parse(c.payload)["999-999"]).toMatchObject({ G1: "30201" }); // EA+ pinned first (address 200)
+    await bridgeSends(c.id);
+    await processDeviceForTest(device!.id);
+    expect((await job(j.id)).step).toBe(0); // sent, not yet seen in a message
+    await meterSends(j.steps[0]!.expect!);
+    await processDeviceForTest(device!.id);
+    expect((await job(j.id)).step).toBe(1);
+    await processDeviceForTest(device!.id);
+    c = await queued();
+    expect(JSON.parse(c.payload)["999-999"].COIL).toBe("080");
+    await bridgeSends(c.id);
+    await processDeviceForTest(device!.id);
+    expect((await job(j.id)).step).toBe(2); // the coil needs no verification
+
+    // a cancelled rotation's waiting messages are never sent
+    await processDeviceForTest(device!.id);
+    expect((await queued()).status).toBe("queued");
+    await cancelJob(orgId, j.id);
+    expect((await queued()).status).toBe("cancelled");
   });
 });

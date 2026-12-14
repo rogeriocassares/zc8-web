@@ -73,7 +73,7 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
       );
       const usedByMyTeams = new Set(visibleTeams.filter((t) => myTeams.has(t.id)).flatMap((t) => modulesOf(t.id)));
       // An org app whose install is configured { "audience": "org" } is open to every member
-      // (Smart Buildings: students search software and book rooms without joining a team, D42).
+      // (Places: students search software and book rooms without joining a team, D42).
       const openToOrg = new Set(installedRows.filter((r) => r.organizationId === m.orgId && (r.config as { audience?: string } | null)?.audience === "org").map((r) => r.appSlug));
       if (openWeblab.has(m.orgId)) openToOrg.add("weblab");
 

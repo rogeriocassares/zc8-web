@@ -133,7 +133,7 @@ Tabelas mínimas (esquema `maintenance`, todas com `organization_id`):
 condition, target_team_id)`. O mesmo modelo de ordem de serviço serve para um ar-condicionado do campus, um
 poste da cidade ou a bomba de irrigação de uma fazenda — só a árvore de ativos muda.
 
-## 6. Displays (videowall / TVs remotas)
+## 6. Kiosk (videowall / TVs remotas)
 
 As páginas `/public/tv/*` existentes são rotas fixas no código. Generalize no app **displays**
 (da organização, habilitado para o time que cuidar das telas da recepção):
@@ -208,7 +208,7 @@ Substituído, para tudo depois da fase 2, pela ordem de construção em `DECISIO
 | 2c | ✅ RLS no Postgres como defesa em profundidade (papel `zc8_tenant` + `app.org` por requisição, DECISIONS.md D7 passo 7); multi-inquilino no InfluxDB para o caminho NATS (o `data-influxdb3` escreve toda organização em um banco — rotear por organização ou acrescentar uma tag `org`); tokens de display para fechar as leituras públicas das TVs da CIPA | endurecimento |
 | 2b | camada de transporte do zc8: registro de serviços + configurações por serviço + perfis de integração (veja §11 "ainda não fundido") | adaptadores configurados pela interface |
 | 3 | App de manutenção (ordens de serviço + regras de alerta) | primeiro fluxo que cruza times e sensores |
-| 4 | App displays (pareamento, playlists, distribuição `pub.*`) | videowall / TVs remotas |
+| 4 | App Kiosk (pareamento, playlists, distribuição `pub.*`) | videowall / TVs remotas |
 | 5 | `org_domains` + zc8.io; templates de vertical; cadastro próprio de inquilinos | onboarding SaaS |
 | 6 | Dashboards próprios (motor de especificação do nível 3) | inquilinos montam os seus |
 

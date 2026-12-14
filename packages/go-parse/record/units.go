@@ -124,6 +124,11 @@ var Units = map[string]UnitInfo{
 	"power_factor3":    ratio,
 	"energy_s_total":   q("kV·A·h"),
 	"horimetre":        q("h"),
+	// meters and generator controllers behind a UC100 (D109)
+	"voltage_u_ln_avg": q("V"),
+	"frequency_bus":    q("Hz"),
+	"fuel_level":       q("%"),
+	"engine_speed":     q("r/min"),
 
 	// pulses / water meters (EM300-DI, UC511, IMT SVC)
 	"pulse_state": boolean,

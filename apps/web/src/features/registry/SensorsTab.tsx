@@ -17,14 +17,18 @@ interface Props {
   assets: Asset[];
   reload: () => Promise<void>;
   setStatus: (s: Status) => void;
+  // D101: shown inside one device's view -- only its sensors, new ones on it (no device picker, no search)
+  deviceId: string;
 }
 
 type FormState = { id: string; type: string; deviceId: string; index: string; name: string; allow: boolean; assetId: string; origAllow?: boolean };
 const emptyForm: FormState = { id: "", type: "", deviceId: "", index: "", name: "", allow: true, assetId: "" };
 
-export function SensorsTab({ sensors, devices, assets, reload, setStatus }: Props) {
-  const [form, setForm] = useState<FormState>(emptyForm);
-  const [filter, setFilter] = useState("");
+export function SensorsTab({ sensors: all, devices, assets, reload, setStatus, deviceId }: Props) {
+  const fresh: FormState = { ...emptyForm, deviceId };
+  const [form, setForm] = useState<FormState>(fresh);
+  const sensors = useMemo(() => all.filter((s) => s.device_id === deviceId), [all, deviceId]);
+  const filter = "";
   const bulk = useBulkSelection();
 
   const deviceById = useMemo(() => new Map(devices.map((d) => [d.id, d])), [devices]);
@@ -72,7 +76,7 @@ export function SensorsTab({ sensors, devices, assets, reload, setStatus }: Prop
         await registryFetch("/sensors", { method: "POST", body: JSON.stringify(body) });
         setStatus({ message: t("registry.sensorCreated"), kind: "ok" });
       }
-      setForm(emptyForm);
+      setForm(fresh);
       await reload();
     } catch (err) {
       setStatus({ message: String((err as Error).message ?? err), kind: "error" });
@@ -102,19 +106,11 @@ export function SensorsTab({ sensors, devices, assets, reload, setStatus }: Prop
 
   return (
     <section>
-      <h2 className="mb-3 text-base font-semibold">{t("registry.editSensor")}</h2>
-      <form onSubmit={handleSubmit} className="mb-6 flex flex-col gap-3 rounded-lg border p-4">
+      <h3 className="mb-2 text-sm font-semibold">{form.id ? t("registry.editSensor") : t("registry.createSensor")}</h3>
+      <form onSubmit={handleSubmit} className="mb-4 flex flex-col gap-3 rounded-lg border p-3">
         <div className="flex flex-wrap gap-3">
           <F label={t("registry.sensorType")}>
             <input required value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))} placeholder="water_level" className="rounded border px-2 py-1.5 text-sm" />
-          </F>
-          <F label={t("registry.device")}>
-            <select required value={form.deviceId} onChange={(e) => setForm((f) => ({ ...f, deviceId: e.target.value }))} className="min-w-48 rounded border px-2 py-1.5 text-sm">
-              <option value="">{t("registry.chooseDevice")}</option>
-              {devices.map((d) => (
-                <option key={d.id} value={d.id}>{d.device_model} · {d.dev_eui ?? d.mac_address ?? d.id.slice(0, 8)}</option>
-              ))}
-            </select>
           </F>
           <F label={t("registry.deviceIndex")}>
             <input type="number" value={form.index} onChange={(e) => setForm((f) => ({ ...f, index: e.target.value }))} className="w-24 rounded border px-2 py-1.5 text-sm" />
@@ -138,24 +134,21 @@ export function SensorsTab({ sensors, devices, assets, reload, setStatus }: Prop
         </div>
         <div className="flex gap-2">
           <Button type="submit">{form.id ? t("registry.saveChanges") : t("registry.createSensor")}</Button>
-          {form.id && <Button type="button" variant="outline" onClick={() => setForm(emptyForm)}>{t("registry.cancelEdit")}</Button>}
+          {form.id && <Button type="button" variant="outline" onClick={() => setForm(fresh)}>{t("registry.cancelEdit")}</Button>}
         </div>
       </form>
 
-      <h2 className="mb-3 text-base font-semibold">{t("registry.existingSensors")}</h2>
       <div className="mb-3 flex items-center gap-3">
-        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("registry.sensorFilter")} className="w-96 rounded border px-2 py-1.5 text-sm" />
         <Button variant="outline" size="sm" disabled={bulk.selected.size === 0} onClick={handleBulkDelete} className="text-red-600">{t("registry.deleteSelected")}</Button>
         {bulk.selected.size > 0 && <span className="text-xs text-muted-foreground">{bulk.selected.size} selected</span>}
       </div>
-      <div className="max-h-[70vh] overflow-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-lg border">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-background">
             <tr className="border-b text-left text-xs uppercase text-muted-foreground">
               <th className="p-2"><input type="checkbox" onChange={(e) => bulk.selectAll(filtered.map((s) => s.id), e.target.checked)} /></th>
               <SortTh k="type" sort={sort} onSort={toggle}>{t("registry.type")}</SortTh>
               <SortTh k="name" sort={sort} onSort={toggle}>{t("registry.name")}</SortTh>
-              <SortTh k="device" sort={sort} onSort={toggle}>{t("registry.device")}</SortTh>
               <SortTh k="index" sort={sort} onSort={toggle}>{t("registry.index")}</SortTh>
               <SortTh k="asset" sort={sort} onSort={toggle}>{t("registry.asset")}</SortTh>
               <SortTh k="active" sort={sort} onSort={toggle}>{t("registry.active")}</SortTh>
@@ -166,7 +159,6 @@ export function SensorsTab({ sensors, devices, assets, reload, setStatus }: Prop
           </thead>
           <tbody>
             {sorted.map((s) => {
-              const device = deviceById.get(s.device_id);
               const last = sensorLast(activity, s);
               const asset = s.asset_id ? assetById.get(s.asset_id) : undefined;
               return (
@@ -174,7 +166,6 @@ export function SensorsTab({ sensors, devices, assets, reload, setStatus }: Prop
                   <td className="p-2"><input type="checkbox" checked={bulk.selected.has(s.id)} onChange={(e) => bulk.toggle(s.id, e.target.checked)} /></td>
                   <td className="p-2">{s.sensor_type}</td>
                   <td className="p-2">{s.sensor_name || <span className="text-muted-foreground">—</span>}</td>
-                  <td className="p-2">{device ? device.device_model : <span className="text-muted-foreground">?</span>}</td>
                   <td className="p-2">{s.device_index ?? <span className="text-muted-foreground">—</span>}</td>
                   <td className="p-2">{asset ? asset.asset_name : <span className="text-muted-foreground">{t("registry.devicesAsset")}</span>}</td>
                   <td className="p-2">

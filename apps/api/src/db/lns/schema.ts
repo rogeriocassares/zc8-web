@@ -4,7 +4,7 @@
 // may be linked to a zc8 registry device (registry_device_id); unlinked ones are the "not
 // registered yet" list the Devices app offers to register.
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, pgSchema, real, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgSchema, real, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { jsonb } from "../jsonb";
 import { organization, user } from "../auth/schema";
 import { deviceGroups, devices } from "../schema";
@@ -242,7 +242,9 @@ export const deviceConfigs = lnsSchema.table(
   (t) => [unique("device_configs_device_kind").on(t.registryDeviceId, t.kind)],
 );
 
-export type JobStep = { label: string; fPort: number; payloadB64: string; confirmed: boolean; expect?: string[] };
+// A LoRaWAN downlink (fPort, payloadB64, confirmed) -- or, with `mqtt`, a message to a meter that is its own MQTT client
+// (KS-3000 Wi-Fi, D109: published on its command topic right after its next message; fPort/payloadB64 unused).
+export type JobStep = { label: string; fPort: number; payloadB64: string; confirmed: boolean; expect?: string[]; mqtt?: { topic: string; payload: string } };
 export const JOB_STATUSES = ["running", "done", "failed", "cancelled"] as const;
 // A sequence of downlinks the engine sends one per uplink (src/lns/engine.ts): a single command,
 // a measurement rotation (repeats), or applying a settings version.
@@ -316,4 +318,39 @@ export const lnsDownlinks = lnsSchema.table(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("lns_downlinks_org_idx").on(t.organizationId, t.createdAt), index("lns_downlinks_queue_idx").on(t.queueItemId)],
+);
+
+// D109: commands to meters that are their own MQTT client (KS-3000 Wi-Fi), sent by services/input/lns right after the
+// meter's next message; and which sensor types each of its messages carried (verification, like lns.uplinks).
+export const METER_COMMAND_STATUSES = ["queued", "sent", "failed", "expired", "cancelled"] as const;
+export const meterCommands = lnsSchema.table(
+  "meter_commands",
+  {
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    registryDeviceId: uuid("registry_device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
+    topic: text("topic").notNull(),
+    payload: text("payload").notNull(),
+    command: text("command").notNull(),
+    jobId: uuid("job_id").references(() => commandJobs.id, { onDelete: "set null" }),
+    jobStep: integer("job_step"),
+    status: text("status").$type<(typeof METER_COMMAND_STATUSES)[number]>().notNull().default("queued"),
+    error: text("error"),
+    requestedBy: uuid("requested_by").references(() => user.id, { onDelete: "set null" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("meter_commands_device_idx").on(t.registryDeviceId, t.status, t.createdAt), check("meter_commands_status_check", sql`${t.status} in ('queued', 'sent', 'failed', 'expired', 'cancelled')`)],
+);
+export const meterUplinks = lnsSchema.table(
+  "meter_uplinks",
+  {
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    registryDeviceId: uuid("registry_device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    sensorTypes: text("sensor_types").array().notNull().default(sql`'{}'`),
+  },
+  (t) => [index("meter_uplinks_device_idx").on(t.registryDeviceId, t.receivedAt)],
 );

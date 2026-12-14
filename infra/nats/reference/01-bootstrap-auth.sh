@@ -160,9 +160,11 @@ n add user --account APP --name api -K "$APP_SK" \
 #   from apps/api, relayed to the controller).
 # + D60: services/input/ocpp (the CSMS, same user) publishes chargers' meter values to ingest and
 #   answers apps/api's charger commands on ocpp.cmd.> (--allow-pub-response).
+# + D109: services/input/lns reads KS-3000 Wi-Fi meters' readings from KRON (consumer "kron") and
+#   publishes their queued commands on the topic each meter subscribes to, ks-01/{serial}/reply.
 n add user --account APP --name adapters -K "$APP_SK" --allow-pub-response \
   --allow-sub '_INBOX.>,thing.>,sys.>,dji.cmd.>,ocpp.cmd.>' \
-  --allow-pub 'ingest.>,svc.adapters.>,lns.*.*.down.>,$JS.API.CONSUMER.INFO.LNS.lns,$JS.API.CONSUMER.MSG.NEXT.LNS.lns,$JS.ACK.LNS.lns.>,thing.product.*.services,thing.product.*.events_reply,thing.product.*.requests_reply,thing.product.*.property.set,sys.product.*.status_reply'
+  --allow-pub 'ingest.>,svc.adapters.>,lns.*.*.down.>,$JS.API.CONSUMER.INFO.LNS.lns,$JS.API.CONSUMER.MSG.NEXT.LNS.lns,$JS.ACK.LNS.lns.>,$JS.API.CONSUMER.INFO.KRON.kron,$JS.API.CONSUMER.MSG.NEXT.KRON.kron,$JS.ACK.KRON.kron.>,ks-01.*.reply,thing.product.*.services,thing.product.*.events_reply,thing.product.*.requests_reply,thing.product.*.property.set,sys.product.*.status_reply'
 
 n add user --account AUTH --name auth-service -K "$AUTH_SK"
 # Sentinel: presented by devices/browsers with their token. Grants nothing alone.

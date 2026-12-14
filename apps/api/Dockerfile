@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Build context is the monorepo root (not this directory):
-#   docker build -f apps/api/Dockerfile -t telemetry-apps-api .
+#   docker build -f apps/api/Dockerfile -t zc8-api .
 # pnpm is the workspace's package manager (root pnpm-lock.yaml; packages/zc8-{assets,types}
 # via workspace:*), so this image installs with pnpm exactly like apps/web's -- the old per-app
 # bun.lock drifted from package.json and could no longer install (apps/docs/src/content/docs/engineering/decisions.md D30).

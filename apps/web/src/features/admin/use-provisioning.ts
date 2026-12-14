@@ -2,12 +2,15 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { orgDevicesQuery } from "@/lib/admin-api";
 
+export type MeterMqtt = { url: string; clientId: string | null; username: string; topic: string; commandTopic: string | null };
+
 // Provisioning state for the Devices table (DevicesAdmin.tsx's Provisioning* components).
 export function useProvisioning(org: string, enabled: boolean) {
   const query = useQuery({ ...orgDevicesQuery(org), enabled });
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
-  const [token, setToken] = useState<{ device: string; token: string } | null>(null);
+  // mqtt: a meter that is its own MQTT client (KS-3000 Wi-Fi, D109) -- what to type in the meter's setup software
+  const [token, setToken] = useState<{ device: string; token: string; mqtt?: MeterMqtt } | null>(null);
   const run = useMutation({
     mutationFn: (fn: () => Promise<unknown>) => fn(),
     onMutate: () => setError(null),

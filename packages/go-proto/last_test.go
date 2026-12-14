@@ -57,3 +57,24 @@ func TestMergeLegacyStateWithoutTimes(t *testing.T) {
 		t.Fatalf("legacy records count as of Timestamp: %+v", s)
 	}
 }
+
+func TestMergeKeepsEachSensorOfOneType(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	a, b := rec("energy_a_plus", 10), rec("energy_a_plus", 20)
+	a.SensorID, b.SensorID = "s-a", "s-b"
+	// written before per-sensor keys: its time is under the bare type
+	old := LastState{Timestamp: t0, Records: []SensorRecord{a}, Times: map[string]time.Time{"energy_a_plus": t0}}
+	s, changed := old.Merge(LastState{Timestamp: t0.Add(time.Minute), Records: []SensorRecord{b}})
+	if !changed || len(s.Records) != 2 {
+		t.Fatalf("two meters on one controller keep two values: %+v", s)
+	}
+	if !s.Times["energy_a_plus@s-a"].Equal(t0) || !s.Times["energy_a_plus@s-b"].Equal(t0.Add(time.Minute)) {
+		t.Fatalf("each with its own time: %+v", s.Times)
+	}
+	a2 := rec("energy_a_plus", 11)
+	a2.SensorID = "s-a"
+	s, _ = s.Merge(LastState{Timestamp: t0.Add(2 * time.Minute), Records: []SensorRecord{a2}})
+	if len(s.Records) != 2 || *s.Records[0].ValueFloat != 11 || *s.Records[1].ValueFloat != 20 {
+		t.Fatalf("only meter a updated: %+v", s.Records)
+	}
+}

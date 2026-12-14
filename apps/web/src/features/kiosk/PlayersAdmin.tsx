@@ -105,7 +105,7 @@ function TakeoverBar({ org, data, player, act, busy }: { org: string; data: Data
   const [scope, setScope] = useState<"all" | "one">("all");
   const on = data.players.filter((d) => d.takeover);
   if (!data.players.length) return null;
-  const base = `/api/orgs/${org}/kiosk/takeover`;
+  const base = `/api/orgs/${org}/kiosks/takeover`;
   if (on.length) {
     const urls = [...new Set(on.map((d) => d.takeover!.url))];
     return (
@@ -182,7 +182,7 @@ function PairPanel({ org, data, initialCode, onPaired, onCancel }: { org: string
           setError(null);
           try {
             const [kind, id] = content.split(":");
-            const r = (await adminCall("POST", `/api/orgs/${org}/kiosk/pair`, { code: code.replace(/\s/g, ""), name: name.trim(), ...(kind === "d" ? { dashboard_id: id } : kind === "p" ? { playlist_id: id } : {}) })) as { id: string };
+            const r = (await adminCall("POST", `/api/orgs/${org}/kiosks/pair`, { code: code.replace(/\s/g, ""), name: name.trim(), ...(kind === "d" ? { dashboard_id: id } : kind === "p" ? { playlist_id: id } : {}) })) as { id: string };
             onPaired(r.id);
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
@@ -287,7 +287,7 @@ function PlayerPanel({ org, data, player, act, busy }: { org: string; data: Data
       <div className="rounded-xl border bg-card p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <PlayerName org={org} player={player} act={act} />
-          <Button size="xs" variant="destructive" disabled={busy} onClick={() => confirm(t("kiosk.disconnectConfirm", { name: player.name })) && act(() => adminCall("DELETE", `/api/orgs/${org}/kiosk/${player.id}`))}>
+          <Button size="xs" variant="destructive" disabled={busy} onClick={() => confirm(t("kiosk.disconnectConfirm", { name: player.name })) && act(() => adminCall("DELETE", `/api/orgs/${org}/kiosks/${player.id}`))}>
             {t("kiosk.disconnect")}
           </Button>
         </div>
@@ -330,7 +330,7 @@ function PlayerPanel({ org, data, player, act, busy }: { org: string; data: Data
                         className="flex flex-col items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                         onClick={(e) => {
                           e.stopPropagation();
-                          act(() => adminCall("POST", `/api/orgs/${org}/kiosk/${player.id}/screens`, { col, row }));
+                          act(() => adminCall("POST", `/api/orgs/${org}/kiosks/${player.id}/screens`, { col, row }));
                         }}
                       >
                         <Plus className="size-5" /> {t("kiosk.addScreen")}
@@ -356,7 +356,7 @@ function PlayerName({ org, player, act }: { org: string; player: Player; act: Ac
     <input
       value={name}
       onChange={(e) => setName(e.target.value)}
-      onBlur={() => name.trim() && name !== player.name && act(() => adminCall("PATCH", `/api/orgs/${org}/kiosk/${player.id}`, { name: name.trim() }))}
+      onBlur={() => name.trim() && name !== player.name && act(() => adminCall("PATCH", `/api/orgs/${org}/kiosks/${player.id}`, { name: name.trim() }))}
       aria-label={t("kiosk.playerName")}
       className="w-full min-w-0 max-w-xl flex-1 rounded border border-transparent bg-transparent px-1 text-lg font-semibold hover:border-border focus:border-border"
     />

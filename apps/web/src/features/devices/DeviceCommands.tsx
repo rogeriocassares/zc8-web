@@ -144,7 +144,7 @@ function LinkStrip({ d }: { d: DC }) {
 }
 
 function defaults(params: Param[]) {
-  return Object.fromEntries(params.map((p) => [p.name, p.default ?? (p.type === "enum" ? p.options[0]?.value : p.min)]));
+  return Object.fromEntries(params.flatMap((p) => (p.type === "text" ? [] : [[p.name, p.default ?? (p.type === "enum" ? p.options[0]?.value : p.min)]])));
 }
 
 function ParamInputs({ params, value, onChange }: { params: Param[]; value: Record<string, unknown>; onChange: (v: Record<string, unknown>) => void }) {
@@ -153,7 +153,9 @@ function ParamInputs({ params, value, onChange }: { params: Param[]; value: Reco
       {params.map((p) => (
         <label key={p.name} className="flex flex-col gap-0.5 text-xs text-muted-foreground">
           {p.label}
-          {p.type === "enum" ? (
+          {p.type === "text" ? (
+            <input className={`${input} w-40`} maxLength={p.maxLength} value={String(value[p.name] ?? "")} onChange={(e) => onChange({ ...value, [p.name]: e.target.value })} />
+          ) : p.type === "enum" ? (
             <select className={input} value={String(value[p.name] ?? "")} onChange={(e) => onChange({ ...value, [p.name]: Number(e.target.value) })}>
               {p.options.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -223,7 +225,10 @@ type Mode = "off" | "rotating" | "pinned";
 
 function MeasurementsTab({ org, deviceId, d, busy, run }: Ctx) {
   const m = d.measurements!;
-  const saved = (d.configs.measurements?.desired ?? {}) as { pinned?: string[]; rotating?: string[] };
+  const saved = (d.configs.measurements?.desired ?? {}) as { pinned?: string[]; rotating?: string[] } & Record<string, unknown>;
+  // values the model's selection command also writes (KS-3000: send interval, TP, TC, TL -- the meter's own)
+  const [extra, setExtra] = useState<Record<string, number | "">>(() => Object.fromEntries((m.fields ?? []).map((f) => [f.name, typeof saved[f.name] === "number" ? (saved[f.name] as number) : ""])));
+  const extraOk = (m.fields ?? []).every((f) => typeof extra[f.name] === "number");
   const reporting = d.lastUplink?.sensorTypes ?? [];
   const [modes, setModes] = useState<Record<string, Mode>>(() => {
     const init: Record<string, Mode> = {};
@@ -243,7 +248,7 @@ function MeasurementsTab({ org, deviceId, d, busy, run }: Ctx) {
 
   return (
     <div className="space-y-3">
-      {!m.frameConfigured && <p className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs">{t("lns.panel.frameMissing", { model: d.model })}</p>}
+      {!m.frameConfigured && <p className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs">{d.reason ?? t("lns.panel.frameMissing", { model: d.model })}</p>}
       {reporting.length > 0 && (
         <div className="text-xs">
           <span className="text-muted-foreground">{t("lns.panel.reporting", { when: fmtDateTime(d.lastUplink!.at) })}</span>
@@ -257,6 +262,28 @@ function MeasurementsTab({ org, deviceId, d, busy, run }: Ctx) {
         </div>
       )}
       <p className="text-xs text-muted-foreground">{t("lns.panel.measureHelp")}</p>
+      {(m.fields ?? []).length > 0 && (
+        <div className="space-y-1 rounded border border-amber-500/40 bg-amber-500/5 p-2">
+          <p className="text-xs">{t("lns.panel.selectionFields")}</p>
+          <div className="flex flex-wrap gap-3">
+            {m.fields.map((f) => (
+              <label key={f.name} className="flex flex-col gap-0.5 text-xs text-muted-foreground" title={f.help}>
+                {f.label}
+                <input
+                  type="number"
+                  className={`${input} w-28`}
+                  min={f.min}
+                  max={f.max}
+                  step={f.step ?? 1}
+                  value={String(extra[f.name] ?? "")}
+                  disabled={!d.canSend}
+                  onChange={(e) => setExtra((x) => ({ ...x, [f.name]: e.target.value === "" ? "" : Number(e.target.value) }))}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap gap-1">
         {m.available.map((s) => (
           <button
@@ -282,8 +309,8 @@ function MeasurementsTab({ org, deviceId, d, busy, run }: Ctx) {
         <Button
           size="sm"
           variant="outline"
-          disabled={!d.canSend || busy || pages === Infinity || pinned.length > maxIds || pinned.length + rotating.length === 0}
-          onClick={() => run(() => saveDeviceConfig(org, deviceId, "measurements", { pinned, rotating }), t("lns.panel.saved"))}
+          disabled={!d.canSend || busy || pages === Infinity || pinned.length > maxIds || pinned.length + rotating.length === 0 || !extraOk}
+          onClick={() => run(() => saveDeviceConfig(org, deviceId, "measurements", { pinned, rotating, ...extra }), t("lns.panel.saved"))}
         >
           {t("common.save")}
         </Button>
@@ -384,7 +411,9 @@ function ListField({ field, rows, onChange }: { field: Extract<SettingsField, { 
               <tr key={i} className="border-t">
                 {field.item.map((p) => (
                   <td key={p.name} className="px-2 py-1">
-                    {p.type === "enum" ? (
+                    {p.type === "text" ? (
+                      <input className={`${input} w-32`} maxLength={p.maxLength} value={String(r[p.name] ?? "")} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, [p.name]: e.target.value } : x)))} />
+                    ) : p.type === "enum" ? (
                       <select className={input} value={String(r[p.name] ?? "")} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, [p.name]: Number(e.target.value) } : x)))}>
                         {p.options.map((o) => (
                           <option key={o.value} value={o.value}>

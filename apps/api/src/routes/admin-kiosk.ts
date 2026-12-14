@@ -1,26 +1,26 @@
-// Displays app management (DECISIONS.md D9-D11): pair TVs by code, assign playlists, manage
+// Kiosk app management (DECISIONS.md D9-D11; Displays until D75): pair TVs by code, assign playlists, manage
 // dashboards (spec v1, src/displays/spec.ts) and playlists. Gated like every app: the "displays"
 // app in the URL's org (src/access/guard.ts) -- org admins, or any team it's enabled for.
 //
 // A "display" row is a PLAYER (the paired PC/Pi); its monitors are SCREENS (D49), each with a wall
 // cell, a shape and content.
-//   GET    /api/orgs/:org/admin/kiosk        players (+ screens, detected monitors) + playlists + dashboards + sensor picker
-//   POST   /api/orgs/:org/kiosk/pair         { code, name, dashboard_id?, playlist_id? }  one screen per reported monitor
-//   POST   /api/orgs/:org/kiosk/:id/screens  { name?, col?, row? }   add a screen (max 16)
+//   GET    /api/orgs/:org/admin/kiosks        players (+ screens, detected monitors) + playlists + dashboards + sensor picker
+//   POST   /api/orgs/:org/kiosks/pair         { code, name, dashboard_id?, playlist_id? }  one screen per reported monitor
+//   POST   /api/orgs/:org/kiosks/:id/screens  { name?, col?, row? }   add a screen (max 16)
 //   PATCH  /api/orgs/:org/screens/:id           { name?, col?, row?, aspect_w?, aspect_h?, orientation?, rotation?, monitor?, dashboard_id?, playlist_id? }
 //   DELETE /api/orgs/:org/screens/:id
-//   PATCH  /api/orgs/:org/kiosk/:id          { name?, playlist_id?, site_asset_id? }
-//   DELETE /api/orgs/:org/kiosk/:id          (its token stops working immediately)
-//   GET    /api/orgs/:org/kiosk/:id/events   the agent's online/offline/version history (D50)
+//   PATCH  /api/orgs/:org/kiosks/:id          { name?, playlist_id?, site_asset_id? }
+//   DELETE /api/orgs/:org/kiosks/:id          (its token stops working immediately)
+//   GET    /api/orgs/:org/kiosks/:id/events   the agent's online/offline/version history (D50)
 //   POST   /api/orgs/:org/dashboards            { title, spec, visibility? }
 //   PATCH  /api/orgs/:org/dashboards/:id        { title?, spec?, visibility? }
 //   DELETE /api/orgs/:org/dashboards/:id
 //   POST   /api/orgs/:org/playlists             { name }
 //   PUT    /api/orgs/:org/playlists/:id/items   { items: [{ dashboard_id | page, duration_sec }] }  (replace; page = an app page, D76)
 //   DELETE /api/orgs/:org/playlists/:id
-//   POST   /api/orgs/:org/kiosk/takeover     { url, label?, displayIds? }  every screen of those players (default: all)
+//   POST   /api/orgs/:org/kiosks/takeover     { url, label?, displayIds? }  every screen of those players (default: all)
 //                                               shows url until cleared (D72)
-//   DELETE /api/orgs/:org/kiosk/takeover     { displayIds? }               back to normal (default: all)
+//   DELETE /api/orgs/:org/kiosks/takeover     { displayIds? }               back to normal (default: all)
 //   GET    /api/orgs/:org/dashboards/:id/shares          share links (never the tokens)
 //   POST   /api/orgs/:org/dashboards/:id/shares          { label?, expires_days? } -> { token, path } once; makes it public
 //   DELETE /api/orgs/:org/dashboards/:id/shares/:shareId revoke
@@ -32,7 +32,7 @@ import { db } from "../db/client";
 import { isDenied, resolveAccess } from "../access/guard";
 
 async function requireOrgAdmin(request: Request, set: { status?: number | string }, orgSlug: string) {
-  const access = await resolveAccess(request, ["kiosk"], { orgParam: "org" }, { org: orgSlug });
+  const access = await resolveAccess(request, ["kiosks"], { orgParam: "org" }, { org: orgSlug });
   if (isDenied(access)) {
     set.status = access.status;
     return { error: access.error } as const;
@@ -84,7 +84,7 @@ const idParams = t.Object({ org: t.String(), id: t.String({ format: "uuid" }) })
 
 export const adminKioskRoutes = new Elysia()
   .get(
-    "/api/orgs/:org/admin/kiosk",
+    "/api/orgs/:org/admin/kiosks",
     async ({ request, set, params }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -136,7 +136,7 @@ export const adminKioskRoutes = new Elysia()
     { params: orgParam, detail: { summary: "Org kiosk players, playlists, dashboards (admin)", tags: ["admin"] } },
   )
   .post(
-    "/api/orgs/:org/kiosk/pair",
+    "/api/orgs/:org/kiosks/pair",
     async ({ request, set, params, body }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -210,7 +210,7 @@ export const adminKioskRoutes = new Elysia()
     },
   )
   .patch(
-    "/api/orgs/:org/kiosk/:id",
+    "/api/orgs/:org/kiosks/:id",
     async ({ request, set, params, body }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -250,7 +250,7 @@ export const adminKioskRoutes = new Elysia()
   )
   // Screens of a player (D49): add, change (move = swap with whatever is in that cell), remove.
   .post(
-    "/api/orgs/:org/kiosk/:id/screens",
+    "/api/orgs/:org/kiosks/:id/screens",
     async ({ request, set, params, body }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -358,7 +358,7 @@ export const adminKioskRoutes = new Elysia()
   )
   // Takeover (D72): one URL on every screen of the org's players (or the chosen ones) until cleared.
   .post(
-    "/api/orgs/:org/kiosk/takeover",
+    "/api/orgs/:org/kiosks/takeover",
     async ({ request, set, params, body: b }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -379,7 +379,7 @@ export const adminKioskRoutes = new Elysia()
     },
   )
   .delete(
-    "/api/orgs/:org/kiosk/takeover",
+    "/api/orgs/:org/kiosks/takeover",
     async ({ request, set, params, body: b }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -396,7 +396,7 @@ export const adminKioskRoutes = new Elysia()
   )
   // Display agent (DECISIONS.md D34): commands over NATS, and its last screenshot.
   .post(
-    "/api/orgs/:org/kiosk/:id/agent/:command",
+    "/api/orgs/:org/kiosks/:id/agent/:command",
     async ({ request, set, params }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -415,7 +415,7 @@ export const adminKioskRoutes = new Elysia()
     },
   )
   .get(
-    "/api/orgs/:org/kiosk/:id/screenshot",
+    "/api/orgs/:org/kiosks/:id/screenshot",
     async ({ request, set, params }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -429,7 +429,7 @@ export const adminKioskRoutes = new Elysia()
     { params: idParams, detail: { summary: "A display's last agent screenshot", tags: ["admin"] } },
   )
   .delete(
-    "/api/orgs/:org/kiosk/:id",
+    "/api/orgs/:org/kiosks/:id",
     async ({ request, set, params }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
@@ -447,7 +447,7 @@ export const adminKioskRoutes = new Elysia()
     { params: idParams, detail: { summary: "Remove a display (revokes its token)", tags: ["admin"] } },
   )
   .get(
-    "/api/orgs/:org/kiosk/:id/events",
+    "/api/orgs/:org/kiosks/:id/events",
     async ({ request, set, params, query }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;

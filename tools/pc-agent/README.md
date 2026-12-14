@@ -1,6 +1,6 @@
 # zc8 PC agent
 
-Tells Smart Buildings (`/{org}/buildings`, apps/docs/src/content/docs/engineering/decisions.md D42) two things about one lab
+Tells Places (`/{org}/places`, apps/docs/src/content/docs/engineering/decisions.md D42) two things about one lab
 or classroom PC:
 
 - **in use**: someone is signed in and the screen isn't locked. Sent every 5 minutes. With no
@@ -9,12 +9,12 @@ or classroom PC:
   Linux, `/Applications` on macOS. Sent only when the list changes, or once a day.
 
 It sends no user names, files, browsing or anything else. It only talks to
-`POST /api/buildings/agent/report` with the PC's own token (`zpc1_...`), which can do nothing but
+`POST /api/places/agent/report` with the PC's own token (`zpc1_...`), which can do nothing but
 report for that one PC.
 
 ## Get a token
 
-In Smart Buildings, open the room, then **Computers**, then the PC, then **Agent token**. The token
+In Places, open the room, then **Computers**, then the PC, then **Agent token**. The token
 is shown once. Issuing a new one revokes the old one.
 
 ## Windows (scheduled task, SYSTEM, every 5 minutes)

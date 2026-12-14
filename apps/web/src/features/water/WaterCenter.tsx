@@ -5,7 +5,8 @@ import { TeamViewBar } from "@/components/TeamViewBar";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cell, Pie, PieChart } from "recharts";
-import { Activity, Building2, ChartColumn, ChartLine, Container, Droplets, Gauge, LayoutDashboard, Settings, TriangleAlert, Waves, WifiOff } from "lucide-react";
+import { Activity, Building2, ChartColumn, ChartLine, Container, Droplets, Gauge, LayoutDashboard, Network, Settings, TriangleAlert, Waves, WifiOff } from "lucide-react";
+import { SupplyView } from "@/features/registry/Supply";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
@@ -26,7 +27,7 @@ import { ChartsBoard } from "@/components/charts/ChartsBoard";
 // levels, and hydrometer management. Data: apps/api/src/water/overview.ts, in two parts (live +
 // closed days kept in the browser, lib/water.ts useWaterData): the page waits only for live.
 
-const TAB_ICON: Record<WaterTab, LucideIcon> = { overview: LayoutDashboard, charts: ChartLine, tanks: Container, meters: Gauge, settings: Settings };
+const TAB_ICON: Record<WaterTab, LucideIcon> = { overview: LayoutDashboard, charts: ChartLine, tanks: Container, meters: Gauge, supply: Network, settings: Settings };
 
 const LIVE_KEY = (org: string) => ["water", org, "live"];
 
@@ -82,8 +83,10 @@ export function WaterCenter({ org, tab: wanted }: { org: string; tab?: WaterTab 
         })}
       </nav>
 
-      {!data && <PartState parts={[live]} height="h-64" />}
-      {data && data.meters.length + data.tanks.length === 0 && (
+      {/* D108: the supply tree -- shown even before meters exist, so it can be wired first */}
+      {tab === "supply" && <SupplyView utility="water" />}
+      {tab !== "supply" && !data && <PartState parts={[live]} height="h-64" />}
+      {tab !== "supply" && data && data.meters.length + data.tanks.length === 0 && (
         <div className="rounded-xl border border-dashed bg-card p-6 text-sm text-muted-foreground">{team ? t("teamSlice.empty") : t("water.noUnits")}</div>
       )}
       {data && data.meters.length + data.tanks.length > 0 && (

@@ -4,9 +4,12 @@ import { ChevronRight, Database, Download, Loader2, Play } from "lucide-react";
 import { API_URL, apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { Link } from "@tanstack/react-router";
+import { meContextQuery } from "@/lib/me-context";
+import { QueryBuilder } from "@/features/query-builder/QueryBuilder";
 import { fmtNumber, t } from "@/i18n";
 
-// Data analysis (D89-D91): SQL over the org's data lake. apps/api runs every query on views already filtered to
+// Data analysis (D89-D91, D100): the Builder over the time-series API and SQL over the org's data lake. apps/api runs every query on views already filtered to
 // this org (src/lake/sql.ts) and meters bytes scanned and downloaded against the plan (src/billing/usage.ts).
 
 type View = { name: string; about: string; columns: { name: string; type: string }[] };
@@ -56,7 +59,41 @@ order by hour`,
 const bytes = (n: number) => (n >= 1e9 ? `${fmtNumber(n / 1e9, { maximumFractionDigits: 2 })} GB` : n >= 1e6 ? `${fmtNumber(n / 1e6, { maximumFractionDigits: 1 })} MB` : `${fmtNumber(Math.round(n / 1e3))} kB`);
 const SHOWN = 1000;
 
-export function AnalysisApp({ org, initialSql }: { org: string; initialSql?: string }) {
+// D100: Data analysis is the one place to explore data, in two modes -- Builder (pick sensors and a period; was Devices ›
+// Query, entitlement `query`) and SQL (the lake, entitlement `analysis`). Each shows when the org has its entitlement.
+export type AnalysisMode = "builder" | "sql";
+export function AnalysisApp({ org, mode, initialSql, device }: { org: string; mode?: AnalysisMode; initialSql?: string; device?: string }) {
+  const { data: me } = useQuery(meContextQuery);
+  const apps = me?.orgs.find((o) => o.slug === org)?.apps ?? [];
+  const modes = (["builder", "sql"] as const).filter((m) => apps.includes(m === "builder" ? "query" : "analysis"));
+  const current: AnalysisMode | undefined = mode && modes.includes(mode) ? mode : initialSql && modes.includes("sql") ? "sql" : modes[0];
+  const nav =
+    modes.length > 1 ? (
+      <nav className="flex w-fit rounded-lg border bg-card p-0.5 text-sm" aria-label={t("apps.analysis")}>
+        {modes.map((m) => (
+          <Link key={m} to="/$org/analysis" params={{ org }} search={{ mode: m } as never} aria-current={current === m ? "page" : undefined} className="rounded-md px-3 py-1.5 font-medium text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground">
+            {t(`analysis.mode.${m}`)}
+          </Link>
+        ))}
+      </nav>
+    ) : null;
+  if (!me) return null;
+  if (current === "sql") return <SqlConsole org={org} initialSql={initialSql} nav={nav} />;
+  return (
+    <div className="flex flex-col gap-4 p-4 lg:p-6">
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold">
+          <Database className="size-6" /> {t("apps.analysis")}
+        </h1>
+        <p className="text-sm text-muted-foreground">{t("analysis.builderHelp")}</p>
+      </div>
+      {nav}
+      <QueryBuilder org={org} device={device} />
+    </div>
+  );
+}
+
+function SqlConsole({ org, initialSql, nav }: { org: string; initialSql?: string; nav: React.ReactNode }) {
   const base = `${API_URL}/api/orgs/${org}/lake`;
   const [sql, setSql] = useState(initialSql || EXAMPLES[0]!.sql);
   const [running, setRunning] = useState<"json" | "csv" | "parquet" | null>(null);
@@ -128,6 +165,7 @@ export function AnalysisApp({ org, initialSql }: { org: string; initialSql?: str
             <Database className="size-6" /> {t("apps.analysis")}
           </h1>
           <p className="text-sm text-muted-foreground">{t("analysis.help")}</p>
+          {nav && <div className="mt-3">{nav}</div>}
         </div>
         {u && (
           <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">

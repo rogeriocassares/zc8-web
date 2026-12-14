@@ -152,7 +152,7 @@ export const adminRoutes = new Elysia()
     { params: t.Object({ org: t.String(), app: t.String() }), detail: { summary: "Uninstall an app", tags: ["admin"] } },
   )
   // Who uses an installed app: the teams granted it, or every member of the org (D43: e.g. Devices,
-  // so any member registers devices; Smart Buildings, so students book rooms).
+  // so any member registers devices; Places, so students book rooms).
   .patch(
     "/api/orgs/:org/apps/:app",
     async ({ request, set, params, body }) => {

@@ -18,6 +18,9 @@
 import { sql } from "drizzle-orm";
 import { date, foreignKey, index, integer, numeric, pgSchema, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { organization, team, user } from "../auth/schema";
+import { bytea } from "../content/schema";
+import { jsonb } from "../jsonb";
+import type { CostCurrency, InstallCostCategory, TaxLine } from "@zc8/types";
 import { assets, devices } from "../schema";
 
 export const inventorySchema = pgSchema("inventory");
@@ -32,12 +35,14 @@ export const settings = inventorySchema.table(
     // D81: "auto" = zc8 numbers new items (prefix + sequence); "external" = numbers come from the org's own
     // asset system (a printed barcode label): typed or scanned, never generated.
     numbering: text("numbering").$type<"auto" | "external">().notNull().default("auto"),
+    // D98: the org's base currency (BRL, USD or EUR): items' landed costs, installation costs and reports are in it
+    currency: text("currency").$type<CostCurrency>().notNull().default("BRL"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ name: "warehouse_settings_pkey", columns: [t.organizationId] })],
 );
 
-// D93: storage only -- places (sites, buildings, rooms) are Smart Buildings' (public.assets, category "place").
+// D93: storage only -- places (sites, buildings, rooms) are Places' (public.assets, category "place").
 export const LOCATION_KINDS = ["cabinet", "shelf", "bin", "other"] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
 
@@ -53,7 +58,7 @@ export const locations = inventorySchema.table(
     name: text("name").notNull(),
     // Short label on the shelf, e.g. "A-03" (unique per org when set).
     code: text("code"),
-    // D93: the place (Smart Buildings) a top-level storage spot is in; nested ones inherit their parent's
+    // D93: the place (Places) a top-level storage spot is in; nested ones inherit their parent's
     placeId: uuid("place_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -101,7 +106,19 @@ export const items = inventorySchema.table(
     // where it is installed / stands (a place or equipment)
     assetId: uuid("asset_id"),
     acquiredAt: date("acquired_at"),
+    // D98: the landed cost in the org's currency (settings.currency) = (unit price + shipping + taxes) x fx_rate, computed by the
+    // API from the fields below (@zc8/types landedCost); the Costs tab's KPIs add these up
     value: numeric("value", { precision: 14, scale: 2 }),
+    // D98: the cost as bought, in its own currency
+    costCurrency: text("cost_currency").$type<CostCurrency>(),
+    unitPrice: numeric("unit_price", { precision: 14, scale: 2 }),
+    shipping: numeric("shipping", { precision: 14, scale: 2 }),
+    taxLines: jsonb<TaxLine[]>("tax_lines").notNull().default([]),
+    taxes: numeric("taxes", { precision: 14, scale: 2 }),
+    // org currency per 1 unit of cost_currency, on the acquisition date; "ptax" (Central Bank closing rate) or "manual"
+    fxRate: numeric("fx_rate", { precision: 18, scale: 8 }),
+    fxSource: text("fx_source").$type<"ptax" | "manual">(),
+    fxDate: date("fx_date"),
     notes: text("notes"),
     createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -145,6 +162,78 @@ export const movements = inventorySchema.table(
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("warehouse_movements_item_idx").on(t.itemId, t.at)],
+);
+
+// D98: what installing something cost (labor, materials, travel, other): each line in its own currency with the rate of its
+// date; tied to the item installed and the place / point / equipment it went into (asset_name keeps the name if that goes).
+export const installationCosts = inventorySchema.table(
+  "installation_costs",
+  {
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    itemId: uuid("item_id").references(() => items.id, { onDelete: "set null" }),
+    assetId: uuid("asset_id"),
+    assetName: text("asset_name"),
+    incurredOn: date("incurred_on").notNull(),
+    category: text("category").$type<InstallCostCategory>().notNull().default("labor"),
+    description: text("description"),
+    currency: text("currency").$type<CostCurrency>().notNull(),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    fxRate: numeric("fx_rate", { precision: 18, scale: 8 }).notNull(),
+    fxSource: text("fx_source").$type<"ptax" | "manual">().notNull(),
+    fxDate: date("fx_date"),
+    value: numeric("value", { precision: 14, scale: 2 }).notNull(),
+    createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("inventory_installation_costs_asset_idx").on(t.organizationId, t.assetId),
+    index("inventory_installation_costs_item_idx").on(t.itemId),
+    foreignKey({ name: "inventory_installation_costs_asset_fk", columns: [t.organizationId, t.assetId], foreignColumns: [assets.organization_id, assets.id] }),
+  ],
+);
+
+// D98: invoices, warranties, manuals -- the file itself as bytea (like Facilities photos), at most 10 MB; one document
+// covers any number of items (document_items). Seen by whoever sees one of its items; team_id = whose it is.
+export const DOCUMENT_KINDS = ["invoice", "warranty", "manual", "other"] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+
+export const documents = inventorySchema.table(
+  "documents",
+  {
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").references(() => team.id, { onDelete: "set null" }),
+    kind: text("kind").$type<DocumentKind>().notNull().default("invoice"),
+    number: text("number"),
+    supplier: text("supplier"),
+    issuedOn: date("issued_on"),
+    amount: numeric("amount", { precision: 14, scale: 2 }),
+    fileName: text("file_name").notNull(),
+    mime: text("mime").notNull(),
+    bytes: integer("bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    data: bytea("data").notNull(),
+    createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique("inventory_documents_org_id_key").on(t.organizationId, t.id), index("inventory_documents_org_idx").on(t.organizationId, t.issuedOn)],
+);
+
+export const documentItems = inventorySchema.table(
+  "document_items",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ name: "inventory_document_items_pkey", columns: [t.documentId, t.itemId] }),
+    index("inventory_document_items_item_idx").on(t.itemId),
+    foreignKey({ name: "inventory_document_items_doc_fk", columns: [t.organizationId, t.documentId], foreignColumns: [documents.organizationId, documents.id] }).onDelete("cascade"),
+  ],
 );
 
 export type Item = typeof items.$inferSelect;

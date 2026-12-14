@@ -16,9 +16,9 @@ const CATALOG = {
   // Device registry + provisioning (was "registry"; renamed in drizzle/projects/0004).
   devices: { scope: "org" },
   query: { scope: "org" },
-  // Kiosk: kiozc-agent players -- video walls, lobby screens -- with dashboards, playlists, pairing
-  // (DECISIONS.md D9-D11; was "displays", renamed D75).
-  kiosk: { scope: "org" },
+  // Kiosks: kiozc-agent players -- video walls, lobby screens -- with dashboards, playlists, pairing
+  // (DECISIONS.md D9-D11; "displays" until D75, "kiosk" until D101). One player is still "a kiosk" in code.
+  kiosks: { scope: "org" },
   // Threshold/trend rules on live or stored data -> email + in-platform notifications (D21).
   alerts: { scope: "org" },
   // Energy Center: consumption, demand, power quality and cost from the org's meters (D23).
@@ -27,12 +27,12 @@ const CATALOG = {
   water: { scope: "org" },
   // Flow map: water/energy flows between buildings drawn on the campus map (D25).
   flows: { scope: "org" },
-  // Warehouse: the org's physical inventory -- items (with or without a device), their numbers,
+  // Inventory: the org's physical inventory -- items (with or without a device), their numbers,
   // QR/RFID tags, locations, loans and history; each team keeps its own stock (D39).
   inventory: { scope: "org" },
-  // Smart Buildings: buildings > floors > rooms/zones (registry assets), their devices, live comfort,
+  // Places: buildings > floors > rooms/zones (registry assets), their devices, live comfort,
   // occupancy and energy per space, and 2D floor plans to navigate (D40).
-  buildings: { scope: "org" },
+  places: { scope: "org" },
   // Facilities: anyone reports a problem (leak, lamp, broken thing) on the map; the facilities team
   // triages it into work orders for its technicians and closes it (D44).
   facilities: { scope: "org" },
@@ -43,8 +43,9 @@ const CATALOG = {
   // Race analysis: lap/channel analysis of a team vehicle's logged CAN telemetry (D26).
   race: { scope: "org" },
   live: { scope: "org" },
-  // Industry Process: a team's production lines as ordered blocks of assets + their devices (D35).
-  manufacturing: { scope: "org" },
+  // Industry: process lines -- a factory's assembly line, a food-processing line -- as ordered blocks of assets
+  // + their devices (D35, D105; "industry" until D80, "manufacturing" until D101, "production" until D105).
+  industry: { scope: "org" },
   // WebLab: remote-controlled real experiments (tank level, motors, chambers), one controller at a
   // time, watched live by the team, the org's students or the public (D36).
   weblab: { scope: "org" },
@@ -54,7 +55,8 @@ const CATALOG = {
   // Irrigation: irrigated areas (a soccer field, an experimental plot) drawn as layouts -- sprinklers,
   // valves, pipes, zones, soil probes by depth, hydrometers, pressure, weather -- and the agronomy
   // experiments run on them (D51).
-  irrigation: { scope: "org" },
+  // Agro (D101; "irrigation" until then): the farm app; Irrigation is its first module.
+  agro: { scope: "org" },
   // Drones: the org's aircraft (DJI Matrice 4T first) connected through DJI Pilot 2's third-party
   // cloud -- live position and telemetry, flights with tracks and authorizations, routes (D54).
   drones: { scope: "org" },
@@ -109,14 +111,14 @@ export type ScopeKind = GrantScope["kind"];
 export const DEFAULT_SCOPE_KINDS: readonly ScopeKind[] = ["org", "owned", "assets", "groups"];
 // Apps whose scope means something else than "which devices".
 export const APP_SCOPE_KINDS: Partial<Record<AppSlug, readonly ScopeKind[]>> = {
-  buildings: ["org", "assets"],
+  places: ["org", "assets"],
   testbench: ["org", "owned", "items"],
   reports: ["org"],
   alerts: ["org", "owned", "assets", "groups"],
   safety: ["org"],
-  kiosk: ["org"],
+  kiosks: ["org"],
   facilities: ["org"],
-  irrigation: ["org", "owned", "items"],
+  agro: ["org", "owned", "items"],
   drones: ["org", "owned", "items"],
 };
 export const scopeKindsFor = (app: AppSlug) => APP_SCOPE_KINDS[app] ?? DEFAULT_SCOPE_KINDS;
@@ -135,7 +137,7 @@ export const APP_FEATURES: Partial<Record<AppSlug, Record<string, AppRole>>> = {
   energy: { view: "viewer", detail: "viewer", alerts: "operator", reports: "operator", settings: "manager" },
   water: { view: "viewer", detail: "viewer", alerts: "operator", reports: "operator", settings: "manager" },
   testbench: { view: "viewer", runs: "operator", manage: "manager" },
-  buildings: { view: "viewer", bookings: "operator", manage: "manager" },
+  places: { view: "viewer", bookings: "operator", manage: "manager" },
   maps: { view: "viewer", manage: "manager" },
   devices: { view: "viewer", create: "viewer", manage: "manager" },
   alerts: { view: "viewer", create: "operator", manage: "manager" },
@@ -144,7 +146,7 @@ export const APP_FEATURES: Partial<Record<AppSlug, Record<string, AppRole>>> = {
   // managers are the facilities team (triage, dispatch, close, settings).
   facilities: { view: "viewer", request: "viewer", work: "operator", manage: "manager" },
   // D51: operators write the field log; managers edit layouts and experiments.
-  irrigation: { view: "viewer", log: "operator", manage: "manager" },
+  agro: { view: "viewer", log: "operator", manage: "manager" },
   // D54: operators plan flights and record authorizations; managers add aircraft, pair controllers, edit routes.
   drones: { view: "viewer", fly: "operator", manage: "manager" },
   // D60: every member who may open it charges (their own sessions); managers run the chargers.

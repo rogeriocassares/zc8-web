@@ -14,7 +14,7 @@ import { organization } from "../db/auth/schema";
 import { kvBucket, natsAvailable } from "../lib/nats";
 import { shared } from "../data/aggregates";
 
-type Rec = { sensor_type: string; value_float?: number | null; value_int?: number | null; value_bool?: boolean | null };
+type Rec = { sensor_type: string; sensor_id?: string; value_float?: number | null; value_int?: number | null; value_bool?: boolean | null };
 export type LastState = { timestamp: string; records: Rec[]; times?: Record<string, string> };
 export type Latest = Map<string, Map<string, { v: number; t: number }>>;
 
@@ -82,8 +82,30 @@ export function fromState(state: LastState, types: Set<string>): Map<string, { v
   for (const r of state.records ?? []) {
     if (!types.has(r.sensor_type)) continue;
     const v = valueOf(r);
-    const t = state.times?.[r.sensor_type] ? Date.parse(state.times[r.sensor_type]!) : at;
+    const t = timeOf(state, r, at);
     if (v !== null && Number.isFinite(t)) out.set(r.sensor_type, { v, t });
+  }
+  return out;
+}
+
+// A record's own time: LAST keys a record attributed to a sensor (a UC100 channel, D109) "{type}@{sensor id}"
+// (packages/go-proto LastKey); entries written before that keep the bare type.
+const timeOf = (state: LastState, r: Rec, at: number) => {
+  const s = state.times?.[r.sensor_id ? `${r.sensor_type}@${r.sensor_id}` : r.sensor_type] ?? state.times?.[r.sensor_type];
+  return s ? Date.parse(s) : at;
+};
+
+// State -> sensor id -> type -> value, for records attributed to a sensor (pure; test/rollups.test.ts).
+export function sensorsFromState(state: LastState, types: Set<string>): Map<string, Map<string, { v: number; t: number }>> {
+  const out = new Map<string, Map<string, { v: number; t: number }>>();
+  const at = Date.parse(state.timestamp);
+  for (const r of state.records ?? []) {
+    if (!r.sensor_id || !types.has(r.sensor_type)) continue;
+    const v = valueOf(r);
+    const t = timeOf(state, r, at);
+    if (v === null || !Number.isFinite(t)) continue;
+    const id = r.sensor_id.toLowerCase();
+    out.set(id, (out.get(id) ?? new Map()).set(r.sensor_type, { v, t }));
   }
   return out;
 }
@@ -120,6 +142,40 @@ export async function lastFromNats(orgSlug: string, deviceIds: string[], types: 
     console.warn("[live] NATS LAST unavailable, reading InfluxDB:", (err as Error).message);
     return { found: new Map(), missing: deviceIds };
   }
+}
+
+// The newest value of each asked sensor (sensor id -> type -> value) from the devices' LAST entries, values newer
+// than now - windowMs only. Sensors without one are simply absent (no InfluxDB fallback: per-sensor LAST is D109's).
+export async function lastSensorsFromNats(orgSlug: string, sensors: { sensorId: string; deviceId: string }[], types: string[], now: Date, windowMs: number) {
+  const out = new Map<string, Map<string, { v: number; t: number }>>();
+  if (!natsAvailable() || !sensors.length) return out;
+  try {
+    const orgId = await orgIdOf(orgSlug);
+    if (!orgId) return out;
+    const org = subjectToken(orgId);
+    const keyOf = (d: string) => `${org}.${subjectToken(d)}`;
+    const devices = [...new Set(sensors.map((s) => s.deviceId))];
+    const fresh = devices.map(keyOf).filter((k) => !wanted.has(k));
+    if (fresh.length && wanted.size + fresh.length <= MAX_WATCHED) {
+      await readDirect(await kvBucket("LAST"), fresh);
+      for (const k of fresh) wanted.add(k);
+      scheduleRewatch();
+    }
+    const asked = new Set(sensors.map((s) => s.sensorId.toLowerCase()));
+    const typeSet = new Set(types);
+    for (const d of devices) {
+      const state = mirror.get(keyOf(d));
+      if (!state) continue;
+      for (const [id, m] of sensorsFromState(state, typeSet)) {
+        if (!asked.has(id)) continue;
+        const recent = new Map([...m].filter(([, x]) => now.getTime() - x.t <= windowMs));
+        if (recent.size) out.set(id, recent);
+      }
+    }
+  } catch (err) {
+    console.warn("[live] NATS LAST unavailable:", (err as Error).message);
+  }
+  return out;
 }
 
 // When each device last reported through NATS (its LAST entry's time), for the SRE app (D56).

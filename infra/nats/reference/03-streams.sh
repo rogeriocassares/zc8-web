@@ -84,6 +84,19 @@ if nats consumer info LNS lns >/dev/null 2>&1; then echo "consumer LNS/lns exist
 else nats consumer add LNS lns --pull --filter 'lns.*.*.up.>' --ack explicit --deliver all \
   --max-deliver=-1 --wait 30s --max-pending 1000 --replay instant --defaults >/dev/null && echo "consumer LNS/lns created"; fi
 
+# kron.{device} — Kron KS-3000 Wi-Fi meters' readings, published by the meter itself over NATS's MQTT
+# listener (DECISIONS.md D109: MQTT topic kron/{device}, login zm1_ token). Stored so nothing is lost while
+# services/input/lns restarts; its durable consumer "kron" wraps each into an ingest envelope.
+stream KRON \
+  --subjects 'kron.*' \
+  --storage file --replicas "$R" --retention limits --discard old \
+  --max-age 48h --max-bytes 64MiB --max-msg-size 64KiB \
+  --dupe-window 2m \
+  --defaults
+if nats consumer info KRON kron >/dev/null 2>&1; then echo "consumer KRON/kron exists, skipping"
+else nats consumer add KRON kron --pull --filter 'kron.*' --ack explicit --deliver all \
+  --max-deliver=-1 --wait 30s --max-pending 1000 --replay instant --defaults >/dev/null && echo "consumer KRON/kron created"; fi
+
 # LAST: key {org}.{device} -> last values (gauges, first paint).
 kv LAST --replicas "$R" --storage memory --history 1 --max-bucket-size 128MiB
 

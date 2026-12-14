@@ -54,15 +54,23 @@ type DeviceProfile struct {
 	DeviceClass   string
 	ModelClass    string
 	SensorClasses map[string]string
-	// Modbus channels (UC100/UC300 behind an RS-485 bus): channel number -> the registry sensor wired to it
-	// (public.device_buses + public.modbus_channels). Decoders can't name a channel; the parser resolves it here.
-	ModbusChannels map[int]ChannelSensor
+	// Modbus channels (UC100/UC300 behind an RS-485 bus): channel number + value offset -> the registry sensor wired
+	// to it (public.device_buses + public.modbus_channels). Decoders can't name a channel; the parser resolves it here.
+	ModbusChannels map[ChannelKey]ChannelSensor
 }
 
-// ChannelSensor: what one Modbus channel of a device is.
+// ChannelKey: one value of a Modbus channel. Offset is 0 except for a channel read with quantity 2 (its second value).
+type ChannelKey struct{ Channel, Offset int }
+
+// ChannelSensor: what one Modbus channel value of a device is, and how its raw value becomes the sensor type's unit
+// (a meter profile's register, apps/api src/modbus/profiles): value x Scale (0 = 1) x 10^(channel ExpChannel's value,
+// a Schneider PM800 scale register read on the same uplink), then Transform ("pf4q": Schneider's 4-quadrant power factor).
 type ChannelSensor struct {
-	SensorType string `json:"t"`
-	SensorID   string `json:"id"`
+	SensorType string  `json:"t"`
+	SensorID   string  `json:"id"`
+	Scale      float64 `json:"k,omitempty"`
+	ExpChannel int     `json:"e,omitempty"`
+	Transform  string  `json:"x,omitempty"`
 }
 
 // DefaultDataClass is a reading's class when neither the device nor its model says otherwise.
@@ -152,6 +160,15 @@ type Directory struct {
 	lnsConns    cache[DeviceSecret]
 	videoGws    cache[DeviceSecret]
 	aircraft    cache[Aircraft]
+	meters      cache[MeterLogin]
+}
+
+// MeterLogin: a meter that logs into NATS's MQTT listener itself (a Kron KS-3000 Wi-Fi, D109) -- its device secret
+// (device_credentials, the zm1_ token), its model (which bridge reads it) and serial number (its command topic).
+type MeterLogin struct {
+	DeviceSecret
+	Model  string
+	Serial string
 }
 
 // Aircraft: a DJI aircraft's controller login (drones.aircraft, D54): its org, the controller's
@@ -208,7 +225,8 @@ func (d *Directory) DeviceProfile(device string) (DeviceProfile, bool, error) {
 			       coalesce(d.data_class, ''), coalesce(m.data_class, ''),
 			       coalesce((select jsonb_object_agg(s.sensor_type, s.data_class) from public.device_model_sensors s
 			                 where s.device_model_id = m.id and s.data_class is not null), '{}'::jsonb),
-			       coalesce((select jsonb_object_agg(mc.modbus_channel::text, jsonb_build_object('t', se.sensor_type, 'id', se.id::text))
+			       coalesce((select jsonb_object_agg(mc.modbus_channel::text || ':' || mc.register_offset::text,
+			                   jsonb_strip_nulls(jsonb_build_object('t', se.sensor_type, 'id', se.id::text, 'k', mc.scale, 'e', mc.exponent_channel, 'x', mc.transform)))
 			                 from public.device_buses b
 			                 join public.modbus_channels mc on mc.device_bus_id = b.id
 			                 join public.sensors se on se.id = mc.sensor_id
@@ -220,10 +238,13 @@ func (d *Directory) DeviceProfile(device string) (DeviceProfile, bool, error) {
 			return DeviceProfile{}, false, nil
 		}
 		if len(channels) > 0 {
-			p.ModbusChannels = make(map[int]ChannelSensor, len(channels))
+			p.ModbusChannels = make(map[ChannelKey]ChannelSensor, len(channels))
 			for k, v := range channels {
-				if n, e := strconv.Atoi(k); e == nil {
-					p.ModbusChannels[n] = v
+				ch, off, _ := strings.Cut(k, ":")
+				n, e1 := strconv.Atoi(ch)
+				o, e2 := strconv.Atoi(off)
+				if e1 == nil && e2 == nil {
+					p.ModbusChannels[ChannelKey{n, o}] = v
 				}
 			}
 		}
@@ -250,6 +271,27 @@ func (d *Directory) DeviceSecret(device string) (DeviceSecret, bool, error) {
 			return DeviceSecret{}, false, nil
 		}
 		return s, err == nil, err
+	})
+}
+
+// MeterLogin: DeviceSecret plus the device's model and serial number, for zm1_ logins (D109).
+func (d *Directory) MeterLogin(device string) (MeterLogin, bool, error) {
+	if !validToken(device) {
+		return MeterLogin{}, false, nil
+	}
+	return d.meters.get(device, func() (MeterLogin, bool, error) {
+		ctx, cancel := queryCtx()
+		defer cancel()
+		var m MeterLogin
+		err := d.pool.QueryRow(ctx, `
+			select replace(d.organization_id::text, '-', ''), (d.allow and c.active), c.secret_sha256, d.device_model, coalesce(d.serial_number, '')
+			from public.devices d
+			join public.device_credentials c on c.device_id = d.id
+			where d.id = $1::uuid`, device).Scan(&m.Org, &m.Active, &m.SecretSHA256, &m.Model, &m.Serial)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return MeterLogin{}, false, nil
+		}
+		return m, err == nil, err
 	})
 }
 

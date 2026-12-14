@@ -29,8 +29,8 @@ if (!p) {
   [p] = await db.insert(projects).values({ id, organizationId: org.id, slug: "agro", displayName: { en: "Agro", pt: "Agro" } }).returning();
   console.log(`created team ${orgSlug}/agro (no members)`);
 }
-await db.insert(orgApps).values({ organizationId: org.id, appSlug: "irrigation" }).onConflictDoNothing();
-await db.insert(teamApps).values({ teamId: p!.id, appSlug: "irrigation", label: "Irrigação", role: "manager", scope: { kind: "owned" } }).onConflictDoNothing();
+await db.insert(orgApps).values({ organizationId: org.id, appSlug: "agro" }).onConflictDoNothing();
+await db.insert(teamApps).values({ teamId: p!.id, appSlug: "agro", label: "Agro", role: "manager", scope: { kind: "owned" } }).onConflictDoNothing();
 console.log("irrigation installed; agro manages its own sites");
 
 const NAME = "Soccer field";

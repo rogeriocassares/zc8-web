@@ -87,6 +87,7 @@ func main() {
 		roles[internal.RoleDJI] = kp   // DJI Pilot 2 controllers (D54)
 		roles[internal.RoleZctv] = kp  // video gateway agents (D74)
 		roles[internal.RoleSite] = kp  // managed sites' zc-agent (D84)
+		roles[internal.RoleMeter] = kp // meters on NATS MQTT themselves: KS-3000 Wi-Fi (D109)
 	}
 
 	appAccount := string(bytesTrimSpace(mustReadFile(mustEnv("APP_ACCOUNT"))))
@@ -240,7 +241,7 @@ func handle(
 			"iss": mustPub(roleKP), "sub": req.UserNkey, "aud": appAccount, "name": identity.Name,
 			"nats": map[string]any{"type": "user", "version": 2, "issuer_account": appAccount, "tags": identity.Tags},
 		}
-		if identity.Role == internal.RoleService || identity.Role == internal.RoleKiosk || identity.Role == internal.RoleLNS || identity.Role == internal.RoleDJI || identity.Role == internal.RoleZctv || identity.Role == internal.RoleSite {
+		if identity.Role == internal.RoleService || identity.Role == internal.RoleKiosk || identity.Role == internal.RoleLNS || identity.Role == internal.RoleDJI || identity.Role == internal.RoleZctv || identity.Role == internal.RoleSite || identity.Role == internal.RoleMeter {
 			natsClaims := userClaims["nats"].(map[string]any)
 			natsClaims["pub"] = map[string]any{"allow": identity.Pub}
 			natsClaims["sub"] = map[string]any{"allow": identity.Sub}
@@ -252,7 +253,7 @@ func handle(
 				natsClaims["subs"] = 10
 				natsClaims["payload"] = 1 << 20 // screenshots
 			}
-			if identity.Role == internal.RoleZctv || identity.Role == internal.RoleSite {
+			if identity.Role == internal.RoleZctv || identity.Role == internal.RoleSite || identity.Role == internal.RoleMeter {
 				natsClaims["subs"] = 10
 			}
 		}

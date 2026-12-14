@@ -2,7 +2,7 @@
 // (zctv-agent next to MediaMTX), kiosk players (kiozc-agent), lab PCs (pc-agent). Not devices: a device
 // produces data about the world (it lives in Devices); an agent does work for the platform and may bring
 // devices in (a TV agent reads cameras). One list for Administration > Agents; each kind is still managed
-// where it belongs (TV agents on that page, players in Kiosk, PCs in Smart Buildings).
+// where it belongs (TV agents on that page, players in Kiosk, PCs in Places).
 //
 //   GET /api/orgs/:org/agents   org owners/admins: every agent, its state, version and last contact
 import { Elysia, t } from "elysia";

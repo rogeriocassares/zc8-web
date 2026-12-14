@@ -54,7 +54,7 @@ Every app reads stored history inside the API (never an HTTP self-call):
 
 | Reader | Used by |
 | --- | --- |
-| `src/data/series.ts` (`querySeries`), `src/data/aggregates.ts` (`queryBuckets`) | Charts, Live, Devices › Query, Alerts' query rules, Reports, Energy/Water, Smart Buildings |
+| `src/data/series.ts` (`querySeries`), `src/data/aggregates.ts` (`queryBuckets`) | Charts, Live, Data analysis › Builder, Alerts' query rules, Reports, Energy/Water, Places |
 | `src/routes/timeseries.ts` | The timeseries API and exports (CSV, JSON, Parquet) |
 | `src/routes/api-v1.ts` | Organization API keys (`/api/v1`: latest, history buckets) |
 | `src/rollups/job.ts` | Daily rollups into PostgreSQL `rollups.device_days` (D46): closed days are never re-read from InfluxDB |

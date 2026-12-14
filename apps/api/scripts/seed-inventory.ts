@@ -1,4 +1,4 @@
-// Warehouse app (DECISIONS.md D39): installs it for an org, puts it on teams, sets the org's
+// Inventory app (DECISIONS.md D39, renamed D81): installs it for an org, puts it on teams, sets the org's
 // numbering, and with --demo adds a small storeroom tree and a few items (one linked to a real device).
 //
 //   bun scripts/seed-inventory.ts [--org demo] [--prefix DEMO-] [--teams iot,racing,dmv] [--demo]
@@ -36,7 +36,7 @@ if (process.argv.includes("--demo")) {
     console.log("demo: org already has items -- skipped");
     process.exit(0);
   }
-  // D93: places come from Smart Buildings' tree (registerPlace); Inventory keeps only storage inside them
+  // D93: places come from Places' tree (registerPlace); Inventory keeps only storage inside them
   const place = (kind: "site" | "building" | "room", name: string, parentId: string | null, teamId: string | null = null) =>
     registerPlace(db, { orgId: org.id, kind, name, parentId, teamId });
   const store = async (name: string, kind: "cabinet" | "shelf" | "bin" | "other", placeId: string, code: string | null, teamId: string | null = null) =>

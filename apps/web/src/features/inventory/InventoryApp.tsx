@@ -4,7 +4,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { Plus, Printer, ScanLine, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ITEM_STATUSES, itemsQuery, locationPath, lookup, overviewQuery, type Item, type ItemFilter } from "@/lib/inventory";
-import { fmtDate, t } from "@/i18n";
+import { fmtDate, fmtMoney, t } from "@/i18n";
+import { CostsTab } from "./Costs";
+import { DocumentsTab } from "./Documents";
 import { ItemForm, input } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
 import { ReceiveDevice } from "./ReceiveDevice";
@@ -15,10 +17,10 @@ import { Scanner } from "./Scanner";
 import { StatusBadge } from "./StatusBadge";
 import { STATUS_TONE, cameraScanSupported } from "./ui";
 
-export type InventoryTab = "items" | "equipment" | "locations" | "settings";
+export type InventoryTab = "items" | "equipment" | "locations" | "costs" | "documents" | "settings";
 
-// Warehouse (DECISIONS.md D39): items with search/scan, status filters, item detail with actions and
-// history, labels, the storeroom tree and the org's numbering.
+// Inventory (DECISIONS.md D39, renamed D81): items with search/scan, status filters, item detail with actions and
+// history, labels, storage, costs and documents (D98) and the org's numbering.
 export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string; orgName: string; team?: string; tab: InventoryTab; itemId?: string }) {
   const navigate = useNavigate();
   const ov = useQuery(overviewQuery(org, team));
@@ -92,7 +94,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
           <p className="text-sm text-muted-foreground">{sliceName ? t("inventory.sliceOf", { team: sliceName }) : t("inventory.lead")}</p>
         </div>
         <nav className="flex rounded-lg border bg-card p-0.5 text-sm" aria-label={t("apps.inventory")}>
-          {(["items", "equipment", "locations", ...(o.orgAdmin ? (["settings"] as const) : [])] as InventoryTab[]).map((k) => (
+          {(["items", "equipment", "locations", "costs", "documents", ...(o.orgAdmin ? (["settings"] as const) : [])] as InventoryTab[]).map((k) => (
             <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setSearch({ tab: k })} className="rounded-md px-3 py-1.5 font-medium text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground">
               {t(`inventory.tabs.${k}`)}
             </button>
@@ -103,6 +105,8 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
       {tab === "equipment" && <EquipmentTab org={org} ov={o} />}
       {tab === "locations" && <Locations org={org} ov={o} />}
       {tab === "settings" && o.orgAdmin && <Settings org={org} ov={o} />}
+      {tab === "costs" && <CostsTab org={org} ov={o} team={team} onOpenItem={(id) => openItem(id)} />}
+      {tab === "documents" && <DocumentsTab org={org} canUpload={o.orgAdmin || o.editTeams.length > 0} onOpenItem={(id) => openItem(id)} />}
 
       {tab === "items" && (
         <>
@@ -186,6 +190,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                     <th className="px-3 py-2 font-medium">{t("inventory.f.name")}</th>
                     <th className="hidden px-3 py-2 font-medium md:table-cell">{t("inventory.f.team")}</th>
                     <th className="hidden px-3 py-2 font-medium lg:table-cell">{t("inventory.f.location")}</th>
+                    <th className="hidden px-3 py-2 text-right font-medium xl:table-cell">{t("inventory.f.value")}</th>
                     <th className="px-3 py-2 font-medium">{t("inventory.f.status")}</th>
                   </tr>
                 </thead>
@@ -220,6 +225,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                           {locationPath(locs, it.locationId) || "—"}
                         </div>
                       </td>
+                      <td className="hidden px-3 py-2 text-right whitespace-nowrap tabular-nums xl:table-cell">{it.value === null ? <span className="text-muted-foreground">—</span> : fmtMoney(it.value, o.settings.currency)}</td>
                       <td className="px-3 py-2">
                         <StatusBadge status={it.status} overdue={it.overdue} />
                         {(it.holder || it.assetName) && (

@@ -9,8 +9,8 @@ export const Route = createFileRoute("/pair/$code")({
   beforeLoad: async ({ context, location, params }) => {
     const me = await context.queryClient.ensureQueryData(meContextQuery);
     if (!me) throw redirect({ to: "/login", search: { redirect: location.href } });
-    const orgs = me.orgs.filter((o) => o.apps.includes("kiosk"));
-    if (orgs.length === 1) throw redirect({ to: "/$org/kiosk", params: { org: orgs[0]!.slug }, search: { pair: params.code } });
+    const orgs = me.orgs.filter((o) => o.apps.includes("kiosks"));
+    if (orgs.length === 1) throw redirect({ to: "/$org/kiosks", params: { org: orgs[0]!.slug }, search: { pair: params.code } });
     return { orgs };
   },
   component: function PairRoute() {
@@ -28,7 +28,7 @@ export const Route = createFileRoute("/pair/$code")({
             <ul className="space-y-2">
               {orgs.map((o) => (
                 <li key={o.slug}>
-                  <Link to="/$org/kiosk" params={{ org: o.slug }} search={{ pair: code }} className="block rounded-lg border px-4 py-3 hover:bg-muted">
+                  <Link to="/$org/kiosks" params={{ org: o.slug }} search={{ pair: code }} className="block rounded-lg border px-4 py-3 hover:bg-muted">
                     {o.name}
                   </Link>
                 </li>

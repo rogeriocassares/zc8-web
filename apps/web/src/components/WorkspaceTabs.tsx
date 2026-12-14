@@ -5,7 +5,7 @@ import { WORKSPACES, type WorkspaceKey } from "@/lib/apps";
 import { cn } from "@/lib/utils";
 
 // One app in the menus, several entitlements underneath (DECISIONS.md D59): the tab bar on top of each
-// member page of a workspace (Alerts & Reports, Smart Buildings + Facilities). Each tab is still its
+// member page of a workspace (Alerts & Reports, Places + Facilities). Each tab is still its
 // own app for access -- a tab shows only when the user may open it; with one tab, no bar at all.
 // Deep links (alert e-mails, map pins, notifications) keep their own URLs.
 export function WorkspaceTabs({ org, workspace, current }: { org: string; workspace: WorkspaceKey; current: string }) {

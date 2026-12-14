@@ -54,7 +54,7 @@ Todo app lê o histórico dentro da API (nunca uma chamada HTTP para si mesma):
 
 | Leitor | Usado por |
 | --- | --- |
-| `src/data/series.ts` (`querySeries`), `src/data/aggregates.ts` (`queryBuckets`) | Gráficos, Ao vivo, Dispositivos › Consulta, regras de consulta dos Alertas, Relatórios, Energia/Água, Prédios Inteligentes |
+| `src/data/series.ts` (`querySeries`), `src/data/aggregates.ts` (`queryBuckets`) | Gráficos, Ao vivo, Análise de dados › Construtor, regras de consulta dos Alertas, Relatórios, Energia/Água, Locais |
 | `src/routes/timeseries.ts` | A API de séries temporais e as exportações (CSV, JSON, Parquet) |
 | `src/routes/api-v1.ts` | Chaves de API da organização (`/api/v1`: último valor, histórico em intervalos) |
 | `src/rollups/job.ts` | Totais diários no PostgreSQL `rollups.device_days` (D46): dias fechados nunca são relidos do InfluxDB |

@@ -85,7 +85,7 @@ writer's last commit (checked once a minute), and a day the lake can't serve is 
 - `queryBuckets` (aggregates) and the raw timeseries reads send whole days before `now - lake.influxDays` to the lake.
 - The answers keep the same columns, filters and results. This was checked against InfluxDB on the same range: same buckets, same points.
 
-**Exports** (Devices › Query's CSV, JSON and Parquet downloads, `GET /api/timeseries/v0.4/.../export`) follow the same rule. Each day before the window is written by DuckDB from the lake, with exactly the InfluxDB table's columns and order, so a download spanning both stays aligned. Checked: same rows as InfluxDB for the same device and day. Query's **Open in Data analysis** opens the same selection as SQL.
+**Exports** (Data analysis › Builder's CSV, JSON and Parquet downloads, `GET /api/timeseries/v0.4/.../export`) follow the same rule. Each day before the window is written by DuckDB from the lake, with exactly the InfluxDB table's columns and order, so a download spanning both stays aligned. Checked: same rows as InfluxDB for the same device and day. Query's **Open in Data analysis** opens the same selection as SQL.
 
 **Host development:** an API run by `pnpm dev` on the host reaches the lake on localhost. `apps/api/.env` sets `LAKE_CATALOG_URL=http://localhost:8182/catalog` and `LAKE_S3_ENDPOINT=localhost:3900` (Garage publishes 3900 on 127.0.0.1); these override the settings (environment first), and the API container sets the service names instead. Start the stack with `DEV_PROFILES="lake" pnpm dev`.
 

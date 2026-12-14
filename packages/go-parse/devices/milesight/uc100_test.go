@@ -1,8 +1,12 @@
 package milesight
 
 import (
+	"encoding/hex"
+	"math"
 	"testing"
 	"time"
+
+	"github.com/zc8-io/zc8/packages/go-parse/record"
 )
 
 func TestDecodeUC100_ModbusTypes(t *testing.T) {
@@ -80,4 +84,34 @@ func TestDecodeUC100_ModbusReadError_NoRecord(t *testing.T) {
 	if len(records) != 0 {
 		t.Errorf("expected no records for a read-error entry, got %+v", records)
 	}
+}
+
+// A real UC100 v2 uplink (fPort 132) from a Kron Mult-K Série 2 whose channels are read with quantity 2: every
+// channel arrives twice, offset 0 = the configured register, offset 1 = the next float. Channel 6 (EA+, register
+// 200) offset 1 is the same value as channel 7 (ER+, register 202) offset 0 -- what proves the offset's meaning.
+func TestDecodeUC100_V2QuantityTwoKeepsBothOffsets(t *testing.T) {
+	payload, _ := hex.DecodeString("f97300820000f9730107ab656143f9730127f7416143f9730207849ef242f973022700000000f973030735463847f9730327257d6946f9730407cb3f7f3ff9730427d0ef7c3ff973050766eb084af9730527ca409647f9730607ca409647f9730627c3686ac0f97307071cf862c5f9730727d31f13c5f9730807f7e96f42f973082776ea6f42")
+	recs := DecodeUC100(payload, "dev", "chirpstackv4", time.Unix(0, 0))
+	if len(recs) != 17 {
+		t.Fatalf("records = %d, want 17 (channel 1 once, channels 2-9 twice)", len(recs))
+	}
+	type key struct{ ch, off int }
+	got := map[key]record.SensorDataRecord{}
+	for _, r := range recs {
+		got[key{r.ModbusChannel, r.ModbusOffset}] = r
+	}
+	if r := got[key{1, 0}]; r.ValueInt == nil || *r.ValueInt != 0 {
+		t.Fatalf("channel 1 (error code, int16) = %+v", r)
+	}
+	near := func(k key, want float64) {
+		r := got[k]
+		if r.ValueFloat == nil || math.Abs(*r.ValueFloat-want) > 0.01 {
+			t.Fatalf("channel %d offset %d = %+v, want %v", k.ch, k.off, r.ValueFloat, want)
+		}
+	}
+	near(key{2, 0}, 225.397) // U0
+	near(key{6, 0}, 2243289.5)
+	near(key{6, 1}, 76929.578) // register 202 ...
+	near(key{7, 0}, 76929.578) // ... = channel 7
+	near(key{9, 0}, 59.978)
 }
