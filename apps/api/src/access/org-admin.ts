@@ -32,6 +32,26 @@ export async function requireOrgAdmin(request: Request, set: Set, orgSlug: strin
 }
 
 
+// D118: the plan and usage pages -- owners, admins, the billing manager ("billing"), platform admins.
+export async function requireOrgBilling(request: Request, set: Set, orgSlug: string) {
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session) {
+    set.status = 401;
+    return { error: "sign in required" } as const;
+  }
+  const [org] = await db.select().from(organization).where(eq(organization.slug, orgSlug.toLowerCase()));
+  const isPlatformAdmin = (session.user as { role?: string }).role === "admin";
+  if (org) {
+    const [m] = await db.select({ role: member.role }).from(member).where(and(eq(member.organizationId, org.id), eq(member.userId, session.user.id)));
+    if (isPlatformAdmin || m?.role === "owner" || m?.role === "admin" || m?.role === "billing") {
+      await bindTenant(org.id);
+      return { org, userId: session.user.id, isPlatformAdmin, role: isPlatformAdmin ? "admin" : m!.role } as const;
+    }
+  }
+  set.status = 404;
+  return { error: "not found" } as const;
+}
+
 // Any member of the org (any role), or a platform admin -- for org-wide features every team uses
 // (e.g. the OpenProject mirror, D63). Same 404 posture; binds the tenant like requireOrgAdmin.
 export async function requireOrgMember(request: Request, set: Set, orgSlug: string) {

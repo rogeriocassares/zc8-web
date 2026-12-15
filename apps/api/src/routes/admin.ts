@@ -23,7 +23,7 @@ import { orgApps, projects, teamApps } from "../db/projects/schema";
 import { assets, deviceGroups, devices } from "../db/schema";
 import { players } from "../db/kiosk/schema";
 import { getOrgLimits } from "../billing/limits";
-import { requireOrgAdmin } from "../access/org-admin";
+import { requireOrgAdmin, requireOrgBilling } from "../access/org-admin";
 import { invalidateContext } from "../access/guard";
 import { oneOf } from "../lib/one-of";
 
@@ -39,7 +39,8 @@ export const adminRoutes = new Elysia()
   .get(
     "/api/orgs/:org/admin",
     async ({ request, set, params }) => {
-      const ctx = await requireOrgAdmin(request, set, params.org);
+      // D118: the billing manager opens the console too, for the plan and usage only (no people, teams or apps)
+      const ctx = await requireOrgBilling(request, set, params.org);
       if ("error" in ctx) return ctx;
       const orgId = ctx.org.id;
 
@@ -77,7 +78,7 @@ export const adminRoutes = new Elysia()
       const installedSet = new Set(installed.map((r) => r.appSlug));
       const teamSlugById = new Map(teamRows.map((t) => [t.id, t.slug]));
 
-      return {
+      const full = {
         org: { id: orgId, slug: ctx.org.slug, name: ctx.org.name },
         isPlatformAdmin: ctx.isPlatformAdmin,
         plan: limits,
@@ -114,7 +115,9 @@ export const adminRoutes = new Elysia()
           teams: teamMemberRows.filter((tm) => tm.userId === m.userId).map((tm) => teamSlugById.get(tm.teamId) ?? ""),
         })),
         invitations: invites.map((i) => ({ ...i, team: i.teamId ? (teamSlugById.get(i.teamId) ?? null) : null })),
+        viewerRole: ctx.role,
       };
+      return ctx.role === "billing" ? { ...full, apps: [], teams: [], members: [], invitations: [] } : full;
     },
     { params: t.Object({ org: t.String() }), detail: { summary: "Org admin overview", tags: ["admin"] } },
   )

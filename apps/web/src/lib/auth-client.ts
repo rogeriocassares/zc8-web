@@ -1,11 +1,17 @@
 import { createAuthClient } from "better-auth/react";
 import { organizationClient } from "better-auth/client/plugins";
+import { createAccessControl } from "better-auth/plugins/access";
+import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
 import { API_URL } from "@/lib/host";
 import { writeHappened } from "@/lib/query-client";
 
 // Real Better Auth client (apps/api/src/lib/auth.ts is the server side) -- credentials:
 // "include" so the session cookie round-trips cross-origin in dev (API on :3333, web on
 // :3000); apps/api's cors() config (src/index.ts) is the matching server-side half.
+
+// D118: the same org roles as the server (apps/api/src/lib/auth.ts): Better Auth's three plus "billing" and "viewer".
+const ac = createAccessControl(defaultStatements);
+const roles = { owner: ac.newRole(ownerAc.statements), admin: ac.newRole(adminAc.statements), member: ac.newRole(memberAc.statements), billing: ac.newRole({}), viewer: ac.newRole({}) };
 
 export const authClient = createAuthClient({
   baseURL: API_URL,
@@ -16,7 +22,7 @@ export const authClient = createAuthClient({
       if ((ctx.request.method ?? "GET").toUpperCase() !== "GET") writeHappened();
     },
   },
-  plugins: [organizationClient({ teams: { enabled: true } })],
+  plugins: [organizationClient({ teams: { enabled: true }, ac, roles })],
 });
 
 export const { useSession, signIn, signOut } = authClient;

@@ -15,7 +15,8 @@ async function me({ context, location }: Args) {
 export async function requireOrgAdmin(args: Args) {
   const ctx = await me(args);
   const role = ctx.orgs.find((o) => o.slug === args.params?.org)?.role;
-  if (ctx.user.platformRole !== "admin" && role !== "owner" && role !== "admin") throw notFound();
+  // D118: the billing manager opens the console too (the API serves it the plan and usage only)
+  if (ctx.user.platformRole !== "admin" && role !== "owner" && role !== "admin" && role !== "billing") throw notFound();
   return ctx;
 }
 

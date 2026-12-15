@@ -80,11 +80,13 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
       const openToOrg = new Set(installedRows.filter((r) => r.organizationId === m.orgId && (r.config as { audience?: string } | null)?.audience === "org").map((r) => r.appSlug));
       if (openWeblab.has(m.orgId)) openToOrg.add("weblab");
 
-      const apps = orgScoped.filter((a) => isAdmin || usedByMyTeams.has(a) || openToOrg.has(a));
+      // D118: "viewer" (read-only) opens every installed app; "billing" (plan and invoices) none
+      const apps = m.role === "billing" ? [] : orgScoped.filter((a) => isAdmin || m.role === "viewer" || usedByMyTeams.has(a) || openToOrg.has(a));
       // Main-view role per app (D43): the best org-wide grant among my teams, else viewer.
       const roles: Partial<Record<AppSlug, EffectiveRole>> = {};
       for (const a of apps) {
         if (isAdmin) roles[a] = "admin";
+        else if (m.role === "viewer") roles[a] = "viewer";
         else {
           const best = moduleRows
             .filter((r) => r.appSlug === a && myTeams.has(r.teamId) && parseGrantScope(r.scope).kind === "org")

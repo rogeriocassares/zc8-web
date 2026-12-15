@@ -304,7 +304,9 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
 - D116: LoRaWAN downlink port = the device's own (`lns.devices.downlink_f_port`, Commands panel) else the model's; D117: the sensor map's loader watch + 10 s watchdog (3D → 2D, 2D → retry).
 - D118-D121 (accounts, links, deployments, NATS between platforms): plans `sso`/`max_per_owner`, Education plan; enterprise accounts
   (`src/routes/enterprise.ts`, owner-only `access.enterprise_*`); Entra group mapping (`src/login/groups.ts`, every SSO login); domain claim
-  (`src/login/claim.ts`, Better Auth `session.create.before`). Next: organization links (D119), `auth.signup` + licensed mode, personal workspaces, site sign-in.
+  (`src/login/claim.ts`, Better Auth `session.create.before`). Built: organization links within one install (`src/links/links.ts`, `src/routes/links.ts`; routes without `:org` read header `X-Zc8-Org`),
+  `auth.signup` + `deployment.licensed` (`src/login/signup.ts`, `src/settings/deployment.ts`), personal workspaces (`src/login/workspace.ts`),
+  org roles `billing` / `viewer` (`requireOrgBilling`; viewers read-only in `resolveAccess`). Next: site sign-in through the central platform.
 - D107/D108: lab PCs = Inventory equipment type `computer` (trigger keeps `buildings.computers` in step; software/token: room managers or
   equipment editors). Supply tree: `assets.utility`, `point_supply` (fed_by, dated), `point_serves`; `src/routes/supply.ts` (tree, balance,
   live); Energy/Water › Supply; the map's flow lines are generated from it (`flows.ts` `supplyDesign`).

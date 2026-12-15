@@ -96,6 +96,13 @@ export const PLATFORM_SETTINGS: SettingDef[] = [
   // grants nothing (like /signup, D16). Both set = the button shows; an org's own SSO stays its own (D61).
   { key: "auth.googleClientId", group: "auth", kind: "text", env: ["GOOGLE_CLIENT_ID"], restart: true },
   { key: "auth.googleClientSecret", group: "auth", kind: "secret", env: ["GOOGLE_CLIENT_SECRET"], restart: true },
+  // D120: who may create an account (open | domains | closed; empty = open, or closed in licensed mode) and the listed
+  // domains for "domains"; licensed = an on-premises install: every feature on, no checkout, no plan limits.
+  { key: "auth.signup", group: "auth", kind: "text", env: ["ZC8_SIGNUP"] },
+  { key: "auth.signupDomains", group: "auth", kind: "multiline", env: ["ZC8_SIGNUP_DOMAINS"] },
+  // D118: a personal free workspace for every new account (false = none; never in licensed mode)
+  { key: "auth.personalWorkspaces", group: "auth", kind: "text", default: "true" },
+  { key: "deployment.licensed", group: "general", kind: "text", env: ["ZC8_LICENSED"] },
   // First-run code for /setup (src/routes/setup.ts): exists only until the first platform admin.
   { key: "setup.code", group: "auth", kind: "secret", internal: true },
 ];

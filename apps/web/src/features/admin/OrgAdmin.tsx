@@ -41,14 +41,17 @@ const TABS = {
 } as const;
 type Tab = keyof typeof TABS;
 
-const ORG_ROLES = ["member", "admin", "owner"] as const;
-const ROLE_LABEL: Record<string, string> = { member: t("roles.member"), admin: t("roles.admin"), owner: t("roles.owner"), lead: t("roles.lead") };
+// D118: "viewer" = every installed app, read-only (an auditor); "billing" = plan, usage and invoices only
+const ORG_ROLES = ["member", "viewer", "billing", "admin", "owner"] as const;
+const ROLE_LABEL: Record<string, string> = { member: t("roles.member"), viewer: t("roles.viewer"), billing: t("roles.billing"), admin: t("roles.admin"), owner: t("roles.owner"), lead: t("roles.lead") };
 
 
 export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string }) {
   const { data } = useSuspenseQuery(orgAdminQuery(org));
   const wanted = initialTab;
-  const [tab, setTab] = useState<Tab>(wanted && wanted in TABS ? (wanted as Tab) : "members");
+  // D118: a billing manager sees the plan and usage only
+  const billingOnly = (data as { viewerRole?: string }).viewerRole === "billing";
+  const [tab, setTab] = useState<Tab>(billingOnly ? "plan" : wanted && wanted in TABS ? (wanted as Tab) : "members");
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
@@ -76,7 +79,7 @@ export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string
       </p>
 
       <div className="mb-6 flex flex-wrap gap-1 border-b" role="tablist">
-        {(Object.keys(TABS) as Tab[]).filter((k) => k !== "sites" || data.plan.sites || data.isPlatformAdmin).map((k) => (
+        {(Object.keys(TABS) as Tab[]).filter((k) => (billingOnly ? k === "plan" : k !== "sites" || data.plan.sites || data.isPlatformAdmin)).map((k) => (
           <button
             key={k}
             type="button"

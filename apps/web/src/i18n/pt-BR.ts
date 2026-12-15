@@ -119,6 +119,8 @@ export const ptBR: Messages = {
     signOut: "Sair",
     signingIn: "Entrando…",
     providerRefused: "Esse acesso não foi concluído. Se o seu email pertence a uma organização que faz o acesso das suas pessoas, use \"Entrar com sua organização\" abaixo.",
+    signupClosed: "Nesta instalação as contas são criadas por convite. Peça a um administrador da sua organização para convidá-lo; se a sua organização faz o acesso das suas pessoas, use \"Entrar com sua organização\" na página de acesso.",
+    signupDomains: "Nesta instalação, as contas são criadas por convite ou para os domínios de email das suas organizações.",
     continueGoogle: "Continuar com o Google",
     signInFailed: "Não foi possível entrar",
     signUpFailed: "Não foi possível criar a conta",
@@ -506,6 +508,8 @@ export const ptBR: Messages = {
   },
   roles: {
     member: "Membro",
+    viewer: "Somente leitura",
+    billing: "Gestor de cobrança",
     admin: "Admin",
     owner: "Proprietário",
     lead: "Líder",

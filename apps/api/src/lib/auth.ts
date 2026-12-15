@@ -10,6 +10,8 @@
 // aware. `advanced.database.generateId: false` keeps using the library's own default ID
 // generator rather than overriding it; src/db/auth/schema.ts has no DB-side id default,
 // matching that choice.
+import { createAccessControl } from "better-auth/plugins/access";
+import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, organization } from "better-auth/plugins";
@@ -17,6 +19,8 @@ import { sso } from "@better-auth/sso";
 import { autoJoin } from "../login/policy";
 import { applyGroupMappings } from "../login/groups";
 import { enforceDomainClaim } from "../login/claim";
+import { enforceSignup } from "../login/signup";
+import { createPersonalWorkspace } from "../login/workspace";
 import { setting } from "../settings/store";
 import { ssoOrigins } from "../login/origins";
 import { and, eq } from "drizzle-orm";
@@ -34,6 +38,16 @@ import { appUrl, secureCookies, webUrl } from "./public-url";
 
 // null unless STRIPE_* keys are set.
 const stripePlugin = stripeBillingPlugin();
+
+// D118: the org roles -- Better Auth's three, plus "billing" and "viewer" with no Better Auth permissions of their own.
+const orgAc = createAccessControl(defaultStatements);
+const orgRoles = {
+  owner: orgAc.newRole(ownerAc.statements),
+  admin: orgAc.newRole(adminAc.statements),
+  member: orgAc.newRole(memberAc.statements),
+  billing: orgAc.newRole({}),
+  viewer: orgAc.newRole({}),
+};
 
 // D115: the platform's own Google OAuth client, when both settings are there.
 export function platformGoogle(): { clientId: string; clientSecret: string } | null {
@@ -74,6 +88,18 @@ export const auth = betterAuth({
   // D118 domain claim: an account of a domain an org claims (verified + SSO required) signs in only through that org's
   // provider -- checked where every sign-in ends (src/login/claim.ts).
   databaseHooks: {
+    // D120: auth.signup (open / domains / closed) -- src/login/signup.ts
+    user: {
+      create: {
+        before: async (u, ctx) => {
+          await enforceSignup(u.email, ctx?.path);
+        },
+        // D118: a personal workspace for every new account (src/login/workspace.ts); never fails the sign-up
+        after: async (u) => {
+          await createPersonalWorkspace(u).catch((e) => console.warn("[signup] personal workspace:", (e as Error).message));
+        },
+      },
+    },
     session: {
       create: {
         before: async (session, ctx) => {
@@ -117,6 +143,10 @@ export const auth = betterAuth({
     // it "superAdmin"). Distinct from an *org* admin, which is member.role "admin".
     admin({ defaultRole: "user", adminRoles: ["admin"] }),
     organization({
+      // D118: two more org roles -- "billing" (plan, usage, invoices; no apps) and "viewer" (every installed app, read-only).
+      // No Better Auth permissions of their own: zc8 decides what they do (src/access/apps.ts, guard.ts, org-admin.ts).
+      ac: orgAc,
+      roles: orgRoles,
       // Creating a tenant is platform policy, not a plan feature: platform admins only. Self-service
       // goes through an approved request (src/routes/org-requests.ts, DECISIONS.md D16), so it can't
       // be skipped by calling this plugin's create endpoint directly.

@@ -2,6 +2,7 @@
 // active/trialing subscription. No subscription = the "free" plan's limits; no "free" plan row
 // either = unlimited (-1), so a fresh database without billing seeds never locks anyone out.
 import { member } from "../db/auth/schema";
+import { licensed } from "../settings/deployment";
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { deviceGroups, devices } from "../db/schema";
 import { players } from "../db/kiosk/schema";
@@ -30,6 +31,7 @@ const UNLIMITED: PlanLimits = {
 // D118: how many orgs on this plan the person already owns -- Free and Education allow one (a personal workspace; one
 // org per institution). null = within the cap, else the refusal.
 export async function ownerCapReached(userId: string, planCode: string): Promise<string | null> {
+  if (licensed()) return null;
   const [plan] = await ownerDb.select().from(plans).where(eq(plans.code, planCode));
   if (!plan || plan.maxPerOwner < 0) return null;
   // ownerDb: the person's orgs across tenants (a deliberate cross-org read -- only counts, nothing returned).
@@ -48,6 +50,8 @@ export async function ownerCapReached(userId: string, planCode: string): Promise
 }
 
 export async function getOrgLimits(organizationId: string): Promise<PlanLimits> {
+  // D120: an on-premises install under licence -- every feature, no limits
+  if (licensed()) return { ...UNLIMITED, code: "licensed" };
   const [row] = await db
     .select({ plan: plans })
     .from(subscription)

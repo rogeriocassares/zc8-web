@@ -89,6 +89,11 @@ export async function resolveAccess(
   if (opts.legacyData && org.slug !== legacyDataOrg()) return { status: 404, error: "not found" };
 
   // D119: shared through an organization link -- viewers read, operators also command, editors act as a member; logged.
+  // D118: the org's read-only role ("viewer") reads every installed app and writes nothing
+  if (org.role === "viewer") {
+    const refused = linkWriteRefused("viewer", request.method, new URL(request.url).pathname);
+    if (refused) return { status: 403, error: refused };
+  }
   if (org.link) {
     const path = new URL(request.url).pathname;
     const refused = linkWriteRefused(org.link.role, request.method, path);

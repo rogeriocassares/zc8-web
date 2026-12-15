@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { getOrgLimits } from "../billing/limits";
+import { signupMode } from "../login/signup";
 import { member, organization, ssoProvider } from "../db/auth/schema";
 import { auth, platformGoogle } from "../lib/auth";
 import { appUrl } from "../lib/public-url";
@@ -162,6 +163,8 @@ export const adminLoginRoutes = new Elysia()
   // at Google -- not a secret.
   .get("/api/public/login", () => ({
     google: !!platformGoogle(),
+    // D120: who may create an account here (the sign-up page explains a closed one)
+    signup: signupMode(),
     googleRedirectUri: `${appUrl().replace(/\/$/, "")}/api/auth/callback/google`,
   }))
   // ------------------------------------------------------------------ public

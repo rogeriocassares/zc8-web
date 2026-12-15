@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { CornerLocaleToggle } from "@/components/locale-toggle";
 import { GoogleSignIn } from "@/components/google-sign-in";
+import { useQuery } from "@tanstack/react-query";
+import { loginOptionsQuery } from "@/lib/login-options";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
@@ -18,6 +20,7 @@ function SignupPage() {
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const signup = useQuery(loginOptionsQuery).data?.signup;
   const [sent, setSent] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -49,6 +52,9 @@ function SignupPage() {
       ) : (
         <form onSubmit={handleSubmit} className="flex w-full max-w-sm flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs">
           <h1 className="text-xl font-bold">{t("auth.createAccount")}</h1>
+          {/* D120: an installation may take accounts by invitation only (or for its listed domains) */}
+          {signup === "closed" && <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">{t("auth.signupClosed")}</p>}
+          {signup === "domains" && <p className="text-xs text-muted-foreground">{t("auth.signupDomains")}</p>}
           {/* D115: one click, no password or confirmation email -- Google already verified the address */}
           <GoogleSignIn onError={setError} />
           <label className="flex flex-col gap-1 text-sm">

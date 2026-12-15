@@ -7,13 +7,13 @@ import { Elysia, t } from "elysia";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../db/client";
 import { plans, subscription } from "../db/billing/schema";
-import { requireOrgAdmin } from "../access/org-admin";
+import { requireOrgBilling } from "../access/org-admin";
 import { stripeEnabled } from "../billing/providers/stripe";
 
 export const billingRoutes = new Elysia().get(
   "/api/orgs/:org/billing",
   async ({ request, set, params }) => {
-    const ctx = await requireOrgAdmin(request, set, params.org);
+    const ctx = await requireOrgBilling(request, set, params.org);
     if ("error" in ctx) return ctx;
     const [current] = await db
       .select({

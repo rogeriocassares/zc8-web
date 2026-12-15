@@ -118,6 +118,8 @@ export const en = {
     signOut: "Sign out",
     signingIn: "Signing in…",
     providerRefused: "That sign-in didn't go through. If your email belongs to an organization that signs its people in itself, use \"Sign in with your organization\" below.",
+    signupClosed: "On this installation accounts are created by invitation. Ask an administrator of your organization to invite you; if your organization signs its people in itself, use \"Sign in with your organization\" on the sign-in page.",
+    signupDomains: "On this installation, accounts are created by invitation or for its organizations' email domains.",
     continueGoogle: "Continue with Google",
     signInFailed: "Sign-in failed",
     signUpFailed: "Couldn't create the account",
@@ -505,6 +507,8 @@ export const en = {
   },
   roles: {
     member: "Member",
+    viewer: "Read-only",
+    billing: "Billing manager",
     admin: "Admin",
     owner: "Owner",
     lead: "Lead",
