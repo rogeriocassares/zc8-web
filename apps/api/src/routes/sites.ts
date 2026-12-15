@@ -14,6 +14,7 @@
 //     POST   /:id/updates                        approve a release for the site { version, now? }
 //     POST   /:id/updates/:uid/cancel            cancel one that hasn't started
 //     POST   /:id/commands                       queue a command { command, args? } (delivered when online)
+//     PUT    /:id/sign-in                        { publicUrl | null }: sign-in at the site through this platform (D120)
 //     DELETE /:id
 //   GET/POST /api/platform/sites/releases, POST /api/platform/sites/releases/:id/withdraw
 import { Elysia, t } from "elysia";
@@ -34,6 +35,8 @@ import { natsWsUrl } from "../lib/public-url";
 import { verifyNkeySignature } from "../sites/crypto";
 import { compareVersions, openEnvelope, releaseKeys, SITE_PROTOCOL, SITE_PROTOCOL_MIN } from "../sites/releases";
 import { approveUpdate, deliverCommands, hex, pushSiteConfig, SITE_OFFLINE_AFTER_S, siteEvent } from "../sites/agent";
+import { cleanSiteUrl, dropSiteClient, ensureSiteClient, setSiteClientEnabled, siteRedirectUri } from "../sites/sign-in";
+import { auth } from "../lib/auth";
 
 type Set = { status?: number | string };
 type Scope = { orgId: string | null; userId: string; platform: boolean };
@@ -79,6 +82,10 @@ function view(s: Site, orgSlug: string | undefined, latest: string | null) {
     canary: s.canary,
     apps: s.apps,
     configApplied: s.configApplied,
+    // D120: sign-in at the site through this platform
+    publicUrl: s.publicUrl,
+    signIn: !!s.oidcClientId && !!s.publicUrl,
+    redirectUri: s.publicUrl ? siteRedirectUri(s.publicUrl) : null,
     createdAt: s.createdAt,
   };
 }
@@ -209,7 +216,10 @@ function sitesRoutesFor(base: string, guard: (request: Request, set: Set, params
           patch.apps = [...new Set(body.apps)].sort();
         }
         await db.update(sites).set(patch).where(eq(sites.id, row.id));
-        if (body.enabled !== undefined && body.enabled !== row.enabled) await siteEvent(row, body.enabled ? "enabled" : "disabled", {}, s.userId);
+        if (body.enabled !== undefined && body.enabled !== row.enabled) {
+          await siteEvent(row, body.enabled ? "enabled" : "disabled", {}, s.userId);
+          await setSiteClientEnabled(row, body.enabled); // a disabled site's people can't sign in there through here
+        }
         const changed = Object.keys(body).filter((k) => k !== "enabled");
         if (changed.length) await siteEvent(row, "config", { changed }, s.userId);
         await pushSiteConfig(row.id);
@@ -359,9 +369,39 @@ function sitesRoutesFor(base: string, guard: (request: Request, set: Set, params
       if ("error" in s) return s;
       const row = await load(s, params.id);
       if (!row) return fail(set, 404, "not found");
+      await dropSiteClient(row);
       await db.delete(sites).where(eq(sites.id, row.id));
       return { ok: true };
-    });
+    })
+    // D120: the site's address -> its OIDC client here (public, PKCE, no consent); null turns sign-in through here off.
+    .put(
+      `${base}/:id/sign-in`,
+      async ({ request, set, params, body }) => {
+        const s = await guard(request, set, params as Record<string, string>);
+        if ("error" in s) return s;
+        const row = await load(s, params.id);
+        if (!row) return fail(set, 404, "not found");
+        if (row.kind === "peer") return fail(set, 400, "a peer platform signs its own people in");
+        if (!body.publicUrl) {
+          await dropSiteClient(row);
+          await db.update(sites).set({ oidcClientId: null, updatedAt: new Date() }).where(eq(sites.id, row.id));
+          await siteEvent(row, "sign_in", { on: false }, s.userId);
+          await pushSiteConfig(row.id);
+          return { ok: true, clientId: null };
+        }
+        const url = cleanSiteUrl(body.publicUrl);
+        if (!url) return fail(set, 400, "the site's address is an https origin, e.g. https://site.example.com (http only on a private network)");
+        try {
+          const clientId = await ensureSiteClient(auth.api as never, request.headers, row, url);
+          await siteEvent(row, "sign_in", { on: true, url }, s.userId);
+          await pushSiteConfig(row.id);
+          return { ok: true, clientId, redirectUri: siteRedirectUri(url) };
+        } catch (e) {
+          return fail(set, 400, `the sign-in client couldn't be made: ${(e as Error).message}`);
+        }
+      },
+      { body: t.Object({ publicUrl: t.Union([t.String({ maxLength: 300 }), t.Null()]) }) },
+    );
 }
 
 export const sitesRoutes = new Elysia()

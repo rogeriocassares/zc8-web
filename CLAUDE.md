@@ -306,7 +306,10 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   (`src/routes/enterprise.ts`, owner-only `access.enterprise_*`); Entra group mapping (`src/login/groups.ts`, every SSO login); domain claim
   (`src/login/claim.ts`, Better Auth `session.create.before`). Built: organization links within one install (`src/links/links.ts`, `src/routes/links.ts`; routes without `:org` read header `X-Zc8-Org`),
   `auth.signup` + `deployment.licensed` (`src/login/signup.ts`, `src/settings/deployment.ts`), personal workspaces (`src/login/workspace.ts`),
-  org roles `billing` / `viewer` (`requireOrgBilling`; viewers read-only in `resolveAccess`). Next: site sign-in through the central platform.
+  org roles `billing` / `viewer` (`requireOrgBilling`; viewers read-only in `resolveAccess`). Site sign-in (D120): the platform is an OIDC provider
+  (`@better-auth/oauth-provider` + `jwt`, Better Auth 1.7.29); one public PKCE client per site, made only by `src/sites/sign-in.ts` (`clientPrivileges`
+  refuses everyone else); the site config carries issuer, client id and the org's people (same ids) -> `src/sites/central-login.ts` at the site
+  (generic OAuth as social provider `zc8-central`, sign-up off; local sign-ins = break-glass, reported by zc-agent `breakglass.go`).
 - D107/D108: lab PCs = Inventory equipment type `computer` (trigger keeps `buildings.computers` in step; software/token: room managers or
   equipment editors). Supply tree: `assets.utility`, `point_supply` (fed_by, dated), `point_serves`; `src/routes/supply.ts` (tree, balance,
   live); Energy/Water › Supply; the map's flow lines are generated from it (`flows.ts` `supplyDesign`).

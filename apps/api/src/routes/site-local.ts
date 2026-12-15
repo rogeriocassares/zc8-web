@@ -3,7 +3,12 @@
 // rows they need. Devices the platform no longer assigns here are disabled (allow = false), never deleted:
 // their history stays. Teams, assets and users stay local.
 //
-//   POST /api/site/apply   Authorization: Bearer {sites.localToken}   body: the config document
+//   POST /api/site/apply        Authorization: Bearer {sites.localToken}   body: the config document
+//   GET  /api/site/break-glass  same token: local sign-ins not yet reported (the zc-agent reports them, D120)
+//
+// D120: the document also carries sign-in through the platform (`signIn`: issuer, client id, name -- written as
+// settings; a change restarts this API so Better Auth picks the provider up) and the org's people (`people`, same
+// ids and roles as the platform: src/sites/central-login.ts).
 import { Elysia, t } from "elysia";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { and, eq, getTableColumns, notInArray, sql, type Table } from "drizzle-orm";
@@ -12,7 +17,8 @@ import { organization } from "../db/auth/schema";
 import { deviceCredentials, deviceModelSensors, deviceModels, deviceVendors, devices, sensorTypes } from "../db/schema";
 import { orgApps } from "../db/projects/schema";
 import { plans, subscription } from "../db/billing/schema";
-import { setting } from "../settings/store";
+import { savePlatformSetting, setting } from "../settings/store";
+import { applyCentralPeople, takeBreakGlass, type CentralPerson } from "../sites/central-login";
 import { SITE_CONFIG_SCHEMA } from "../sites/config";
 
 type Row = Record<string, unknown>;
@@ -38,14 +44,37 @@ function pick(row: Row, cols: Set<string>) {
   return Object.fromEntries(Object.entries(dates(row)).filter(([k]) => cols.has(k)));
 }
 
-export const siteLocalRoutes = new Elysia().post(
+function localCaller(request: Request) {
+  const token = setting("sites.localToken");
+  const got = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  return !!token && !!got && sameToken(token, got);
+}
+const NOT_LOCAL = { error: "not a site, or a wrong local token (sites.localToken / ZC_LOCAL_TOKEN)" };
+
+// The sign-in settings the platform sent; true when they changed (Better Auth reads them at start).
+async function applySignIn(signIn: { issuer: string; clientId: string; name: string } | null | undefined) {
+  if (signIn === undefined) return false;
+  const want: Record<string, string | null> = { "sites.centralIssuer": signIn?.issuer ?? null, "sites.centralClientId": signIn?.clientId ?? null, "sites.centralName": signIn?.name ?? null };
+  let restart = false;
+  for (const [k, v] of Object.entries(want)) {
+    if ((setting(k) ?? null) === v) continue;
+    await savePlatformSetting(k, v, null);
+    if (k !== "sites.centralName") restart = true;
+  }
+  return restart;
+}
+
+export const siteLocalRoutes = new Elysia()
+  .get("/api/site/break-glass", async ({ request, set }) => {
+    if (!localCaller(request)) return ((set.status = 401), NOT_LOCAL);
+    return { uses: await takeBreakGlass() };
+  })
+  .post(
   "/api/site/apply",
   async ({ request, set, body }) => {
-    const token = setting("sites.localToken");
-    const got = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-    if (!token || !got || !sameToken(token, got)) {
+    if (!localCaller(request)) {
       set.status = 401;
-      return { error: "not a site, or a wrong local token (sites.localToken / ZC_LOCAL_TOKEN)" };
+      return NOT_LOCAL;
     }
     if (body.schema > SITE_CONFIG_SCHEMA) {
       set.status = 400;
@@ -59,6 +88,7 @@ export const siteLocalRoutes = new Elysia().post(
     const skipped: string[] = [];
     let applied = 0;
     let disabled = 0;
+    let people: { people: number; removed: number } | null = null;
     await db.transaction(async (tx) => {
       // the org, with the platform's id (its slug may be taken here by another org: then keep the local slug)
       const [byId] = await tx.select().from(organization).where(eq(organization.id, org.id));
@@ -130,8 +160,15 @@ export const siteLocalRoutes = new Elysia().post(
         .where(and(eq(devices.organization_id, org.id), sql`${devices.metadata}->>'siteManaged' = 'true'`, eq(devices.allow, true), ids.length ? notInArray(devices.id, ids) : undefined))
         .returning({ id: devices.id });
       disabled = gone.length;
+      if (body.people) people = await applyCentralPeople(tx, org.id, body.people as CentralPerson[], skipped);
     });
-    return { ok: true, version: body.version, applied, disabled, skipped };
+    const restart = await applySignIn(body.signIn as { issuer: string; clientId: string; name: string } | null | undefined);
+    if (restart) {
+      // Better Auth builds its providers at start: restart (the container's restart policy brings it back).
+      console.log("[site] sign-in through the platform changed: restarting the API");
+      setTimeout(() => process.kill(process.pid, "SIGTERM"), 1500);
+    }
+    return { ok: true, version: body.version, applied, disabled, skipped, people, restart };
   },
   {
     body: t.Object(
@@ -147,6 +184,10 @@ export const siteLocalRoutes = new Elysia().post(
         modelSensors: t.Array(t.Record(t.String(), t.Any())),
         devices: t.Array(t.Record(t.String(), t.Any())),
         credentials: t.Array(t.Object({ device_id: t.String({ format: "uuid" }), secret_sha256: t.String({ pattern: "^[0-9a-f]{64}$" }), active: t.Boolean() })),
+        signIn: t.Optional(t.Union([t.Object({ issuer: t.String({ maxLength: 300 }), clientId: t.String({ maxLength: 200 }), name: t.String({ maxLength: 200 }) }), t.Null()])),
+        people: t.Optional(
+          t.Array(t.Object({ id: t.String({ format: "uuid" }), email: t.String({ format: "email", maxLength: 320 }), name: t.String({ maxLength: 300 }), emailVerified: t.Boolean(), role: t.String({ maxLength: 40 }) }), { maxItems: 20000 }),
+        ),
       },
       { additionalProperties: true },
     ),

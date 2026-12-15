@@ -2,7 +2,8 @@
 // (POST /api/site/apply on the site, src/routes/site-local.ts). The site uses the SAME ids as this platform --
 // the org, the devices -- so the data it relays back needs no translation and a device keeps its history
 // wherever it is read. Catalog rows (vendors, models, model sensors) travel with the devices that need them.
-// Device NATS logins travel as SHA-256 hashes only (what nats-auth checks), never as tokens.
+// Device NATS logins travel as SHA-256 hashes only (what nats-auth checks), never as tokens. People (D120) travel as
+// id, email, name and role -- never a password or a token: they sign in at the site through this platform.
 import { createHash } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
@@ -10,6 +11,7 @@ import { organization } from "../db/auth/schema";
 import { deviceCredentials, deviceModelSensors, deviceModels, deviceVendors, devices, sensorTypes } from "../db/schema";
 import { siteDevices, type Site } from "../db/sites/schema";
 import { getOrgLimits } from "../billing/limits";
+import { siteSignIn, sitePeople } from "./sign-in";
 
 export const SITE_CONFIG_SCHEMA = 1;
 
@@ -43,6 +45,9 @@ export async function siteConfig(s: Site) {
     // team ids aren't sent: teams are this platform's; at the site a device is the org's
     devices: devs.sort((a, b) => a.id.localeCompare(b.id)).map((d) => ({ ...strip(d), team_id: null, asset_id: null, parent_device_id: d.parent_device_id && ids.includes(d.parent_device_id) ? d.parent_device_id : null })),
     credentials: creds.map((c) => ({ device_id: c.device_id, secret_sha256: c.secret_sha256, active: c.active })),
+    // D120: sign-in through this platform (null = the site signs in only locally) and the org's people with their roles
+    signIn: await siteSignIn(s),
+    people: await sitePeople(s.organizationId),
   };
   const version = createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16);
   return { version, ...body };

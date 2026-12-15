@@ -43,7 +43,7 @@ export type AlertRule = {
   lastError: string | null;
 };
 export type AlertGroup = { id: string; name: string; kind: "device" | "asset" | "sensor" };
-export const SITE_CHECKS = ["offline", "backlog", "disk", "update_failed", "drift"] as const;
+export const SITE_CHECKS = ["offline", "backlog", "disk", "update_failed", "drift", "break_glass"] as const;
 export type SiteCheck = (typeof SITE_CHECKS)[number];
 export type AlertSite = { id: string; name: string; state: "online" | "offline" | null };
 export type AlertPlayer = { id: string; name: string; state: "online" | "offline" | null };

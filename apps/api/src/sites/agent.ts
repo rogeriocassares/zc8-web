@@ -84,6 +84,12 @@ export async function pushSiteConfig(siteId: string) {
   }
 }
 
+// D120: every site of an org gets the org's people again (a membership changed). Unchanged = same version: no-op there.
+export async function pushOrgSites(orgId: string) {
+  const list = await db.select({ id: sites.id }).from(sites).where(and(eq(sites.organizationId, orgId), isNotNull(sites.publicKey)));
+  for (const s of list) await pushSiteConfig(s.id);
+}
+
 // ---- events -------------------------------------------------------------------------------------------
 
 export async function siteEvent(s: Pick<Site, "id" | "organizationId">, kind: (typeof events.$inferInsert)["kind"], detail?: Record<string, unknown>, actor?: string | null) {
@@ -157,8 +163,16 @@ async function noteConfigEvent(siteId: string, e: Record<string, unknown>) {
   if (s) await siteEvent(s, "config", { applied: version, ok: applied.ok, devices: applied.applied ?? null, error: applied.error });
 }
 
+// D120: someone signed in at the site without this platform (its local break-glass admin): recorded, alerted on
+// (alert mode site, check break_glass).
+async function noteBreakGlass(siteId: string, e: Record<string, unknown>) {
+  const [s] = await db.select({ id: sites.id, organizationId: sites.organizationId }).from(sites).where(eq(sites.id, siteId));
+  if (s) await siteEvent(s, "break_glass", { email: str(e.email, 320) ?? "?", at: str(e.at, 40) ?? null, ip: str(e.ip, 60) ?? null });
+}
+
 async function noteUpdateEvent(siteId: string, e: Record<string, unknown>) {
   if (e.type === "config") return noteConfigEvent(siteId, e);
+  if (e.type === "break_glass") return noteBreakGlass(siteId, e);
   if (e.type !== "update" || typeof e.id !== "string") return;
   const state = str(e.state, 20) as UpdateState | undefined;
   const [u] = await db.select().from(updates).where(and(eq(updates.id, e.id), eq(updates.siteId, siteId)));

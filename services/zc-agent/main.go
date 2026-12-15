@@ -46,7 +46,7 @@ var version = "dev"
 // Protocol: what this agent speaks with the SaaS (D84 §7). The SaaS serves its own and the two before.
 const protocol = 1
 
-var capabilities = []string{"heartbeat", "relay", "config", "compose-update", "rollback", "status", "resync", "restart", "logs", "backup"}
+var capabilities = []string{"heartbeat", "relay", "config", "compose-update", "rollback", "status", "resync", "restart", "logs", "backup", "break-glass"}
 
 func env(k, def string) string {
 	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
@@ -180,6 +180,7 @@ func main() {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	a.beat()
+	a.reportBreakGlass(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -187,6 +188,7 @@ func main() {
 			return
 		case <-t.C:
 			a.beat()
+			a.reportBreakGlass(ctx)
 		}
 	}
 }

@@ -2,7 +2,8 @@ import { API_URL } from "@/lib/host";
 
 // D115: the platform-wide sign-in methods (GET /api/public/login): whether "Continue with Google" is on, and the redirect
 // URI to register at Google (shown in /admin › Settings).
-export type LoginOptions = { google: boolean; googleRedirectUri: string; signup?: "open" | "domains" | "closed" };
+// D120, at a site: `central` = sign-in through the managing platform (its name for the button).
+export type LoginOptions = { google: boolean; googleRedirectUri: string; signup?: "open" | "domains" | "closed"; central?: { name: string } | null };
 export const loginOptionsQuery = {
   queryKey: ["public", "login-options"],
   queryFn: async (): Promise<LoginOptions> => {

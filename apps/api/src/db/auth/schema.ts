@@ -24,6 +24,7 @@
 // (that's member.role). team_member.role is ours (Better Auth has no team roles): lead | member.
 import { sql } from "drizzle-orm";
 import { boolean, index, integer, pgSchema, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { jsonb } from "../jsonb";
 
 const id = () => uuid("id").primaryKey().default(sql`uuidv7()`);
 
@@ -203,6 +204,162 @@ export const ssoProvider = authSchema.table(
   },
   (table) => [index("sso_provider_org_idx").on(table.organizationId)],
 );
+
+// D120: the central platform as the sites' identity provider -- better-auth's jwt plugin (signing keys) and
+// @better-auth/oauth-provider (OIDC clients, tokens, consents). Shapes read back from better-auth 1.7.29's own
+// getAuthTables({ plugins: [jwt(), oauthProvider(...)] }); string[] = text[], json = jsonb, as its Drizzle
+// generator maps them for Postgres. Clients are written only by apps/api's site route (src/sites/sign-in.ts).
+export const jwks = authSchema.table("jwks", {
+  id: id(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  alg: text("alg"),
+  crv: text("crv"),
+});
+
+export const oauthClient = authSchema.table(
+  "oauth_client",
+  {
+    id: id(),
+    clientId: text("client_id").notNull().unique(),
+    clientSecret: text("client_secret"),
+    clientDiscoveryId: text("client_discovery_id"),
+    disabled: boolean("disabled").default(false),
+    skipConsent: boolean("skip_consent"),
+    enableEndSession: boolean("enable_end_session"),
+    subjectType: text("subject_type"),
+    scopes: text("scopes").array(),
+    clientCredentialsScopes: text("client_credentials_scopes").array().default(sql`'{}'::text[]`),
+    userId: uuid("user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
+    name: text("name"),
+    uri: text("uri"),
+    icon: text("icon"),
+    contacts: text("contacts").array(),
+    tos: text("tos"),
+    policy: text("policy"),
+    softwareId: text("software_id"),
+    softwareVersion: text("software_version"),
+    softwareStatement: text("software_statement"),
+    redirectUris: text("redirect_uris").array().notNull(),
+    postLogoutRedirectUris: text("post_logout_redirect_uris").array(),
+    backchannelLogoutUri: text("backchannel_logout_uri"),
+    backchannelLogoutSessionRequired: boolean("backchannel_logout_session_required"),
+    tokenEndpointAuthMethod: text("token_endpoint_auth_method"),
+    applicationType: text("application_type"),
+    jwks: text("jwks"),
+    jwksUri: text("jwks_uri"),
+    grantTypes: text("grant_types").array(),
+    responseTypes: text("response_types").array(),
+    requirePKCE: boolean("require_pkce"),
+    dpopBoundAccessTokens: boolean("dpop_bound_access_tokens").default(false),
+    referenceId: text("reference_id"),
+    metadata: jsonb<Record<string, unknown>>("metadata"),
+  },
+  (t) => [index("oauth_client_user_idx").on(t.userId)],
+);
+
+export const oauthRefreshToken = authSchema.table(
+  "oauth_refresh_token",
+  {
+    id: id(),
+    token: text("token").notNull().unique(),
+    clientId: text("client_id").notNull().references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    sessionId: uuid("session_id").references(() => session.id, { onDelete: "set null" }),
+    userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+    rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+    rotationReplayResponse: text("rotation_replay_response"),
+    rotationReplayExpiresAt: timestamp("rotation_replay_expires_at", { withTimezone: true }),
+    authTime: timestamp("auth_time", { withTimezone: true }),
+    confirmation: jsonb<Record<string, unknown>>("confirmation"),
+    scopes: text("scopes").array().notNull(),
+  },
+  (t) => [index("oauth_refresh_token_client_idx").on(t.clientId), index("oauth_refresh_token_session_idx").on(t.sessionId), index("oauth_refresh_token_user_idx").on(t.userId), index("oauth_refresh_token_code_idx").on(t.authorizationCodeId)],
+);
+
+export const oauthAccessToken = authSchema.table(
+  "oauth_access_token",
+  {
+    id: id(),
+    token: text("token").unique(),
+    clientId: text("client_id").notNull().references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    sessionId: uuid("session_id").references(() => session.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    refreshId: uuid("refresh_id").references(() => oauthRefreshToken.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+    confirmation: jsonb<Record<string, unknown>>("confirmation"),
+    scopes: text("scopes").array().notNull(),
+  },
+  (t) => [index("oauth_access_token_client_idx").on(t.clientId), index("oauth_access_token_session_idx").on(t.sessionId), index("oauth_access_token_user_idx").on(t.userId), index("oauth_access_token_code_idx").on(t.authorizationCodeId), index("oauth_access_token_refresh_idx").on(t.refreshId)],
+);
+
+export const oauthConsent = authSchema.table(
+  "oauth_consent",
+  {
+    id: id(),
+    clientId: text("client_id").notNull().references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    scopes: text("scopes").array().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("oauth_consent_client_idx").on(t.clientId), index("oauth_consent_user_idx").on(t.userId)],
+);
+
+export const oauthResource = authSchema.table("oauth_resource", {
+  id: id(),
+  identifier: text("identifier").notNull().unique(),
+  name: text("name").notNull(),
+  accessTokenTtl: integer("access_token_ttl"),
+  refreshTokenTtl: integer("refresh_token_ttl"),
+  signingAlgorithm: text("signing_algorithm"),
+  signingKeyId: text("signing_key_id"),
+  allowedScopes: text("allowed_scopes").array(),
+  customClaims: jsonb<Record<string, unknown>>("custom_claims"),
+  dpopBoundAccessTokensRequired: boolean("dpop_bound_access_tokens_required").default(false),
+  disabled: boolean("disabled").default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }),
+  policyVersion: integer("policy_version").default(1),
+  metadata: jsonb<Record<string, unknown>>("metadata"),
+});
+
+export const oauthClientResource = authSchema.table(
+  "oauth_client_resource",
+  {
+    id: id(),
+    clientId: text("client_id").notNull().references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    resourceId: text("resource_id").notNull().references(() => oauthResource.identifier, { onDelete: "cascade" }),
+    metadata: jsonb<Record<string, unknown>>("metadata"),
+    createdAt: timestamp("created_at", { withTimezone: true }),
+  },
+  (t) => [index("oauth_client_resource_client_idx").on(t.clientId), index("oauth_client_resource_resource_idx").on(t.resourceId), unique("oauth_client_resource_pair").on(t.clientId, t.resourceId)],
+);
+
+// The plugin's id here is a digest of the client assertion's jti (replay guard), not a UUID.
+export const oauthClientAssertion = authSchema.table("oauth_client_assertion", {
+  id: text("id").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
 
 export type User = typeof user.$inferSelect;
 export type Organization = typeof organization.$inferSelect;

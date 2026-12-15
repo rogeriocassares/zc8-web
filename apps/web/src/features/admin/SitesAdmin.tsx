@@ -52,6 +52,10 @@ type Site = {
   canary: boolean;
   apps: string[];
   configApplied: { version: string; at: string; ok: boolean; applied?: number; disabled?: number; skipped?: string[]; error?: string | null } | null;
+  // D120: sign-in at the site through this platform
+  publicUrl?: string | null;
+  signIn?: boolean;
+  redirectUri?: string | null;
   update?: Update | null;
 };
 type Release = { id: string; version: string; channel: "stable" | "beta"; withdrawn: boolean; migrations: boolean; notes: string | null; protocol: { min: number; max: number }; createdAt: string };
@@ -369,6 +373,7 @@ function SiteDetail({ base, id, releases, platform, onEnrollCode }: { base: stri
           <Updates path={path} s={s} open={open} updates={updates} releases={newerReleases(releases, s)} busy={run.isPending} act={act} />
           <Policy path={path} s={s} releases={releases} platform={platform} busy={run.isPending} act={act} />
           <Assignments path={path} s={s} busy={run.isPending} act={act} />
+          <SignIn path={path} s={s} busy={run.isPending} act={act} />
         </>
       )}
       {s.enrolled && <Commands path={path} s={s} commands={commands} busy={run.isPending} act={act} />}
@@ -581,6 +586,36 @@ function Share({ path, s, busy, act }: { path: string; s: Site; busy: boolean; a
         <Button size="sm" disabled={busy} onClick={() => act(() => call("PATCH", path, { share: { scope, ...(scope === "devices" ? { devices: devices.split(/[\s,]+/).filter(Boolean) } : {}) } }))}>
           {t("common.save")}
         </Button>
+      </div>
+    </section>
+  );
+}
+
+// D120: the site signs its people in through this platform (OIDC): its address makes its client here.
+function SignIn({ path, s, busy, act }: { path: string; s: Site; busy: boolean; act: (fn: () => Promise<unknown>) => void }) {
+  const [url, setUrl] = useState(s.publicUrl ?? "");
+  return (
+    <section className="grid gap-2">
+      <h4 className="text-sm font-semibold">{t("sites.signIn")}</h4>
+      <p className="text-xs text-muted-foreground">{t("sites.signInHelp")}</p>
+      <label className="grid gap-1 text-sm">
+        {t("sites.publicUrl")}
+        <input className={input} placeholder="https://site.example.com" value={url} onChange={(e) => setUrl(e.target.value)} />
+      </label>
+      {s.signIn && s.redirectUri && (
+        <p className="text-xs text-muted-foreground">
+          {t("sites.signInOn")} <span className="font-mono break-all">{s.redirectUri}</span>
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy || !url.trim()} onClick={() => act(() => call("PUT", `${path}/sign-in`, { publicUrl: url.trim() }))}>
+          {s.signIn ? t("common.save") : t("sites.signInEnable")}
+        </Button>
+        {s.signIn && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => call("PUT", `${path}/sign-in`, { publicUrl: null }))}>
+            {t("sites.signInDisable")}
+          </Button>
+        )}
       </div>
     </section>
   );

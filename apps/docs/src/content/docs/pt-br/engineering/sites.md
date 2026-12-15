@@ -203,3 +203,22 @@ versões, configuração nem comandos daqui (só status e ressincronizar), e seu
 compartilha: dados públicos (`data.*.*.p.>`), dispositivos escolhidos ou tudo. Até seu agente saber o que
 compartilhar, não repassa nada. Espelhar principal ↔ principal são duas ligações de par, uma em cada plataforma.
 A gestão delegada dos sites de um par não está construída: cada plataforma gerencia os próprios sites.
+
+**Acesso em um site (D120):** a plataforma é o provedor de identidade dos seus sites (OIDC, `@better-auth/oauth-provider`
+\+ `jwt` do Better Auth; descoberta em `{plataforma}/api/auth/.well-known/openid-configuration`). Na página do site
+(Acesso no site), o endereço dele cria aqui um **cliente público**: sem segredo, PKCE obrigatório, um endereço de
+retorno (`{site}/api/auth/callback/zc8-central`), sem tela de consentimento. O endereço é https; http puro só em
+rede privada. Ninguém mais registra clientes (sem registro dinâmico; os endpoints de cliente do plugin só
+respondem dentro da rota do próprio zc8). A configuração do site passa então a levar o emissor, o id do cliente
+e as **pessoas** da organização (id, email, nome, papel; nunca senha ou token): o site as cria com os **mesmos
+ids**, define o vínculo delas e reinicia a sua API uma vez para carregar o provedor (o Better Auth lê os
+provedores na partida). A página de login dele oferece "Entrar com {organização}". O cadastro por ali fica
+desligado, então só entra quem a plataforma enviou. O token de ID e o userinfo levam o papel da pessoa na
+organização do site, aplicado a cada acesso; sem papel, o acesso é recusado. Quem a plataforma deixa de enviar
+perde o vínculo lá e tem as sessões encerradas (a conta e o histórico ficam); contas locais não mudam. As sessões
+do próprio site continuam funcionando offline. **Acesso de emergência:** num site assim, o cadastro fica fechado
+por padrão. Todo acesso que não passa pela plataforma (o administrador local do site) é registrado
+(`sites.break_glass`). O zc-agent coleta esses registros a cada heartbeat (`GET /api/site/break-glass`, token
+local) e os informa como evento de site `break_glass`. Alerte com uma regra de Sites, verificação "Acesso de
+emergência". Mantenha um só segredo de autenticação por plataforma: as chaves de assinatura (`auth.jwks`) são
+cifradas com ele.

@@ -74,7 +74,11 @@ cadastra com ele e guarda a própria chave. Por site:
 - **atualizações:** aprove uma versão assinada; ela é aplicada na janela de manutenção do site, depois dos sites
   canário, e revertida pelo próprio site se ele não ficar saudável;
 - **dispositivos e apps:** quais dispositivos e apps da organização o zc8 do próprio site tem;
-- **comandos:** status, ressincronizar, logs, reiniciar um serviço, backup (ficam na fila enquanto o site está offline).
+- **comandos:** status, ressincronizar, logs, reiniciar um serviço, backup (ficam na fila enquanto o site está offline);
+- **acesso no site:** digite o endereço do site (https; http só em rede privada) e as pessoas do site entram lá com a
+  conta daqui e o seu papel nesta organização. Quem sai daqui sai de lá e tem a sessão encerrada. Qualquer outro acesso
+  no site (o administrador de emergência) aparece no histórico do site; alerte com uma regra de Sites, "Acesso de
+  emergência".
 
 Uma **plataforma par** é outro zc8 que compartilha dados com esta organização (dados públicos, dispositivos
 escolhidos ou tudo).

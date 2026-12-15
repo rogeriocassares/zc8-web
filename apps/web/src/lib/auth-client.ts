@@ -1,5 +1,6 @@
 import { createAuthClient } from "better-auth/react";
 import { organizationClient } from "better-auth/client/plugins";
+import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import { createAccessControl } from "better-auth/plugins/access";
 import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
 import { API_URL } from "@/lib/host";
@@ -22,7 +23,10 @@ export const authClient = createAuthClient({
       if ((ctx.request.method ?? "GET").toUpperCase() !== "GET") writeHappened();
     },
   },
-  plugins: [organizationClient({ teams: { enabled: true }, ac, roles })],
+  // D120: on the platform's /login during a site's sign-in, every sign-in request carries the signed authorization request,
+  // so the platform goes back to the site afterwards. (At a site, "Sign in with <platform>" is signIn.social: Better Auth 1.7
+  // serves generic OAuth providers as social providers.)
+  plugins: [organizationClient({ teams: { enabled: true }, ac, roles }), oauthProviderClient()],
 });
 
 export const { useSession, signIn, signOut } = authClient;

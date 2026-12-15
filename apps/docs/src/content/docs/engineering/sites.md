@@ -198,3 +198,21 @@ configuration or commands from here (only status and resync), and its zc-agent r
 shares: public data (`data.*.*.p.>`), named devices, or everything. Until its agent hears what to share, it
 relays nothing. Main ↔ main mirroring is two peer links, one on each platform. Delegated management of a
 peer's sites is not built: a platform manages its own sites.
+
+**Sign-in at a site (D120):** the platform is its sites' identity provider (OIDC, Better Auth's
+`@better-auth/oauth-provider` + `jwt`; discovery at `{platform}/api/auth/.well-known/openid-configuration`). In the
+site's page (Sign-in at the site) its address makes one **public client** for it here: no secret, PKCE required,
+one redirect URI (`{site}/api/auth/callback/zc8-central`), no consent screen. The address is https; plain http
+only on a private network. Nobody else can register clients (no dynamic registration; the plugin's client
+endpoints answer only inside zc8's own route). The site's configuration then carries the issuer, the client id
+and the org's **people** (id, email, name, role; never a password or a token): the site creates them with the
+**same ids**, sets their membership, and restarts its API once to load the provider (Better Auth reads
+providers at start). Its login page offers "Sign in with {org}". Sign-up through it is off, so only people the
+platform sent get in. The ID token and userinfo carry the person's role in the site's org, applied at every
+sign-in; no role means refused. Someone the platform no longer sends loses the membership there and their
+sessions end (their account and history stay); local accounts are untouched. The site's own sessions keep
+working offline. **Break-glass:** at such a site, sign-up is closed by default. Every sign-in that doesn't come
+through the platform (the site's local admin) is recorded (`sites.break_glass`). The zc-agent collects these on
+each heartbeat (`GET /api/site/break-glass`, local token) and reports them as a `break_glass` site event. Alert
+on them with a Sites rule, check "Break-glass sign-in". Keep one auth secret per platform: the signing keys
+(`auth.jwks`) are encrypted with it.

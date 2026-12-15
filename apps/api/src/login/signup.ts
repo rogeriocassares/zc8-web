@@ -17,7 +17,9 @@ import { orgLogin } from "./policy";
 export type SignupMode = "open" | "domains" | "closed";
 export function signupMode(): SignupMode {
   const v = (setting("auth.signup") ?? "").trim().toLowerCase();
-  return v === "open" || v === "domains" || v === "closed" ? v : licensed() ? "closed" : "open";
+  // unset: closed in licensed mode and at a site that signs its people in through its platform (D120: they come from
+  // there, same ids; a local account is the break-glass admin's)
+  return v === "open" || v === "domains" || v === "closed" ? v : licensed() || setting("sites.centralClientId") ? "closed" : "open";
 }
 const listed = () =>
   (setting("auth.signupDomains") ?? "")

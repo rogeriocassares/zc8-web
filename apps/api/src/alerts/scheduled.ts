@@ -90,6 +90,13 @@ async function problemSites(rule: Rule): Promise<Outcome> {
     case "disk":
       hit = list.filter((s) => (s.status?.host?.diskPct ?? 0) >= rule.threshold);
       break;
+    case "break_glass": {
+      // D120: a local sign-in at the site (not through this platform), reported by its zc-agent
+      const used = await ownerDb.execute(sql`select distinct site_id from sites.events where organization_id = ${rule.organizationId} and kind = 'break_glass' and at > now() - make_interval(mins => ${rule.windowMinutes})`);
+      const ids = new Set((used as unknown as { site_id: string }[]).map((r) => r.site_id));
+      hit = list.filter((s) => ids.has(s.id));
+      break;
+    }
     case "update_failed": {
       const failed = await ownerDb.execute(sql`select distinct site_id from sites.updates where organization_id = ${rule.organizationId} and state in ('failed', 'rolled_back') and finished_at > now() - make_interval(mins => ${rule.windowMinutes})`);
       const ids = new Set((failed as unknown as { site_id: string }[]).map((r) => r.site_id));

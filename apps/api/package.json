@@ -9,8 +9,9 @@
     "db:rls": "bun scripts/apply-rls.ts"
   },
   "dependencies": {
-    "@better-auth/sso": "1.7.22",
-    "@better-auth/stripe": "1.7.22",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@better-auth/sso": "1.7.29",
+    "@better-auth/stripe": "1.7.29",
     "@chirpstack/chirpstack-api": "4.20.0",
     "@duckdb/node-api": "1.5.6-r.2",
     "@elysiajs/cors": "^1.4.2",
@@ -20,7 +21,7 @@
     "@nats-io/transport-node": "^3.4.0",
     "@zc8/assets": "workspace:*",
     "@zc8/types": "workspace:*",
-    "better-auth": "1.7.22",
+    "better-auth": "1.7.29",
     "d3": "^7.9.0",
     "drizzle-orm": "^0.45.2",
     "elysia": "^1.4.29",

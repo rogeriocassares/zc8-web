@@ -72,7 +72,11 @@ keeps its own key. Per site:
 - **updates:** approve a signed release; it is applied in the site's maintenance window, after the canary sites,
   and rolled back by the site itself if it isn't healthy;
 - **devices and apps:** which of the organization's devices and apps the site's own zc8 holds;
-- **commands:** status, resync, logs, restart a service, back up (queued while the site is offline).
+- **commands:** status, resync, logs, restart a service, back up (queued while the site is offline);
+- **sign-in at the site:** type the site's address (https; http only on a private network) and the site's people
+  sign in there with their account here and their role in this organization. Someone removed here is removed there and
+  signed out. Any other sign-in at the site (its emergency administrator) is reported in the site's history; alert on
+  it with a Sites rule, "Break-glass sign-in".
 
 A **peer platform** is another zc8 that shares data into this organization (public data, named devices, or all).
 

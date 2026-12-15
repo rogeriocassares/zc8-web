@@ -29,6 +29,13 @@
       "when": 1796600003000,
       "tag": "0003_backfill_files",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796600004000,
+      "tag": "0004_site_sign_in",
+      "breakpoints": true
     }
   ]
 }

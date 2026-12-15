@@ -24,7 +24,7 @@ import { sites } from "../sites/schema";
 export const alertsSchema = pgSchema("alerts");
 
 export const ALERT_MODES = ["live", "query", "agent_offline", "site"] as const;
-export const SITE_CHECKS = ["offline", "backlog", "disk", "update_failed", "drift"] as const;
+export const SITE_CHECKS = ["offline", "backlog", "disk", "update_failed", "drift", "break_glass"] as const;
 export type SiteCheck = (typeof SITE_CHECKS)[number];
 export const ALERT_OPERATORS = [">", ">=", "<", "<=", "==", "!="] as const;
 export const ALERT_AGGREGATES = ["last", "avg", "min", "max", "sum", "delta", "count"] as const;

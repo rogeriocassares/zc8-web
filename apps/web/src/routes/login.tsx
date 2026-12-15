@@ -4,6 +4,7 @@ import { GoogleSignIn } from "@/components/google-sign-in";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { authClient } from "@/lib/auth-client";
+import { loginOptionsQuery } from "@/lib/login-options";
 import { API_URL } from "@/lib/host";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
@@ -14,7 +15,10 @@ import { t } from "@/i18n";
 // else the host's org. Without one: email + password, plus "sign in with your organization"
 // (the email's domain finds the org's provider). New accounts come from /signup (D16).
 export const Route = createFileRoute("/login")({
-  validateSearch: (search: Record<string, unknown>): { redirect?: string; org?: string; done?: 1; error?: string } => ({
+  // Other string parameters are kept as they are: during a site's sign-in (D120) the platform's OIDC provider sends its
+  // signed authorization request here, and the auth client sends it back with the sign-in (oauthProviderClient).
+  validateSearch: (search: Record<string, unknown>): { redirect?: string; org?: string; done?: 1; error?: string } & Record<string, string | number | undefined> => ({
+    ...Object.fromEntries(Object.entries(search).filter(([, v]) => typeof v === "string")),
     // back from a provider that refused (e.g. D118's domain claim on "Continue with Google")
     error: typeof search.error === "string" ? search.error.slice(0, 200) : undefined,
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
@@ -59,6 +63,11 @@ async function activate(org: string | undefined) {
   return Boolean(orgs && orgs.length > 0);
 }
 
+// D120: a site's sign-in waiting at the platform (the provider's signed request is in the address).
+const forSite = () => new URLSearchParams(window.location.search).has("sig");
+// After a sign-in during a site's sign-in, Better Auth answers with where to go next: back to the site.
+const nextUrl = (data: unknown) => (data && typeof data === "object" && "url" in data && typeof data.url === "string" ? data.url : null);
+
 const providerName = (k: string) => (k === "microsoft" ? "Microsoft" : k === "google" ? "Google" : t("signin.oidc"));
 
 function LoginPage() {
@@ -89,6 +98,21 @@ function LoginPage() {
     },
   });
   const methods = org ? (orgMethods ?? null) : null;
+  const { data: options } = useQuery(loginOptionsQuery);
+
+  // D120, at a site: sign in through the managing platform (same account and roles as there)
+  async function central() {
+    setPending(true);
+    setError(null);
+    const back = new URL("/login", window.location.origin);
+    back.searchParams.set("done", "1");
+    if (redirect) back.searchParams.set("redirect", redirect);
+    const { error: e } = await authClient.signIn.social({ provider: "zc8-central" as never, callbackURL: back.toString(), errorCallbackURL: new URL("/login", window.location.origin).toString() });
+    if (e) {
+      setError(e.message ?? t("auth.signInFailed"));
+      setPending(false);
+    }
+  }
 
   // Back from the org's provider: the session exists now -- open the org and go on.
   useEffect(() => {
@@ -103,7 +127,7 @@ function LoginPage() {
     e.preventDefault();
     setPending(true);
     setError(null);
-    const { error: signInError } = await authClient.signIn.email({ email, password });
+    const { data: signedIn, error: signInError } = await authClient.signIn.email({ email, password });
     // D118 domain claim: this email's organization signs its people in itself -- go there
     if (signInError?.code === "ORGANIZATION_SIGN_IN_REQUIRED") return void sso({ email });
     if (signInError) {
@@ -111,6 +135,8 @@ function LoginPage() {
       setPending(false);
       return;
     }
+    const next = forSite() ? nextUrl(signedIn) : null;
+    if (next) return void window.location.assign(next);
     const hasOrgs = await activate(org);
     window.location.assign(landing(redirect, org, hasOrgs));
   }
@@ -123,14 +149,12 @@ function LoginPage() {
     if (org) back.searchParams.set("org", org);
     if (redirect) back.searchParams.set("redirect", redirect);
     try {
-      const res = await fetch(`${API_URL}/api/auth/sign-in/sso`, {
+      // through the auth client: during a site's sign-in it carries the platform's signed request (D120)
+      const { data: d, error: e } = await authClient.$fetch<{ url?: string }>("/sign-in/sso", {
         method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...body, callbackURL: back.toString(), errorCallbackURL: new URL(`/login${org ? `?org=${org}` : ""}`, window.location.origin).toString() }),
+        body: { ...body, callbackURL: back.toString(), errorCallbackURL: new URL(`/login${org ? `?org=${org}` : ""}`, window.location.origin).toString() },
       });
-      const d = (await res.json().catch(() => ({}))) as { url?: string; message?: string };
-      if (!res.ok || !d.url) throw new Error(d.message ?? t("auth.signInFailed"));
+      if (e || !d?.url) throw new Error(e?.message ?? t("auth.signInFailed"));
       window.location.assign(d.url);
     } catch (err) {
       setError((err as Error).message);
@@ -151,6 +175,15 @@ function LoginPage() {
           {t("auth.signIn")}
           {methods && <span className="block text-sm font-normal text-muted-foreground">{methods.org.name}</span>}
         </h1>
+
+        {options?.central && (
+          <div className="flex flex-col gap-2">
+            <Button type="button" disabled={pending} onClick={() => void central()}>
+              {t("auth.withProvider", { name: options.central.name })}
+            </Button>
+            <p className="text-center text-xs text-muted-foreground">{t("auth.siteLocalOnly")}</p>
+          </div>
+        )}
 
         {methods && methods.providers.length > 0 && (
           <div className="flex flex-col gap-2">

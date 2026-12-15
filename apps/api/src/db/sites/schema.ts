@@ -74,6 +74,9 @@ export const sites = sitesSchema.table(
     // Step 3: the apps the site's own zc8 installs for the org (devices: site_devices), and what the site
     // reported after applying its configuration last ({ version, at, ok, applied, skipped, error }).
     apps: jsonb("apps").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    // D120: the site's own address (its sign-in redirect URI) and the OIDC client this platform made for it.
+    publicUrl: text("public_url"),
+    oidcClientId: text("oidc_client_id"),
     configApplied: jsonb("config_applied").$type<{ version: string; at: string; ok: boolean; applied?: number; disabled?: number; skipped?: string[]; error?: string | null }>(),
     createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -158,7 +161,7 @@ export const commands = sitesSchema.table(
   (t) => [index("commands_site_idx").on(t.siteId, t.state, t.createdAt)],
 );
 
-export const SITE_EVENT_KINDS = ["enrolled", "online", "offline", "version", "config", "command", "update", "disabled", "enabled", "key_reset", "backfill"] as const;
+export const SITE_EVENT_KINDS = ["enrolled", "online", "offline", "version", "config", "command", "update", "disabled", "enabled", "key_reset", "backfill", "sign_in", "break_glass"] as const;
 export type SiteEventKind = (typeof SITE_EVENT_KINDS)[number];
 
 export const events = sitesSchema.table(
@@ -213,3 +216,20 @@ export const backfillFiles = sitesSchema.table(
   },
   (t) => [uniqueIndex("backfill_files_site_sha_key").on(t.siteId, t.sha256)],
 );
+
+// D120, at a site: the people the platform sent (their membership here is the platform's: changed and removed by
+// the next configuration) and every local sign-in (break-glass), reported to the platform by the zc-agent.
+export const centralPeople = sitesSchema.table("central_people", {
+  userId: uuid("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  role: text("role").notNull(),
+  syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const breakGlass = sitesSchema.table("break_glass", {
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  userId: uuid("user_id").references(() => user.id, { onDelete: "set null" }),
+  email: text("email").notNull(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  ip: text("ip"),
+  reportedAt: timestamp("reported_at", { withTimezone: true }),
+});

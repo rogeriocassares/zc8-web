@@ -321,7 +321,7 @@ export function RuleForm({ org, devices, players, groups, sites = [], rule, onDo
           </Field>
         )}
         {offline && !(siteRule && (f.siteCheck === "disk" || f.siteCheck === "drift")) && (
-          <Field label={siteRule ? t(`alerts.form.siteFor.${f.siteCheck === "update_failed" ? "update_failed" : f.siteCheck === "backlog" ? "backlog" : "offline"}`) : t("alerts.form.offlineFor")} hint={siteRule ? undefined : t("alerts.form.offlineHint")}>
+          <Field label={siteRule ? t(`alerts.form.siteFor.${f.siteCheck === "update_failed" || f.siteCheck === "break_glass" ? "update_failed" : f.siteCheck === "backlog" ? "backlog" : "offline"}`) : t("alerts.form.offlineFor")} hint={siteRule ? undefined : t("alerts.form.offlineHint")}>
             <select value={f.windowMinutes} onChange={(e) => set("windowMinutes", Number(e.target.value))} className={input}>
               {[...new Set([...OFFLINE_FOR, f.windowMinutes])].sort((a, b) => a - b).map((w) => (
                 <option key={w} value={w}>{windowLabel(w)}</option>

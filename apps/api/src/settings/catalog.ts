@@ -66,6 +66,11 @@ export const PLATFORM_SETTINGS: SettingDef[] = [
   // On a site (D84 step 3): the token its own zc-agent presents to POST /api/site/apply. Empty = this install
   // takes no configuration from a managing platform.
   { key: "sites.localToken", group: "sites", kind: "secret", env: ["ZC_LOCAL_TOKEN"] },
+  // D120, on a site: sign-in through the managing platform -- written by POST /api/site/apply from the platform's
+  // configuration (its issuer, the public OIDC client it made for this site, its display name). Read at start.
+  { key: "sites.centralIssuer", group: "sites", kind: "url", restart: true },
+  { key: "sites.centralClientId", group: "sites", kind: "text", restart: true },
+  { key: "sites.centralName", group: "sites", kind: "text" },
   // Data lake (D89): the Iceberg REST catalog (Lakekeeper) and its warehouse; raw-reading retention per class in days
   // (JSON, e.g. {"iot":1825,"vehicle":730,"personal":365}; missing classes use services/output/lake's defaults);
   // legal holds (JSON list of {"org":"<uuid>"|null,"class":"<class>"|null,"note":"..."}: nothing they cover is deleted).

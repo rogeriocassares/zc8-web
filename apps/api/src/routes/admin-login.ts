@@ -23,7 +23,7 @@ import { ownerDb as db } from "../db/client";
 import { getOrgLimits } from "../billing/limits";
 import { signupMode } from "../login/signup";
 import { member, organization, ssoProvider } from "../db/auth/schema";
-import { auth, platformGoogle } from "../lib/auth";
+import { auth, centralLoaded, platformGoogle } from "../lib/auth";
 import { appUrl } from "../lib/public-url";
 import { busPublish } from "../lib/bus";
 import { oneOf } from "../lib/one-of";
@@ -165,6 +165,8 @@ export const adminLoginRoutes = new Elysia()
     google: !!platformGoogle(),
     // D120: who may create an account here (the sign-up page explains a closed one)
     signup: signupMode(),
+    // D120, at a site: "Sign in with <platform>"
+    central: centralLoaded(),
     googleRedirectUri: `${appUrl().replace(/\/$/, "")}/api/auth/callback/google`,
   }))
   // ------------------------------------------------------------------ public

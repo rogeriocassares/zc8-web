@@ -1,4 +1,4 @@
-// Real better-auth (1.7.22), not a hand-rolled JWT -- see apps/docs/src/content/docs/engineering/nats-changes.md and this
+// Real better-auth (1.7.29), not a hand-rolled JWT -- see apps/docs/src/content/docs/engineering/nats-changes.md and this
 // session's own notes on github.com/rogeriocassares/zc8: that repo's "Better Auth integration"
 // is actually its own hand-rolled HS256 JWT + unsalted-SHA-256 passwords, not the npm package.
 // Using the real library gets a battle-tested session/cookie model and scrypt password hashing
@@ -14,8 +14,11 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { admin, organization } from "better-auth/plugins";
+import { admin, genericOAuth, jwt, organization } from "better-auth/plugins";
 import { sso } from "@better-auth/sso";
+import { oauthProvider } from "@better-auth/oauth-provider";
+import { CENTRAL_PROVIDER_ID, insecureSiteRedirectOk, managingClients, siteRoleClaim, siteRoleClaimForClient } from "../sites/sign-in";
+import { centralSignIn, noteCentralClaims, onSiteSession } from "../sites/central-login";
 import { autoJoin } from "../login/policy";
 import { applyGroupMappings } from "../login/groups";
 import { enforceDomainClaim } from "../login/claim";
@@ -56,6 +59,15 @@ export function platformGoogle(): { clientId: string; clientSecret: string } | n
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
+// D120: on a site, sign-in through the managing platform (settings written by the platform's configuration).
+const central = centralSignIn();
+// What the login page offers: the provider Better Auth loaded at start (a later change waits for the restart).
+export const centralLoaded = () => (central ? { name: central.name } : null);
+
+// D120: membership changes reach the org's sites with their next configuration (dynamic import: no cycle).
+const pushOrgSites = (orgId: string) =>
+  void import("../sites/agent").then((m) => m.pushOrgSites(orgId)).catch((e) => console.warn("[sites] push people:", (e as Error).message));
+
 export const auth = betterAuth({
   // The real address this API is reachable at -- NOT the same thing as the NATS JWT issuer
   // claim apps/api/src/routes/nats.ts signs (that one has to match services/nats-auth's
@@ -81,6 +93,8 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  // D120: the jwt plugin's own /token would hand any session a JWT -- the OIDC provider issues tokens instead.
+  disabledPaths: ["/token"],
   // D115: the platform's "Continue with Google" -- any Google account signs in or creates its zc8 account (email verified
   // by Google). It grants nothing: orgs come from invitations or an approved request (D16), and an org that requires its
   // own SSO still counts a membership only through its provider (src/login/policy.ts). Read at start (restart on change).
@@ -104,12 +118,15 @@ export const auth = betterAuth({
       create: {
         before: async (session, ctx) => {
           await enforceDomainClaim(session.userId, ctx?.path, (ctx?.params as { providerId?: string } | undefined)?.providerId);
+          // D120, at a site: platform sign-ins need a role in the site's org; any other sign-in is break-glass (reported)
+          await onSiteSession(session.userId, ctx?.path, (ctx?.params as { id?: string } | undefined)?.id, (session as { ipAddress?: string | null }).ipAddress ?? null);
         },
       },
     },
   },
   // Google proves the address: signing in with Google links to an existing zc8 account of the same email.
-  account: { accountLinking: { enabled: true, trustedProviders: ["google"] } },
+  // D120: at a site, the platform proves it too (the person's account came from it, same id).
+  account: { accountLinking: { enabled: true, trustedProviders: central ? ["google", CENTRAL_PROVIDER_ID] : ["google"] } },
   // Better Auth refuses to accept/reject an invitation from an unverified email (otherwise anyone
   // could sign up with an invitee's address and take the invite) -- so sign-up sends a
   // verification link. The client passes callbackURL (apps/web's accept-invitation page), and
@@ -164,6 +181,10 @@ export const auth = betterAuth({
         );
       },
       organizationHooks: {
+        afterAddMember: async ({ organization: org }) => pushOrgSites(org.id),
+        afterRemoveMember: async ({ organization: org }) => pushOrgSites(org.id),
+        afterUpdateMemberRole: async ({ organization: org }) => pushOrgSites(org.id),
+        afterAcceptInvitation: async ({ organization: org }) => pushOrgSites(org.id),
         // Every new tenant starts on the free plan with that plan's apps installed. Platform
         // admins change the plan afterwards (/api/platform/orgs/:id/plan).
         afterCreateOrganization: async ({ organization: org }) => {
@@ -226,6 +247,47 @@ export const auth = betterAuth({
         await applyGroupMappings(user, provider as never, userInfo, token as never);
       },
     }),
+    // D120: this platform as its sites' identity provider (OIDC). Signing keys: the jwt plugin (auth.jwks, private
+    // keys encrypted with the auth secret). Clients: one per site, made only by src/sites/sign-in.ts (no dynamic
+    // registration; the plugin's client endpoints refuse everyone else). The ID token carries the person's role in
+    // the site's org. Not signed in: the web's /login, which resumes the request after any sign-in.
+    jwt({ disableSettingJwtHeader: true }),
+    oauthProvider({
+      loginPage: `${webUrl()}/login`,
+      consentPage: `${webUrl()}/login`,
+      allowDynamicClientRegistration: false,
+      grantTypes: ["authorization_code", "refresh_token"],
+      clientPrivileges: () => managingClients(),
+      // a site on a private network may be plain http (its LAN box); public ones are https
+      allowInsecureRedirectUri: insecureSiteRedirectOk,
+      customIdTokenClaims: async ({ user, metadata }) => siteRoleClaim(user.id, metadata),
+      // the site's sign-in reads the profile from userinfo: the same claim there
+      customUserInfoClaims: async ({ user, jwt }) => siteRoleClaimForClient(user.id, jwt as Record<string, unknown>),
+    }),
+    // D120, at a site: "Sign in with <platform>" -- public client + PKCE (no secret here); sign-up through it off
+    // (only the people the platform sent, with its ids); the ID token's role is applied in session.create.before.
+    ...(central
+      ? [
+          genericOAuth({
+            config: [
+              {
+                providerId: CENTRAL_PROVIDER_ID,
+                name: central.name,
+                discoveryUrl: `${central.issuer}/.well-known/openid-configuration`,
+                requireIdTokenVerification: true,
+                clientId: central.clientId,
+                pkce: true,
+                scopes: ["openid", "profile", "email"],
+                disableSignUp: true,
+                mapProfileToUser: (profile) => {
+                  noteCentralClaims(profile as Record<string, unknown>);
+                  return {};
+                },
+              },
+            ],
+          }),
+        ]
+      : []),
     // Paid self-service via Stripe -- only when STRIPE_* keys are set (src/billing/providers/stripe.ts).
     ...(stripePlugin ? [stripePlugin] : []),
   ],
