@@ -14,7 +14,9 @@ import { t } from "@/i18n";
 // else the host's org. Without one: email + password, plus "sign in with your organization"
 // (the email's domain finds the org's provider). New accounts come from /signup (D16).
 export const Route = createFileRoute("/login")({
-  validateSearch: (search: Record<string, unknown>): { redirect?: string; org?: string; done?: 1 } => ({
+  validateSearch: (search: Record<string, unknown>): { redirect?: string; org?: string; done?: 1; error?: string } => ({
+    // back from a provider that refused (e.g. D118's domain claim on "Continue with Google")
+    error: typeof search.error === "string" ? search.error.slice(0, 200) : undefined,
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
     org: typeof search.org === "string" ? search.org : undefined,
     done: search.done === 1 || search.done === "1" ? 1 : undefined,
@@ -60,7 +62,7 @@ async function activate(org: string | undefined) {
 const providerName = (k: string) => (k === "microsoft" ? "Microsoft" : k === "google" ? "Google" : t("signin.oidc"));
 
 function LoginPage() {
-  const { redirect, org: orgParam, done } = Route.useSearch();
+  const { redirect, org: orgParam, done, error: providerError } = Route.useSearch();
   const [org, setOrg] = useState<string | undefined>(orgParam ?? orgFromRedirect(redirect));
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
@@ -102,6 +104,8 @@ function LoginPage() {
     setPending(true);
     setError(null);
     const { error: signInError } = await authClient.signIn.email({ email, password });
+    // D118 domain claim: this email's organization signs its people in itself -- go there
+    if (signInError?.code === "ORGANIZATION_SIGN_IN_REQUIRED") return void sso({ email });
     if (signInError) {
       setError(signInError.message ?? t("auth.signInFailed"));
       setPending(false);
@@ -207,6 +211,7 @@ function LoginPage() {
         )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
+        {!error && providerError && <p className="text-sm text-destructive">{t("auth.providerRefused")}</p>}
         <p className="text-center text-sm text-muted-foreground">
           {t("auth.newHere")}{" "}
           <Link to="/signup" className="underline">

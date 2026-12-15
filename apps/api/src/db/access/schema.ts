@@ -19,9 +19,9 @@
 // canSubjectAccessSensor for the recursive walk that makes that cascade actually happen.
 import { jsonb } from "../jsonb";
 import { sql } from "drizzle-orm";
-import { index, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, pgSchema, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { assets, sensors } from "../schema";
-import { organization } from "../auth/schema";
+import { organization, team, user } from "../auth/schema";
 
 export const access = pgSchema("access");
 
@@ -88,3 +88,49 @@ export const apiKeys = access.table(
   },
   (t) => [index("api_keys_org_idx").on(t.organizationId)],
 );
+
+// D118: enterprise accounts above organizations (drizzle/access/0003). Cross-org: read with ownerDb only (OWNER_ONLY).
+export const enterpriseAccounts = access.table("enterprise_accounts", {
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  name: text("name").notNull(),
+  // the org whose sign-in provider (and verified domains) signs in the whole account
+  homeOrgId: uuid("home_org_id").references(() => organization.id, { onDelete: "set null" }),
+  createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const enterpriseOrgs = access.table("enterprise_orgs", {
+  accountId: uuid("account_id").notNull().references(() => enterpriseAccounts.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").primaryKey().references(() => organization.id, { onDelete: "cascade" }),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const enterpriseAdmins = access.table(
+  "enterprise_admins",
+  {
+    accountId: uuid("account_id").notNull().references(() => enterpriseAccounts.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").$type<"owner" | "admin">().notNull().default("admin"),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "enterprise_admins_pk", columns: [t.accountId, t.userId] })],
+);
+// An identity-provider group -> an org / team / role, applied at every SSO sign-in (src/login/groups.ts).
+export const ssoGroupMappings = access.table("sso_group_mappings", {
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  sourceOrgId: uuid("source_org_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  groupId: text("group_id").notNull(),
+  label: text("label"),
+  targetOrgId: uuid("target_org_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  teamId: uuid("team_id").references(() => team.id, { onDelete: "cascade" }),
+  role: text("role").$type<"member" | "admin">().notNull().default("member"),
+  teamRole: text("team_role").$type<"member" | "lead">().notNull().default("member"),
+  createdBy: uuid("created_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+// The memberships a mapping created -- leaving the group removes exactly these.
+export const ssoManagedMembers = access.table("sso_managed_members", {
+  userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull(),
+  teamId: uuid("team_id"),
+  mappingId: uuid("mapping_id").notNull().references(() => ssoGroupMappings.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

@@ -108,9 +108,10 @@ async function main() {
   await db
     .insert(plans)
     .values([
-      { code: "free", name: "Free", maxTeams: 1, maxMembers: 5, maxDevices: 10, maxDeviceGroups: 2, maxPlayers: 0, maxDomains: 0, includedApps: ["maps", "live"] },
+      { code: "free", name: "Free", maxTeams: 1, maxMembers: 5, maxDevices: 10, maxDeviceGroups: 2, maxPlayers: 0, maxDomains: 0, includedApps: ["maps", "live"], maxPerOwner: 1 },
       { code: "pro", name: "Pro", maxTeams: 10, maxMembers: 50, maxDevices: 500, maxDeviceGroups: 50, maxPlayers: 5, maxDomains: 3, selfService: true },
-      { code: "enterprise", name: "Enterprise" },
+      { code: "enterprise", name: "Enterprise", sso: true, whiteLabel: true, sites: true },
+      { code: "education", name: "Education", sso: true, whiteLabel: true, maxPerOwner: 1 },
     ])
     .onConflictDoNothing();
   const [existingSub] = await db.select().from(subscription).where(eq(subscription.referenceId, orgId)).limit(1);

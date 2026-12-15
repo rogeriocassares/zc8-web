@@ -46,6 +46,9 @@ export const plans = billing.table("plans", {
   whiteLabel: boolean("white_label").notNull().default(false),
   // Org admins manage their own sites (Administration › Sites, D84).
   sites: boolean("sites").notNull().default(false),
+  // D118: organization SSO + domain verification (Education, Enterprise); orgs of this plan one person may own (-1 = no cap).
+  sso: boolean("sso").notNull().default(false),
+  maxPerOwner: integer("max_per_owner").notNull().default(-1),
   // Display price (BRL cents per month); what a provider actually charges is its own price object.
   priceMonthlyCents: integer("price_monthly_cents"),
   // Stripe Price ids (dashboard); a plan without one can't be bought through Stripe.

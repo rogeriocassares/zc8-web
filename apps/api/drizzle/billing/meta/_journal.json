@@ -50,6 +50,13 @@
       "when": 1796500001031,
       "tag": "0006_usage_reported",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796500001040,
+      "tag": "0007_sso_education",
+      "breakpoints": true
     }
   ]
 }

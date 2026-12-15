@@ -302,6 +302,9 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
 - D114: Places' tree Select mode edits several places at once: `PATCH /api/orgs/:org/places {ids, set}` (all or nothing), checked by `preparePlacePatch` (shared with `PATCH /places/:id`).
 - D115: platform "Continue with Google" (Better Auth `socialProviders.google`, settings `auth.googleClientId/Secret`, `platformGoogle()` in `src/lib/auth.ts`): any Google account; a new account grants nothing (`/start`); orgs' own SSO unchanged.
 - D116: LoRaWAN downlink port = the device's own (`lns.devices.downlink_f_port`, Commands panel) else the model's; D117: the sensor map's loader watch + 10 s watchdog (3D → 2D, 2D → retry).
+- D118-D121 (accounts, links, deployments, NATS between platforms): plans `sso`/`max_per_owner`, Education plan; enterprise accounts
+  (`src/routes/enterprise.ts`, owner-only `access.enterprise_*`); Entra group mapping (`src/login/groups.ts`, every SSO login); domain claim
+  (`src/login/claim.ts`, Better Auth `session.create.before`). Next: organization links (D119), `auth.signup` + licensed mode, personal workspaces, site sign-in.
 - D107/D108: lab PCs = Inventory equipment type `computer` (trigger keeps `buildings.computers` in step; software/token: room managers or
   equipment editors). Supply tree: `assets.utility`, `point_supply` (fed_by, dated), `point_serves`; `src/routes/supply.ts` (tree, balance,
   live); Energy/Water › Supply; the map's flow lines are generated from it (`flows.ts` `supplyDesign`).

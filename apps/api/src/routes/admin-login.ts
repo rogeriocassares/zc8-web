@@ -20,6 +20,7 @@ import { Elysia, t } from "elysia";
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
+import { getOrgLimits } from "../billing/limits";
 import { member, organization, ssoProvider } from "../db/auth/schema";
 import { auth, platformGoogle } from "../lib/auth";
 import { appUrl } from "../lib/public-url";
@@ -140,6 +141,22 @@ function cleanDomains(input: string): string | null {
   return [...new Set(ds)].join(",");
 }
 
+// D118: organization SSO (providers, domain verification, "SSO required") is an Education / Enterprise plan feature.
+const SSO_PLAN = "organization sign-in (SSO) and verified domains are part of the Education and Enterprise plans";
+const ssoPlan = async (orgId: string) => (await getOrgLimits(orgId)).sso;
+
+// D118: a verified email domain belongs to one organization platform-wide (db here is ownerDb: other orgs' providers, a
+// deliberate cross-org read -- only whether a domain is taken).
+async function domainTakenElsewhere(orgId: string, domains: string[]): Promise<string | null> {
+  const rows = await db.select({ domain: ssoProvider.domain, org: ssoProvider.organizationId }).from(ssoProvider).where(eq(ssoProvider.domainVerified, true));
+  for (const r of rows) {
+    if (r.org === orgId) continue;
+    const hit = domainsOf(r.domain).find((d) => domains.includes(d));
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export const adminLoginRoutes = new Elysia()
   // D115: the platform-wide sign-in methods (the login page without an org, sign-up) and the redirect URI to register
   // at Google -- not a secret.
@@ -157,7 +174,8 @@ export const adminLoginRoutes = new Elysia()
         return { error: "unknown organization" };
       }
       const { policy, providers } = await orgLogin(org.id);
-      const usable = providers.filter((p) => p.domainVerified).map((p) => ({ providerId: p.providerId, kind: p.kind }));
+      // D118: an org whose plan lost SSO keeps its providers stored, but they aren't offered
+      const usable = (await ssoPlan(org.id)) ? providers.filter((p) => p.domainVerified).map((p) => ({ providerId: p.providerId, kind: p.kind })) : [];
       // Password stays available when no provider works yet, so a half-configured org isn't a wall.
       return { org: { slug: org.slug, name: org.name }, password: policy.password || usable.length === 0, providers: usable };
     },
@@ -192,7 +210,7 @@ export const adminLoginRoutes = new Elysia()
     async ({ request, params, set }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
-      return { ...(await loginView(ctx.org.id, ctx.org.slug)), isPlatformAdmin: ctx.isPlatformAdmin };
+      return { ...(await loginView(ctx.org.id, ctx.org.slug)), isPlatformAdmin: ctx.isPlatformAdmin, ssoPlan: await ssoPlan(ctx.org.id) };
     },
     { params: t.Object({ org: t.String() }), detail: { summary: "Org sign-in settings", tags: ["admin"] } },
   )
@@ -201,6 +219,7 @@ export const adminLoginRoutes = new Elysia()
     async ({ request, params, body, set }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
+      if (body.requireSso && !(await ssoPlan(ctx.org.id))) return (set.status = 402), { error: SSO_PLAN };
       const { providers } = await orgLogin(ctx.org.id);
       const working = providers.some((p) => p.domainVerified);
       if ((body.requireSso || !body.password) && !working) {
@@ -218,6 +237,7 @@ export const adminLoginRoutes = new Elysia()
     async ({ request, params, body, set }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
+      if (!(await ssoPlan(ctx.org.id))) return (set.status = 402), { error: SSO_PLAN };
       const issuer = issuerFor(body.kind, body.tenantId, body.issuer);
       if (!issuer) {
         set.status = 400;
@@ -314,6 +334,9 @@ export const adminLoginRoutes = new Elysia()
         set.status = 404;
         return { error: "not found" };
       }
+      if (!(await ssoPlan(ctx.org.id))) return (set.status = 402), { error: SSO_PLAN };
+      const taken = await domainTakenElsewhere(ctx.org.id, domainsOf(p.domain));
+      if (taken) return (set.status = 409), { error: `${taken} is already verified by another organization` };
       if (!(body?.force && ctx.isPlatformAdmin)) {
         for (const d of domainsOf(p.domain)) {
           const r = await verifyDomainTxt(d, txtToken(p.providerId, d));

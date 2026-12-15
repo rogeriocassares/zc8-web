@@ -11,6 +11,7 @@ import { PlatformHealth } from "./PlatformHealth";
 import { CatalogAdmin } from "./CatalogAdmin";
 import { OrgRequestsAdmin } from "./OrgRequestsAdmin";
 import { PlatformSettings } from "./PlatformSettings";
+import { EnterpriseAdmin } from "./EnterpriseAdmin";
 import { t } from "@/i18n";
 
 // Platform operators (user.role "admin"): organization requests, every tenant (create + invite its
@@ -19,7 +20,7 @@ import { t } from "@/i18n";
 // Only platform-wide things live here. The catalog is the list of *supported hardware* (vendors,
 // models = decoder routing keys) shared by every org; an org's own devices are managed in that
 // org's Devices app (/{org}/devices), never from this console.
-const TABS = { requests: t("platform.requests"), orgs: t("platform.orgs"), catalog: t("catalog.title"), video: t("admin.tabs.video"), influx: t("influx.title"), sites: t("admin.tabs.sites"), health: t("health.title"), usage: t("usage.platformTitle"), settings: t("platform.settings") } as const;
+const TABS = { requests: t("platform.requests"), orgs: t("platform.orgs"), enterprise: t("enterprise.title"), catalog: t("catalog.title"), video: t("admin.tabs.video"), influx: t("influx.title"), sites: t("admin.tabs.sites"), health: t("health.title"), usage: t("usage.platformTitle"), settings: t("platform.settings") } as const;
 type Tab = keyof typeof TABS;
 export function PlatformAdmin({ initialTab }: { initialTab?: string } = {}) {
   const { data } = useSuspenseQuery(platformOrgsQuery);
@@ -61,6 +62,7 @@ export function PlatformAdmin({ initialTab }: { initialTab?: string } = {}) {
 
       {tab === "requests" && <OrgRequestsAdmin plans={data.plans} />}
       {tab === "settings" && <PlatformSettings />}
+      {tab === "enterprise" && <EnterpriseAdmin />}
       {tab === "usage" && <PlanUsageAdmin plans={data.plans as unknown as Parameters<typeof PlanUsageAdmin>[0]["plans"]} />}
 
       {tab === "orgs" && (

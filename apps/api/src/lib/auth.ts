@@ -15,6 +15,8 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, organization } from "better-auth/plugins";
 import { sso } from "@better-auth/sso";
 import { autoJoin } from "../login/policy";
+import { applyGroupMappings } from "../login/groups";
+import { enforceDomainClaim } from "../login/claim";
 import { setting } from "../settings/store";
 import { ssoOrigins } from "../login/origins";
 import { and, eq } from "drizzle-orm";
@@ -69,6 +71,17 @@ export const auth = betterAuth({
   // by Google). It grants nothing: orgs come from invitations or an approved request (D16), and an org that requires its
   // own SSO still counts a membership only through its provider (src/login/policy.ts). Read at start (restart on change).
   socialProviders: platformGoogle() ? { google: { ...platformGoogle()!, prompt: "select_account" } } : undefined,
+  // D118 domain claim: an account of a domain an org claims (verified + SSO required) signs in only through that org's
+  // provider -- checked where every sign-in ends (src/login/claim.ts).
+  databaseHooks: {
+    session: {
+      create: {
+        before: async (session, ctx) => {
+          await enforceDomainClaim(session.userId, ctx?.path, (ctx?.params as { providerId?: string } | undefined)?.providerId);
+        },
+      },
+    },
+  },
   // Google proves the address: signing in with Google links to an existing zc8 account of the same email.
   account: { accountLinking: { enabled: true, trustedProviders: ["google"] } },
   // Better Auth refuses to accept/reject an invitation from an unverified email (otherwise anyone
@@ -177,7 +190,11 @@ export const auth = betterAuth({
       domainVerification: { enabled: true, tokenPrefix: "zc8-sso" },
       organizationProvisioning: { disabled: true },
       provisionUserOnEveryLogin: true,
-      provisionUser: async ({ user, provider }) => autoJoin(user, provider as never),
+      // Every sign-in: the org's domain auto-join (D61), then its Entra group mappings (D118, src/login/groups.ts).
+      provisionUser: async ({ user, provider, userInfo, token }) => {
+        await autoJoin(user, provider as never);
+        await applyGroupMappings(user, provider as never, userInfo, token as never);
+      },
     }),
     // Paid self-service via Stripe -- only when STRIPE_* keys are set (src/billing/providers/stripe.ts).
     ...(stripePlugin ? [stripePlugin] : []),

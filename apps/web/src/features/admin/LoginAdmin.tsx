@@ -21,7 +21,7 @@ type Provider = {
   txt: { domain: string; name: string; value: string }[];
 };
 type Policy = { password: boolean; requireSso: boolean; autoJoin: boolean };
-type LoginData = { policy: Policy; callbackBase: string; providers: Provider[]; loginUrl: string; isPlatformAdmin: boolean };
+type LoginData = { policy: Policy; callbackBase: string; providers: Provider[]; loginUrl: string; isPlatformAdmin: boolean; ssoPlan: boolean };
 type OrgSetting = { key: string; group: string; kind: string; own: boolean; value: string | null; inherited: boolean };
 
 const loginQuery = (org: string) =>
@@ -106,6 +106,8 @@ function SignInSection({ org }: { org: string }) {
       <h2 className="font-semibold">{t("signin.title")}</h2>
       <p className="mb-3 text-sm text-muted-foreground">{t("signin.help", { org })}</p>
       {error && <div className="mb-3 rounded bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>}
+      {/* D118: organization SSO is an Education / Enterprise feature */}
+      {!data.ssoPlan && <div className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">{t("signin.ssoPlan")}</div>}
 
       <h3 className="mb-2 text-sm font-medium">{t("signin.policy")}</h3>
       <div className="mb-4 flex flex-col gap-2 text-sm">
@@ -139,7 +141,9 @@ function SignInSection({ org }: { org: string }) {
         ))}
       </ul>
 
-      <AddProvider org={org} callbackBase={data.callbackBase} onAdd={(body) => run.mutate(() => adminCall("POST", `${base}/providers`, body))} busy={run.isPending} />
+      {data.ssoPlan && <AddProvider org={org} callbackBase={data.callbackBase} onAdd={(body) => run.mutate(() => adminCall("POST", `${base}/providers`, body))} busy={run.isPending} />}
+
+      <GroupMappings org={org} />
 
       <p className="mt-3 text-xs text-muted-foreground">
         {t("signin.loginLink")}: <span className="font-mono">{`${window.location.origin}/login?org=${org}`}</span>
@@ -361,5 +365,93 @@ function OrgKeysSection({ org }: { org: string }) {
         </div>
       </div>
     </section>
+  );
+}
+
+// D118: identity-provider groups -> organization / team / role, applied at every SSO sign-in. Entra sends a group's object
+// id in the ID token once IT adds the groups claim (app registration > Token configuration). For an enterprise account's
+// home organization, a mapping may point at any organization of the account.
+type GroupMapping = { id: string; groupId: string; label: string | null; targetOrgId: string; teamId: string | null; role: "member" | "admin"; teamRole: "member" | "lead" };
+type MappingData = { orgs: { id: string; slug: string; name: string }[]; teams: { id: string; name: string; organizationId: string }[]; mappings: GroupMapping[]; sso: boolean };
+
+export function GroupMappings({ org }: { org: string }) {
+  const qc = useQueryClient();
+  const base = `/api/orgs/${org}/admin/login/group-mappings`;
+  const q = useQuery({ queryKey: ["org-login", org, "group-mappings"], queryFn: () => adminCall("GET", base) as Promise<MappingData> });
+  const [error, setError] = useState<string | null>(null);
+  const run = useMutation({
+    mutationFn: (fn: () => Promise<unknown>) => fn(),
+    onMutate: () => setError(null),
+    onError: (e) => setError((e as Error).message),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["org-login", org, "group-mappings"] }),
+  });
+  const [f, setF] = useState({ groupId: "", label: "", targetOrgId: "", teamId: "", role: "member", teamRole: "member" });
+  const d = q.data;
+  if (!d?.sso) return null;
+  const target = f.targetOrgId || d.orgs[0]?.id || "";
+  const orgName = (id: string) => d.orgs.find((o) => o.id === id)?.name ?? "…";
+  const teamName = (id: string | null) => (id ? (d.teams.find((x) => x.id === id)?.name ?? "…") : null);
+  return (
+    <div className="mt-4 border-t pt-4">
+      <h3 className="mb-1 text-sm font-medium">{t("signin.groups.title")}</h3>
+      <p className="mb-2 text-xs text-muted-foreground">{t("signin.groups.help")}</p>
+      {error && <p className="mb-2 rounded bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      {d.mappings.length > 0 && (
+        <ul className="mb-3 divide-y rounded border text-sm">
+          {d.mappings.map((m) => (
+            <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span>
+                <span className="font-medium">{m.label || m.groupId}</span>
+                {m.label && <span className="ml-1 font-mono text-xs text-muted-foreground">{m.groupId}</span>}
+                <span className="block text-xs text-muted-foreground">
+                  → {orgName(m.targetOrgId)} · {t(`signin.groups.role.${m.role}`)}
+                  {m.teamId && ` · ${teamName(m.teamId)} (${t(`signin.groups.teamRole.${m.teamRole}`)})`}
+                </span>
+              </span>
+              <Button size="xs" variant="ghost" disabled={run.isPending} onClick={() => confirm(t("signin.groups.deleteConfirm")) && run.mutate(() => adminCall("DELETE", `${base}/${m.id}`))}>
+                {t("common.delete")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run.mutate(async () => {
+            await adminCall("POST", base, { groupId: f.groupId, label: f.label || undefined, targetOrgId: target, teamId: f.teamId || null, role: f.role, teamRole: f.teamRole });
+            setF({ ...f, groupId: "", label: "" });
+          });
+        }}
+      >
+        <input required placeholder={t("signin.groups.groupId")} value={f.groupId} onChange={(e) => setF({ ...f, groupId: e.target.value })} className={`${input} w-72 font-mono text-xs`} />
+        <input placeholder={t("signin.groups.label")} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} className={`${input} w-40`} />
+        {d.orgs.length > 1 && (
+          <select value={target} onChange={(e) => setF({ ...f, targetOrgId: e.target.value, teamId: "" })} className={input} aria-label={t("signin.groups.org")}>
+            {d.orgs.map((o) => (
+              <option key={o.id} value={o.id}>{o.name}</option>
+            ))}
+          </select>
+        )}
+        <select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} className={input} aria-label={t("signin.groups.orgRole")}>
+          <option value="member">{t("signin.groups.role.member")}</option>
+          <option value="admin">{t("signin.groups.role.admin")}</option>
+        </select>
+        <select value={f.teamId} onChange={(e) => setF({ ...f, teamId: e.target.value })} className={input} aria-label={t("signin.groups.team")}>
+          <option value="">{t("signin.groups.noTeam")}</option>
+          {d.teams.filter((x) => x.organizationId === target).map((x) => (
+            <option key={x.id} value={x.id}>{x.name}</option>
+          ))}
+        </select>
+        {f.teamId && (
+          <select value={f.teamRole} onChange={(e) => setF({ ...f, teamRole: e.target.value })} className={input} aria-label={t("signin.groups.teamRoleLabel")}>
+            <option value="member">{t("signin.groups.teamRole.member")}</option>
+            <option value="lead">{t("signin.groups.teamRole.lead")}</option>
+          </select>
+        )}
+        <Button size="sm" type="submit" disabled={run.isPending || !target}>{t("signin.groups.add")}</Button>
+      </form>
+    </div>
   );
 }

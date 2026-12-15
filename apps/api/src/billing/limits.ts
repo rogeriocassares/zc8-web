@@ -1,15 +1,16 @@
 // Plan limits for an organization (src/db/billing/schema.ts): the plan of its newest
 // active/trialing subscription. No subscription = the "free" plan's limits; no "free" plan row
 // either = unlimited (-1), so a fresh database without billing seeds never locks anyone out.
+import { member } from "../db/auth/schema";
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { deviceGroups, devices } from "../db/schema";
 import { players } from "../db/kiosk/schema";
-import { db } from "../db/client";
+import { db, ownerDb } from "../db/client";
 import { plans, subscription, type Plan } from "../db/billing/schema";
 import { orgApps, orgDomains, projects, teamApps } from "../db/projects/schema";
 import { APP_SLUGS } from "@zc8/types";
 
-export type PlanLimits = Pick<Plan, "code" | "maxTeams" | "maxMembers" | "maxDevices" | "maxDeviceGroups" | "maxPlayers" | "maxDomains" | "whiteLabel" | "sites" | "includedApps">;
+export type PlanLimits = Pick<Plan, "code" | "maxTeams" | "maxMembers" | "maxDevices" | "maxDeviceGroups" | "maxPlayers" | "maxDomains" | "whiteLabel" | "sites" | "includedApps" | "sso" | "maxPerOwner">;
 
 const UNLIMITED: PlanLimits = {
   code: "unlimited",
@@ -22,7 +23,29 @@ const UNLIMITED: PlanLimits = {
   whiteLabel: true,
   sites: true,
   includedApps: null,
+  sso: true,
+  maxPerOwner: -1,
 };
+
+// D118: how many orgs on this plan the person already owns -- Free and Education allow one (a personal workspace; one
+// org per institution). null = within the cap, else the refusal.
+export async function ownerCapReached(userId: string, planCode: string): Promise<string | null> {
+  const [plan] = await ownerDb.select().from(plans).where(eq(plans.code, planCode));
+  if (!plan || plan.maxPerOwner < 0) return null;
+  // ownerDb: the person's orgs across tenants (a deliberate cross-org read -- only counts, nothing returned).
+  const owned = await ownerDb.select({ org: member.organizationId }).from(member).where(and(eq(member.userId, userId), eq(member.role, "owner")));
+  let n = 0;
+  for (const { org } of owned) {
+    const [sub] = await ownerDb
+      .select({ plan: subscription.plan })
+      .from(subscription)
+      .where(and(eq(subscription.referenceId, org), inArray(subscription.status, ["active", "trialing"])))
+      .orderBy(desc(subscription.createdAt))
+      .limit(1);
+    if ((sub?.plan ?? "free") === planCode) n++;
+  }
+  return n >= plan.maxPerOwner ? `a person may own ${plan.maxPerOwner} ${plan.name} organization${plan.maxPerOwner === 1 ? "" : "s"} (owns ${n})` : null;
+}
 
 export async function getOrgLimits(organizationId: string): Promise<PlanLimits> {
   const [row] = await db

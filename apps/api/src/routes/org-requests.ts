@@ -25,7 +25,7 @@ import { ORG_REQUEST_STATUSES, ORG_SEGMENTS, orgRequests } from "../db/projects/
 import { plans } from "../db/billing/schema";
 import { slugify } from "../lib/slug";
 import { sendMail } from "../lib/mail";
-import { setOrgPlan } from "../billing/limits";
+import { setOrgPlan, ownerCapReached } from "../billing/limits";
 import { webUrl } from "../lib/public-url";
 
 type Set = { status?: number | string };
@@ -220,6 +220,13 @@ export const orgRequestRoutes = new Elysia()
       if (!plan) {
         set.status = 400;
         return { error: `unknown plan "${planCode}"` };
+      }
+      // D118: Free and Education allow one org per owner (a personal workspace; one org per institution).
+      const [pending] = await db.select({ requestedBy: orgRequests.requestedBy }).from(orgRequests).where(eq(orgRequests.id, params.id));
+      const cap = pending ? await ownerCapReached(pending.requestedBy, planCode) : null;
+      if (cap) {
+        set.status = 409;
+        return { error: `${cap}: approve it on another plan` };
       }
       // Claim the request first: two admins approving at once can't create two orgs.
       const [req] = await db
