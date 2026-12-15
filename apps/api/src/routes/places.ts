@@ -254,6 +254,65 @@ async function readBody(request: Request, max: number) {
 
 const params = t.Object({ org: t.String(), id: t.String({ format: "uuid" }) });
 
+const placePatch = t.Partial(t.Object({ ...placeFields, shape: t.Union([rect, t.Null()]), sort: t.Integer({ minimum: 0, maximum: 10000 }), booking: oneOf([...BOOKING_MODES]) }));
+type PlacePatch = (typeof placePatch)["static"];
+type PlacePlan = { id: string; ap: Partial<typeof assets.$inferInsert>; sp: Partial<typeof placeDetails.$inferInsert> };
+type PlanError = { error: string; status: number; name?: string };
+
+// One place's edit, checked (rights, moving, parent, code, outline, fields its kind has) and turned into the rows to write.
+// Shared by the single edit and the group edit (D114), so both say no for the same reasons.
+async function preparePlacePatch(ctx: Ctx, id: string, body: PlacePatch): Promise<PlacePlan | PlanError> {
+  const { a, rights } = ctx;
+  const cur = await onePlace(a.orgId, id);
+  if (!cur) return { error: "place not found", status: 404 };
+  const name = cur.asset.asset_name;
+  const kind = cur.asset.asset_type as PlaceKind;
+  if (!(await canEditPlace(ctx, cur.asset)) || (body.teamId !== undefined && !teamAllowed(rights, body.teamId) && !(managesAny(ctx, "admin") && !!body.teamId && rights.member.has(body.teamId))))
+    return { error: "only org owners/admins, or the leads of the owning team, can edit this place", status: 403, name };
+  // D102: moving a place (a new parent: the tree's drag and drop, or the form) is for who may create places, and only
+  // into a place they may edit (or to the top, for a site / building / area)
+  if (body.parentId !== undefined && (body.parentId ?? null) !== cur.asset.parent_asset_id) {
+    const mayCreate = rights.orgAdmin || rights.lead.size > 0 || ctx.mgr.some((m) => m.role === "admin" && m.scopeId === null);
+    const dest = body.parentId ? await onePlace(a.orgId, body.parentId) : null;
+    if (!mayCreate || (body.parentId && (!dest || !(await canEditPlace(ctx, dest.asset)))))
+      return { error: "only org owners/admins, team leads and the org's building managers move places, and only into places they may edit", status: 403, name };
+  }
+  if (body.parentId !== undefined) {
+    const bad = await checkParent(a.orgId, kind, body.parentId, id);
+    if (bad) return { error: bad, status: 400, name };
+  }
+  // a space's own fields only on spaces (a group edit may mix kinds: the form offers them only when every place is one)
+  if ((body.use !== undefined || body.capacity !== undefined || body.booking !== undefined) && !(SPACE_KINDS as readonly string[]).includes(kind))
+    return { error: `a ${kind} has no use, capacity or booking`, status: 400, name };
+  if (body.level !== undefined && kind !== "floor") return { error: `a ${kind} has no level`, status: 400, name };
+  const ap: Partial<typeof assets.$inferInsert> = { updated_at: new Date() };
+  if (body.name !== undefined) ap.asset_name = body.name.trim();
+  try {
+    if (body.code !== undefined) ap.code = normalizePlaceCode(body.code);
+    if (body.boundary !== undefined) ap.boundary = normalizeBoundary(cur.asset.asset_type ?? "", body.boundary);
+  } catch (e) {
+    if (e instanceof PlaceError) return { error: e.message, status: e.status, name };
+    throw e;
+  }
+  if (body.parentId !== undefined) ap.parent_asset_id = body.parentId;
+  if (body.teamId !== undefined) ap.team_id = body.teamId;
+  if (body.coords !== undefined) ap.asset_coords = body.coords;
+  const sp: Partial<typeof placeDetails.$inferInsert> = { updatedAt: new Date() };
+  if (body.level !== undefined) sp.level = body.level;
+  if (body.areaM2 !== undefined) sp.areaM2 = body.areaM2;
+  if (body.capacity !== undefined) sp.capacity = body.capacity;
+  if (body.use !== undefined) sp.use = body.use;
+  if (body.shape !== undefined) sp.shape = body.shape as Rect | null;
+  if (body.sort !== undefined) sp.sort = body.sort;
+  if (body.booking !== undefined) sp.booking = body.booking;
+  return { id, ap, sp };
+}
+
+async function writePlacePatch(tx: Pick<typeof db, "update" | "insert">, orgId: string, plan: PlacePlan) {
+  await tx.update(assets).set(plan.ap).where(eq(assets.id, plan.id));
+  await tx.insert(placeDetails).values({ assetId: plan.id, organizationId: orgId, ...plan.sp }).onConflictDoUpdate({ target: placeDetails.assetId, set: plan.sp });
+}
+
 export const placesRoutes = new Elysia()
   .get("/api/orgs/:org/places", async ({ request, set, params }) => {
     const ctx = await access(request, set, params.org);
@@ -360,67 +419,10 @@ export const placesRoutes = new Elysia()
     async ({ request, set, params, body }) => {
       const ctx = await access(request, set, params.org);
       if ("error" in ctx) return ctx;
-      const { a, rights } = ctx;
-      const cur = await onePlace(a.orgId, params.id);
-      if (!cur) {
-        set.status = 404;
-        return { error: "place not found" };
-      }
-      if (!(await canEditPlace(ctx, cur.asset)) || (body.teamId !== undefined && !teamAllowed(rights, body.teamId) && !(managesAny(ctx, "admin") && !!body.teamId && rights.member.has(body.teamId)))) {
-        set.status = 403;
-        return { error: "only org owners/admins, or the leads of the owning team, can edit this place" };
-      }
-      // D102: moving a place (a new parent: the tree's drag and drop, or the form) is for who may create places, and only
-      // into a place they may edit (or to the top, for a site / building / area)
-      if (body.parentId !== undefined && (body.parentId ?? null) !== cur.asset.parent_asset_id) {
-        const mayCreate = rights.orgAdmin || rights.lead.size > 0 || ctx.mgr.some((m) => m.role === "admin" && m.scopeId === null);
-        const dest = body.parentId ? await onePlace(a.orgId, body.parentId) : null;
-        if (!mayCreate || (body.parentId && (!dest || !(await canEditPlace(ctx, dest.asset))))) {
-          set.status = 403;
-          return { error: "only org owners/admins, team leads and the org's building managers move places, and only into places they may edit" };
-        }
-      }
-      if (body.parentId !== undefined) {
-        const bad = await checkParent(a.orgId, cur.asset.asset_type as PlaceKind, body.parentId, params.id);
-        if (bad) {
-          set.status = 400;
-          return { error: bad };
-        }
-      }
-      const ap: Partial<typeof assets.$inferInsert> = { updated_at: new Date() };
-      if (body.name !== undefined) ap.asset_name = body.name.trim();
-      if (body.code !== undefined) {
-        try {
-          ap.code = normalizePlaceCode(body.code);
-        } catch (e) {
-          if (e instanceof PlaceError) return (set.status = e.status), { error: e.message };
-          throw e;
-        }
-      }
-      if (body.parentId !== undefined) ap.parent_asset_id = body.parentId;
-      if (body.teamId !== undefined) ap.team_id = body.teamId;
-      if (body.coords !== undefined) ap.asset_coords = body.coords;
-      if (body.boundary !== undefined) {
-        try {
-          ap.boundary = normalizeBoundary(cur.asset.asset_type ?? "", body.boundary);
-        } catch (e) {
-          if (e instanceof PlaceError) return (set.status = e.status), { error: e.message };
-          throw e;
-        }
-      }
-      const sp: Partial<typeof placeDetails.$inferInsert> = { updatedAt: new Date() };
-      if (body.level !== undefined) sp.level = body.level;
-      if (body.areaM2 !== undefined) sp.areaM2 = body.areaM2;
-      if (body.capacity !== undefined) sp.capacity = body.capacity;
-      if (body.use !== undefined) sp.use = body.use;
-      if (body.shape !== undefined) sp.shape = body.shape as Rect | null;
-      if (body.sort !== undefined) sp.sort = body.sort;
-      if (body.booking !== undefined) sp.booking = body.booking;
+      const plan = await preparePlacePatch(ctx, params.id, body);
+      if ("error" in plan) return (set.status = plan.status), { error: plan.error };
       try {
-        await db.transaction(async (tx) => {
-          await tx.update(assets).set(ap).where(eq(assets.id, params.id));
-          await tx.insert(placeDetails).values({ assetId: params.id, organizationId: a.orgId, ...sp }).onConflictDoUpdate({ target: placeDetails.assetId, set: sp });
-        });
+        await db.transaction((tx) => writePlacePatch(tx, ctx.a.orgId, plan));
       } catch (e) {
         const f = placeFailure(e);
         if (!f) throw e;
@@ -428,7 +430,69 @@ export const placesRoutes = new Elysia()
       }
       return { ok: true };
     },
-    { params, body: t.Partial(t.Object({ ...placeFields, shape: t.Union([rect, t.Null()]), sort: t.Integer({ minimum: 0, maximum: 10000 }), booking: oneOf([...BOOKING_MODES]) })) },
+    { params, body: placePatch },
+  )
+  // D114: one change to several places at once (Places › tree › Select): the fields they share -- team, where they are,
+  // area, and for spaces use / capacity / booking. All or nothing: every place is checked like a single edit first.
+  .patch(
+    "/api/orgs/:org/places",
+    async ({ request, set, params, body }) => {
+      const ctx = await access(request, set, params.org);
+      if ("error" in ctx) return ctx;
+      const ids = [...new Set(body.ids)];
+      const plans: PlacePlan[] = [];
+      for (const id of ids) {
+        const plan = await preparePlacePatch(ctx, id, body.set);
+        if ("error" in plan) return (set.status = plan.status), { error: plan.name ? `${plan.name}: ${plan.error}` : plan.error };
+        plans.push(plan);
+      }
+      try {
+        await db.transaction(async (tx) => {
+          for (const plan of plans) await writePlacePatch(tx, ctx.a.orgId, plan);
+        });
+      } catch (e) {
+        const f = placeFailure(e);
+        if (!f) throw e;
+        return (set.status = f.status), { error: f.error };
+      }
+      return { ok: true, updated: plans.length };
+    },
+    {
+      params: t.Object({ org: t.String() }),
+      body: t.Object({
+        ids: t.Array(t.String({ format: "uuid" }), { minItems: 1, maxItems: 500 }),
+        set: t.Partial(t.Object({ parentId: placeFields.parentId, teamId: placeFields.teamId, areaM2: placeFields.areaM2, capacity: placeFields.capacity, use: placeFields.use, booking: oneOf([...BOOKING_MODES]) })),
+      }),
+    },
+  )
+  // D114: delete several places at once (Places › Select › Edit). Like one delete -- rights, nothing inside, no devices or
+  // sensors -- except that places inside another selected one go with it (deepest first). All or nothing.
+  .delete(
+    "/api/orgs/:org/places",
+    async ({ request, set, params, body }) => {
+      const ctx = await access(request, set, params.org);
+      if ("error" in ctx) return ctx;
+      const ids = [...new Set(body.ids)];
+      const chosen = new Set(ids);
+      const depth = new Map<string, number>();
+      for (const id of ids) {
+        const cur = await onePlace(ctx.a.orgId, id);
+        if (!cur) return (set.status = 404), { error: "place not found" };
+        const name = cur.asset.asset_name;
+        if (!(await canEditPlace(ctx, cur.asset))) return (set.status = 403), { error: `${name}: only org owners/admins, the leads of the owning team or the building's managers can delete this place` };
+        const kids = await db.select({ id: assets.id }).from(assets).where(eq(assets.parent_asset_id, id));
+        if (kids.some((k) => !chosen.has(k.id))) return (set.status = 409), { error: `${name}: move or delete what is inside it first (places, points, equipment), or select it too` };
+        const [dev] = await db.select({ id: devices.id }).from(devices).where(eq(devices.asset_id, id)).limit(1);
+        const [sen] = await db.select({ id: sensors.id }).from(sensors).where(eq(sensors.asset_id, id)).limit(1);
+        if (dev || sen) return (set.status = 409), { error: `${name}: move its devices out first` };
+        depth.set(id, (await ctx.chainOf(id)).length);
+      }
+      await db.transaction(async (tx) => {
+        for (const id of [...ids].sort((a, b) => depth.get(b)! - depth.get(a)!)) await tx.delete(assets).where(and(eq(assets.id, id), eq(assets.organization_id, ctx.a.orgId)));
+      });
+      return { ok: true, deleted: ids.length };
+    },
+    { params: t.Object({ org: t.String() }), body: t.Object({ ids: t.Array(t.String({ format: "uuid" }), { minItems: 1, maxItems: 500 }) }) },
   )
   // D104: the order of one place's children (or of the places at the top): drag and drop in the tree. Same rights as
   // moving: who may create places, in a place they may edit. ids = every child of that parent, in the new order.

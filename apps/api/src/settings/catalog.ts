@@ -91,6 +91,11 @@ export const PLATFORM_SETTINGS: SettingDef[] = [
   // Better Auth's signing secret: generated on the first start when neither this row nor the old
   // variable exists (src/settings/store.ts). Never shown.
   { key: "auth.secret", group: "auth", kind: "secret", env: ["BETTER_AUTH_SECRET"], restart: true, internal: true, envFirst: true },
+  // D115: "Continue with Google" for everyone (any Google account, gmail included) -- the platform's own OAuth client
+  // (Google Cloud console, Web application, redirect URI {public address}/api/auth/callback/google). A new account
+  // grants nothing (like /signup, D16). Both set = the button shows; an org's own SSO stays its own (D61).
+  { key: "auth.googleClientId", group: "auth", kind: "text", env: ["GOOGLE_CLIENT_ID"], restart: true },
+  { key: "auth.googleClientSecret", group: "auth", kind: "secret", env: ["GOOGLE_CLIENT_SECRET"], restart: true },
   // First-run code for /setup (src/routes/setup.ts): exists only until the first platform admin.
   { key: "setup.code", group: "auth", kind: "secret", internal: true },
 ];

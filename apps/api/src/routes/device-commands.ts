@@ -6,6 +6,7 @@
 //   PUT    /api/orgs/:org/devices/:id/configs/:kind        { desired }  (kind: measurements | settings)
 //   POST   /api/orgs/:org/devices/:id/rotation             start/restart the measurement rotation
 //   POST   /api/orgs/:org/devices/:id/settings/apply       send the desired settings (only what changed)
+//   PUT    /api/orgs/:org/devices/:id/downlink-port         { fPort | null }  this device's own LoRaWAN port (D116)
 //   POST   /api/orgs/:org/command-jobs/:id/cancel
 //   GET    /api/orgs/:org/command-schedules?device=        schedules (one device, or all)
 //   POST   /api/orgs/:org/command-schedules                { label, cron, action, deviceId | deviceGroupId }
@@ -19,7 +20,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, ownerDb } from "../db/client";
 import { teamMember } from "../db/auth/schema";
 import { deviceGroups, devices } from "../db/schema";
-import { type ScheduleAction, commandJobs, commandSchedules, deviceConfigs, lnsDownlinks, lnsUplinks, meterCommands, meterUplinks, modelCapabilities } from "../db/lns/schema";
+import { type ScheduleAction, commandJobs, commandSchedules, deviceConfigs, lnsDevices, lnsDownlinks, lnsUplinks, meterCommands, meterUplinks, modelCapabilities } from "../db/lns/schema";
 import { isDenied, resolveAccess } from "../access/guard";
 import { requirePlatformAdmin } from "./platform";
 import { CommandError, applySettings, availableCommands, cancelJob, lnsLink, runAction, sendCommand, startRotation } from "../lns/engine";
@@ -70,6 +71,18 @@ const ACTION = t.Union([
 ]);
 
 export const deviceCommandRoutes = new Elysia()
+  .put(
+    "/api/orgs/:org/devices/:id/downlink-port",
+    async ({ request, set, params, body }) => {
+      const ctx = await deviceAccess(request, set, params.org, params.id, true);
+      if ("error" in ctx) return ctx;
+      const link = await lnsLink(ctx.device);
+      if (!link) return fail(set, 400, "this device isn't linked to a LoRaWAN network server device");
+      await db.update(lnsDevices).set({ downlinkFPort: body.fPort }).where(eq(lnsDevices.id, link.device.id));
+      return { ok: true, fPort: body.fPort };
+    },
+    { params: idP, body: t.Object({ fPort: t.Union([t.Integer({ minimum: 1, maximum: 223 }), t.Null()]) }), detail: { summary: "This device's own LoRaWAN downlink port (D116)", tags: ["commands"] } },
+  )
   .get(
     "/api/orgs/:org/devices/:id/commands",
     async ({ request, set, params }) => {
@@ -100,6 +113,8 @@ export const deviceCommandRoutes = new Elysia()
         canSend: ctx.canSend && (!!link || nats || (mqtt && !!device.serial_number)),
         reason: link || nats ? null : mqtt ? (device.serial_number ? null : "set the meter's serial number: it names the MQTT topic the meter takes commands on") : "this device isn't linked to a LoRaWAN network server device",
         events: !!link?.server.mqttUrl,
+        // D116: the LoRaWAN port commands go out on -- the device's own, else the model's
+        downlink: link ? { own: link.device.downlinkFPort ?? null, model: cap?.downlinkFPort ?? null } : null,
         link: link ? { devEui: link.device.devEui, lastSeenAt: link.device.lastSeenAt, batteryLevel: link.device.batteryLevel, rssi: link.device.lastRssi, snr: link.device.lastSnr, dr: link.device.lastDr } : null,
         lastUplink: lastUp ?? null,
         commands: cmds,
@@ -107,7 +122,7 @@ export const deviceCommandRoutes = new Elysia()
         measurements: codec?.measurementIds
           ? {
               available: Object.keys(codec.measurementIds).sort(),
-              frameConfigured: mqtt ? !!device.serial_number : codec.selection ? !!cap?.downlinkFPort : !!cap?.measurementFrame,
+              frameConfigured: mqtt ? !!device.serial_number : codec.selection ? !!(link?.device.downlinkFPort ?? cap?.downlinkFPort) : !!cap?.measurementFrame,
               maxIds: codec.selection?.maxIds ?? cap?.measurementFrame?.maxIds ?? null,
               fields: codec.selection?.fields ?? [],
             }

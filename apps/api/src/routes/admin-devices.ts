@@ -26,7 +26,7 @@ import { db } from "../db/client";
 import { requireOrgAdmin } from "../access/org-admin";
 import { checkLimit } from "../billing/limits";
 import { registerDevice, registerFailure } from "../devices/register";
-import { MQTT_METER_MODELS, issueDeviceCredential, revokeDeviceCredential } from "../devices/credentials";
+import { MQTT_METER_MODELS, issueDeviceCredential, revokeDeviceCredential, viaNetworkServer } from "../devices/credentials";
 import { natsMqttUrl } from "../lns/mqtt-url";
 import {
   assets,
@@ -68,6 +68,7 @@ export const adminDeviceRoutes = new Elysia()
             id: devices.id,
             device_model: devices.device_model,
             device_type: devices.device_type,
+            kind: devices.kind,
             serial_number: devices.serial_number,
             dev_eui: devices.dev_eui,
             mac_address: devices.mac_address,
@@ -103,6 +104,8 @@ export const adminDeviceRoutes = new Elysia()
         devices: deviceRows.map((d) => ({
           ...d,
           credential: d.credential_active === null ? "none" : d.credential_active ? "active" : "revoked",
+          // D111: no device credential -- it connects through its network server
+          via_network_server: viaNetworkServer(d),
           groups: memberRows.filter((m) => m.device_id === d.id).map((m) => m.device_group_id),
         })),
         groups: groupRows.map((g) => ({
@@ -227,12 +230,16 @@ export const adminDeviceRoutes = new Elysia()
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
       const [device] = await db
-        .select({ id: devices.id, model: devices.device_model, serial: devices.serial_number })
+        .select({ id: devices.id, model: devices.device_model, serial: devices.serial_number, device_type: devices.device_type, kind: devices.kind })
         .from(devices)
         .where(and(eq(devices.id, params.id), eq(devices.organization_id, ctx.org.id)));
       if (!device) {
         set.status = 404;
         return { error: "device not found" };
+      }
+      if (viaNetworkServer(device)) {
+        set.status = 409;
+        return { error: "a LoRaWAN device connects through its network server: it gets no device credential" };
       }
       const { token } = await issueDeviceCredential(device.id, device.model);
       // The only time the secret leaves the server.

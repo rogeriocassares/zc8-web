@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, GripVertical, Pencil, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { t } from "@/i18n";
+import { sensorTypeLabel, t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
   chartCatalogQuery,
@@ -131,7 +131,9 @@ export function ChartsBoard({
   const cols = Math.max(1, Math.min(grid.cols, vp.w < 640 ? 1 : vp.w < 1024 ? 2 : vp.w < 1400 ? 3 : grid.cols));
   const avail = vp.h - topH - 24;
   const rows = grid.rows === "auto" ? Math.max(2, Math.min(7, Math.floor(avail / (MIN_CHART + CARD_CHROME + 16)))) : grid.rows;
-  const chartH = Math.max(80, Math.floor((avail - 16 * (rows - 1)) / rows) - CARD_CHROME);
+  // Phones: one column and charts tall enough to read (and to give mixed units their own lanes) -- scroll instead.
+  const phone = vp.w < 640;
+  const chartH = Math.max(phone ? 190 : 80, Math.floor((avail - 16 * (rows - 1)) / rows) - CARD_CHROME);
 
   if (error) return <p className="text-sm text-destructive">{(error as Error).message}</p>;
   if (!cat) return <div className="h-64 animate-pulse rounded-xl bg-muted" />;
@@ -211,7 +213,7 @@ export function ChartsBoard({
             ))}
           </div>
           <ChartToolbar />
-          <label className="flex items-center gap-1 text-xs text-muted-foreground">
+          <label className="hidden items-center gap-1 text-xs text-muted-foreground sm:flex">
             {t("chartsBoard.cols")}
             <select className={sel} value={grid.cols} onChange={(e) => setGridPrefs({ ...grid, cols: Number(e.target.value) })}>
               {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -219,7 +221,7 @@ export function ChartsBoard({
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-1 text-xs text-muted-foreground">
+          <label className="hidden items-center gap-1 text-xs text-muted-foreground sm:flex">
             {t("chartsBoard.rows")}
             <select className={sel} value={String(grid.rows)} onChange={(e) => setGridPrefs({ ...grid, rows: e.target.value === "auto" ? "auto" : Number(e.target.value) })}>
               <option value="auto">{t("chartsBoard.rowsAuto", { n: rows })}</option>
@@ -332,8 +334,18 @@ function GlobalFilter({ layout }: { layout: ChartLayout }) {
   const hidden = g.filter.length ? layout.filter((c) => c.items.length && !c.items.some((i) => g.filter.includes(i.s))).length : 0;
   return (
     <div className="flex items-start gap-2">
-      <span className="shrink-0 pt-0.5 text-xs font-medium">{t("chartsBoard.filterAll")}</span>
-      <div className="flex max-h-[3.75rem] flex-1 flex-wrap gap-1 overflow-y-auto">
+      {/* the label, and right under it what the filter does: Clear + how many charts it hides */}
+      <div className="flex shrink-0 flex-col items-start gap-1 pt-0.5 text-xs">
+        <span className="font-medium">{t("chartsBoard.filterAll")}</span>
+        {g.filter.length > 0 && (
+          <button type="button" className="inline-flex items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={g.clearFilter} title={t("chartsBoard.clearHelp")}>
+            <X className="size-3" /> {t("chartsBoard.clear")}
+          </button>
+        )}
+        {hidden > 0 && <span className="text-muted-foreground">{t("chartsBoard.hidden", { n: hidden })}</span>}
+      </div>
+      {/* phones: one scrolling line, so the sticky bar stays short */}
+      <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:thin] sm:max-h-[3.75rem] sm:flex-wrap sm:overflow-y-auto">
         {types.map(([s, n]) => {
           const on = g.filter.includes(s);
           return (
@@ -342,26 +354,19 @@ function GlobalFilter({ layout }: { layout: ChartLayout }) {
               type="button"
               aria-pressed={on}
               onClick={() => g.toggleFilter(s)}
+              title={s}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] transition-colors",
                 on ? "border-foreground/50 bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 g.filter.length > 0 && !on && "opacity-50",
               )}
             >
               <span className="inline-block size-2 rounded-full" style={{ background: sensorColor(s) }} />
-              {s} <span className="opacity-60">{n}</span>
+              {sensorTypeLabel(s)} <span className="opacity-60">{n}</span>
             </button>
           );
         })}
       </div>
-      {g.filter.length > 0 && (
-        <span className="flex shrink-0 items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-          {hidden > 0 && <span>{t("chartsBoard.hidden", { n: hidden })}</span>}
-          <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={g.clearFilter}>
-            <X className="size-3" /> {t("chartsBoard.clear")}
-          </button>
-        </span>
-      )}
     </div>
   );
 }
@@ -398,6 +403,8 @@ function ChartCard({
   onRemoveItem: (i: ChartItem) => void;
 }) {
   const g = useChartGroup();
+  // this chart's own series picks (its chips); Clear sits next to its name
+  const picks = useState<string[]>([]);
   const [ref, seen] = useSeen<HTMLElement>();
   const [over, setOver] = useState(false);
   const { data: baseData, isFetching } = useQuery(chartDataQuery(app, org, team, chart.items, g.full[0], g.full[1], seen));
@@ -415,7 +422,7 @@ function ChartCard({
         const unit = units.get(i.s) ?? undefined;
         return {
           key: i.s,
-          label: multiDevice ? `${labels.get(i.d) ?? i.d.slice(0, 8)} · ${i.s}` : i.s,
+          label: multiDevice ? `${labels.get(i.d) ?? i.d.slice(0, 8)} · ${sensorTypeLabel(i.s)}` : sensorTypeLabel(i.s),
           color: sensorColor(i.s),
           unit,
           scale: unit ?? familyOf(i.s),
@@ -473,9 +480,13 @@ function ChartCard({
           </>
         ) : (
           <h3 className="min-w-0 flex-1 truncate text-sm font-semibold" title={chart.title}>
-            {chart.title || chart.items.map((i) => i.s).join(", ")}
-            {unit && <span className="ml-1 font-normal text-muted-foreground">({unit})</span>}
+            {chart.title || [...new Set(chart.items.map((i) => sensorTypeLabel(i.s)))].join(", ")}
           </h3>
+        )}
+        {!editing && picks[0].some((k) => chart.items.some((i) => i.s === k)) && (
+          <button type="button" onClick={() => picks[1]([])} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground" title={t("chart.clearHelp")}>
+            <X className="size-3" /> {t("chart.clear")}
+          </button>
         )}
         {isFetching && <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden />}
       </header>
@@ -485,7 +496,7 @@ function ChartCard({
           {chart.items.map((i) => (
             <span key={pairKey(i)} className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-[11px]">
               <span className="inline-block size-2 rounded-full" style={{ background: sensorColor(i.s) }} />
-              {multiDevice ? `${labels.get(i.d) ?? ""} · ${i.s}` : i.s}
+              {multiDevice ? `${labels.get(i.d) ?? ""} · ${sensorTypeLabel(i.s)}` : sensorTypeLabel(i.s)}
               <button type="button" onClick={() => onRemoveItem(i)} className="text-muted-foreground hover:text-destructive" aria-label={t("chartsBoard.removeSeries")}>
                 <X className="size-3" />
               </button>
@@ -500,7 +511,7 @@ function ChartCard({
           {t("chartsBoard.noData")}
         </p>
       ) : (
-        <GroupChart traces={traces} unit={unit} time showX height={height} legend={!editing} chipsCompact chipDragData={dragData} normalize />
+        <GroupChart traces={traces} unit={unit} time showX height={height} legend={!editing} chipsCompact chipDragData={dragData} normalize picks={picks} />
       )}
     </section>
   );

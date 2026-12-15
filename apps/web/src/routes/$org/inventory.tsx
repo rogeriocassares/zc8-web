@@ -8,7 +8,7 @@ import { t } from "@/i18n";
 
 // Inventory (DECISIONS.md D39; was Warehouse until D81). ?team= = a team's instance (only its stock), ?item= = an open item
 // (what a scanned QR label lands on, via /w/{id}), ?tab=locations|settings.
-const TABS: InventoryTab[] = ["items", "equipment", "locations", "costs", "documents", "settings"];
+const TABS: InventoryTab[] = ["items", "equipment", "locations", "costs", "documents", "tasks", "settings"];
 export const Route = createFileRoute("/$org/inventory")({
   validateSearch: (s: Record<string, unknown>): TeamSearch & { tab?: InventoryTab; item?: string } => ({
     ...validateTeamSearch(s),

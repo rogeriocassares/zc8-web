@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { CornerLocaleToggle } from "@/components/locale-toggle";
+import { GoogleSignIn } from "@/components/google-sign-in";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
@@ -36,6 +38,7 @@ function SignupPage() {
   const input = "rounded border bg-background px-3 py-2";
   return (
     <main className="flex min-h-screen items-center justify-center p-8">
+      <CornerLocaleToggle />
       {sent ? (
         <div className="flex w-full max-w-sm flex-col gap-3 rounded-xl border bg-card p-6 shadow-xs">
           <h1 className="text-xl font-bold">{t("auth.confirmEmail")}</h1>
@@ -46,6 +49,8 @@ function SignupPage() {
       ) : (
         <form onSubmit={handleSubmit} className="flex w-full max-w-sm flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs">
           <h1 className="text-xl font-bold">{t("auth.createAccount")}</h1>
+          {/* D115: one click, no password or confirmation email -- Google already verified the address */}
+          <GoogleSignIn onError={setError} />
           <label className="flex flex-col gap-1 text-sm">
             {t("auth.name")}
             <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={input} autoComplete="name" />

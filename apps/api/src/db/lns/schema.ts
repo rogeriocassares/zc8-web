@@ -127,6 +127,8 @@ export const lnsDevices = lnsSchema.table(
     lastSnr: real("last_snr"),
     batteryLevel: real("battery_level"),
     margin: integer("margin"),
+    // D116: this device's own downlink port (null = its model's, lns.model_capabilities); never written by the mirror
+    downlinkFPort: integer("downlink_f_port"),
     registryDeviceId: uuid("registry_device_id").references(() => devices.id, { onDelete: "set null" }),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -353,4 +355,28 @@ export const meterUplinks = lnsSchema.table(
     sensorTypes: text("sensor_types").array().notNull().default(sql`'{}'`),
   },
   (t) => [index("meter_uplinks_device_idx").on(t.registryDeviceId, t.receivedAt)],
+);
+
+// D112: an organization's existing MQTT broker as an input -- devices that already publish there (a KS-3000 Wi-Fi on
+// device/{device id}/telemetry) reach zc8 through services/input/lns without being reconfigured. The password is encrypted
+// like the network servers' (src/lib/secrets.ts) and never returned. relay_commands: queued meter commands go out here.
+export const mqttBrokers = lnsSchema.table(
+  "mqtt_brokers",
+  {
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    username: text("username"),
+    passwordEnc: text("password_enc"),
+    topic: text("topic").notNull().default("device/+/telemetry"),
+    relayCommands: boolean("relay_commands").notNull().default(false),
+    enabled: boolean("enabled").notNull().default(true),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    connError: text("conn_error"),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("mqtt_brokers_org_idx").on(t.organizationId)],
 );

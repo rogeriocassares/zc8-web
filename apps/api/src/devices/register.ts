@@ -24,6 +24,9 @@ type Tx = Pick<typeof db, "select" | "insert" | "update">;
 
 export type RegisterInput = {
   orgId: string;
+  // The id the device already carries outside zc8 (a KS-3000 Wi-Fi publishing to device/{id}/telemetry on an existing
+  // broker, D112); default: a new UUIDv7.
+  id?: string;
   model: string; // device_models.code
   via: RegisteredVia;
   createdBy: string | null;
@@ -58,6 +61,7 @@ export async function registerDevice(tx: Tx, i: RegisterInput) {
   const [d] = await tx
     .insert(devices)
     .values({
+      ...(i.id ? { id: i.id } : {}),
       organization_id: i.orgId,
       device_model: model.code,
       device_type: model.device_type,

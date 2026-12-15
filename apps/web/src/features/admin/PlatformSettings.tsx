@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { API_URL, apiFetch } from "@/lib/api";
 import { adminCall } from "@/lib/admin-api";
 import { t } from "@/i18n";
+import { loginOptionsQuery } from "@/lib/login-options";
 
 // /admin > Settings (DECISIONS.md D61; apps/api/src/settings/catalog.ts is the list): everything
 // that used to be an environment variable. Each field says where its value comes from now -- saved
@@ -35,6 +36,8 @@ const GROUPS = ["general", "mail", "maps", "nats", "monitoring", "dji", "ocpp", 
 const input = "rounded border bg-background px-2 py-1.5 text-sm";
 
 export function PlatformSettings() {
+  // D115: the redirect URI to register at Google for "Continue with Google"
+  const googleUri = useQuery(loginOptionsQuery).data?.googleRedirectUri;
   const { data, error: loadError } = useQuery(settingsQuery);
   const queryClient = useQueryClient();
   const [values, setValues] = useState<Record<string, string | null>>({});
@@ -64,6 +67,7 @@ export function PlatformSettings() {
         return (
           <div key={g} className="rounded-xl border bg-card p-4 shadow-xs">
             <h2 className="mb-3 font-semibold">{t(`settings.group.${g}` as Parameters<typeof t>[0])}</h2>
+            {g === "auth" && googleUri && <p className="mb-3 text-xs text-muted-foreground">{t("settings.googleHelp", { uri: googleUri })}</p>}
             <div className="flex flex-col gap-3">
               {rows.map((s) => {
                 const pending = s.key in values;

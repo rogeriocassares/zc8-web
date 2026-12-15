@@ -49,6 +49,7 @@ in your browser.
 | **Forwarding** | **Webhooks** (signed JSON batches) and **MQTT out**: configure, active, rotate its NATS identity, delete, and **What to send**: the organization, a team, a device group or a device (also other organizations' public data), optionally only some sensor types. |
 | **Data exports** | A daily **Parquet** file of the organization's readings in its own S3-compatible bucket (AWS S3, Google Cloud Storage, MinIO, Ceph): `{prefix}/date=YYYY-MM-DD/readings.parquet`, for BigQuery, Snowflake, Databricks or DuckDB (D91). Pause, resume, delete; the secret key is never shown again. |
 | **OpenProject** | **The OpenProject connection** (URL + API token). zc8 mirrors projects and work packages every 5 minutes; tasks are created in OpenProject, never in zc8. |
+| **MQTT brokers** | **Your organization's own MQTT broker as an input** (D112): devices that already publish there -- a KS-3000 Wi-Fi on `device/{device id}/telemetry` -- reach zc8 without being reconfigured. Address, optional login (the password is never shown again), topic with one `+` level (the zc8 device id); its state and last message. **Relay commands** (off by default) sends the meters' queued commands back out on that broker. |
 
 There are no separate "integration profiles" anymore: each service carries its own *what to send*. Service types
 nothing ever ran (MQTT/HTTP/gRPC inputs, gRPC push, ClickHouse) are gone; an input comes back as its own group

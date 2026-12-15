@@ -4,21 +4,23 @@ import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { registryFetch } from "@/features/registry/api";
 import type { Asset, Device, Sensor } from "@/features/registry/types";
+import { itemsQuery } from "@/lib/inventory";
 import { pmCall, pmConnectionsQuery, pmTasksQuery, type PmLinkKind, type PmTask } from "@/lib/pm";
 import { fmtDate, fmtDateTime, t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-// Devices > Tasks (DECISIONS.md D63): the org's OpenProject work, mirrored -- what is open, what it
-// concerns (device / asset / sensor chips, from the "zc8:{kind}:{uuid}" tokens in each work package),
-// a form that opens a new task IN OpenProject, and the devices that are not installed yet (no asset),
-// each with its installation task or a button to open one.
+// Inventory > Tasks (DECISIONS.md D63; moved from Devices by D110 -- installing, lending and maintaining are Inventory's
+// work): the org's OpenProject work, mirrored -- what is open, what it concerns (device / asset / sensor / item chips,
+// from the "zc8:{kind}:{uuid}" tokens in each work package), a form that opens a new task IN OpenProject, and the devices
+// that are not installed yet (no asset), each with its installation task or a button to open one. OpenTasks: one
+// thing's open tasks, in the item sheet and the device view.
 
 const input = "rounded border bg-background px-2 py-1.5 text-sm";
 const NONE: never[] = [];
 type Link = { kind: PmLinkKind; id: string };
 const deviceName = (d: Device) => `${d.device_model} · ${d.serial_number || d.dev_eui || d.gateway_id || d.id.slice(-6)}`;
 
-export function TasksTab({ org }: { org: string }) {
+export function TasksTab({ org, onOpenItem }: { org: string; onOpenItem?: (id: string) => void }) {
   const conns = useQuery(pmConnectionsQuery(org));
   const [open, setOpen] = useState<"1" | "0" | "all">("1");
   const [q, setQ] = useState("");
@@ -27,6 +29,7 @@ export function TasksTab({ org }: { org: string }) {
   const devices = useQuery({ queryKey: ["registry", "devices"], queryFn: () => registryFetch<Device[]>("/devices") }).data ?? (NONE as Device[]);
   const assets = useQuery({ queryKey: ["registry", "assets"], queryFn: () => registryFetch<Asset[]>("/assets") }).data ?? (NONE as Asset[]);
   const sensors = useQuery({ queryKey: ["registry", "sensors"], queryFn: () => registryFetch<Sensor[]>("/sensors") }).data ?? (NONE as Sensor[]);
+  const items = useQuery(itemsQuery(org, undefined, {})).data?.items ?? NONE;
 
   const names = useMemo(() => {
     const dev = new Map(devices.map((d) => [d.id, deviceName(d)]));
@@ -34,9 +37,9 @@ export function TasksTab({ org }: { org: string }) {
       device: dev,
       asset: new Map(assets.map((a) => [a.id, a.asset_name])),
       sensor: new Map(sensors.map((s) => [s.id, `${s.sensor_name || s.sensor_type} · ${dev.get(s.device_id) ?? "?"}`])),
-      item: new Map<string, string>(),
+      item: new Map(items.map((i) => [i.id, i.code ? `${i.code} · ${i.name}` : i.name])),
     } satisfies Record<PmLinkKind, Map<string, string>>;
-  }, [devices, assets, sensors]);
+  }, [devices, assets, sensors, items]);
 
   if (conns.isPending) return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
   if (conns.isError) return <p className="text-sm text-destructive">{conns.error.message}</p>;
@@ -76,7 +79,7 @@ export function TasksTab({ org }: { org: string }) {
             </thead>
             <tbody>
               {list.map((tk) => (
-                <TaskRow key={tk.id} tk={tk} names={names} />
+                <TaskRow key={tk.id} tk={tk} names={names} onOpenItem={onOpenItem} />
               ))}
               {!list.length && !tasks.isPending && (
                 <tr>
@@ -92,7 +95,7 @@ export function TasksTab({ org }: { org: string }) {
   );
 }
 
-function TaskRow({ tk, names }: { tk: PmTask; names: Record<PmLinkKind, Map<string, string>> }) {
+function TaskRow({ tk, names, onOpenItem }: { tk: PmTask; names: Record<PmLinkKind, Map<string, string>>; onOpenItem?: (id: string) => void }) {
   return (
     <tr className={cn("border-b align-top hover:bg-muted/40", tk.isClosed && "text-muted-foreground")}>
       <td className="p-2 font-mono text-xs">
@@ -112,11 +115,17 @@ function TaskRow({ tk, names }: { tk: PmTask; names: Record<PmLinkKind, Map<stri
       <td className="whitespace-nowrap p-2 text-xs">{tk.dueDate ? fmtDate(tk.dueDate) : "—"}</td>
       <td className="p-2">
         <div className="flex flex-wrap gap-1">
-          {tk.links.map((l) => (
-            <span key={`${l.kind}:${l.id}`} className="rounded-full border px-2 py-0.5 text-xs" title={`zc8:${l.kind}:${l.id}`}>
-              {t(`pm.kind.${l.kind}`)}: {names[l.kind].get(l.id) ?? l.id.slice(-8)}
-            </span>
-          ))}
+          {tk.links.map((l) =>
+            l.kind === "item" && onOpenItem ? (
+              <button key={`${l.kind}:${l.id}`} type="button" onClick={() => onOpenItem(l.id)} className="rounded-full border px-2 py-0.5 text-xs text-primary hover:bg-muted" title={`zc8:${l.kind}:${l.id}`}>
+                {t(`pm.kind.${l.kind}`)}: {names[l.kind].get(l.id) ?? l.id.slice(-8)}
+              </button>
+            ) : (
+              <span key={`${l.kind}:${l.id}`} className="rounded-full border px-2 py-0.5 text-xs" title={`zc8:${l.kind}:${l.id}`}>
+                {t(`pm.kind.${l.kind}`)}: {names[l.kind].get(l.id) ?? l.id.slice(-8)}
+              </span>
+            ),
+          )}
           {!tk.links.length && <span className="text-xs text-muted-foreground">—</span>}
         </div>
       </td>
@@ -268,5 +277,43 @@ function NewTask({
   );
 }
 
-// Where a link points in zc8 (written next to its token in OpenProject, so people can click through).
-const linkUrl = (org: string, l: Link) => `${window.location.origin}/${org}/devices?tab=${l.kind === "asset" ? "assets" : l.kind === "sensor" ? "sensors" : "devices"}&q=${l.id}`;
+// Where a link points in zc8 (written next to its token in OpenProject, so people can click through): a device (or a
+// sensor's device) opens its device view, an item its Inventory sheet, a place its Places view.
+const linkUrl = (org: string, l: Link) =>
+  l.kind === "item" ? `${window.location.origin}/${org}/inventory?item=${l.id}` : l.kind === "asset" ? `${window.location.origin}/${org}/places?place=${l.id}` : `${window.location.origin}/${org}/devices?device=${l.id}`;
+
+// One thing's open tasks (the item sheet, the device view): nothing at all without an OpenProject connection.
+export function OpenTasks({ org, links, className }: { org: string; links: Link[]; className?: string }) {
+  const conns = useQuery(pmConnectionsQuery(org));
+  const on = !!conns.data?.connections.length;
+  const a = useQuery({ ...pmTasksQuery(org, { kind: links[0]?.kind, id: links[0]?.id, open: "1" }), enabled: on && !!links[0] });
+  const b = useQuery({ ...pmTasksQuery(org, { kind: links[1]?.kind, id: links[1]?.id, open: "1" }), enabled: on && !!links[1] });
+  if (!on) return null;
+  const seen = new Set<string>();
+  const list = [...(a.data?.tasks ?? []), ...(b.data?.tasks ?? [])].filter((tk) => !seen.has(tk.id) && !!seen.add(tk.id));
+  return (
+    <section className={className}>
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <h3 className="text-sm font-semibold">{t("pm.device.title", { n: list.length })}</h3>
+        <a href={`/${org}/inventory?tab=tasks`} className="text-xs text-primary underline">{t("pm.device.all")}</a>
+      </div>
+      {list.length ? (
+        <ul className="divide-y rounded-lg border text-sm">
+          {list.map((tk) => (
+            <li key={tk.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+              <span className="min-w-0">
+                <span className="block truncate">{tk.subject}</span>
+                <span className="text-xs text-muted-foreground">{[tk.status, tk.assignee, tk.dueDate ? fmtDate(tk.dueDate) : null].filter(Boolean).join(" · ")}</span>
+              </span>
+              <a href={tk.url} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 font-mono text-xs text-primary hover:underline">
+                {tk.externalId} <ExternalLink className="size-3" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("pm.device.none")}</p>
+      )}
+    </section>
+  );
+}

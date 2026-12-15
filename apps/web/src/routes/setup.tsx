@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CornerLocaleToggle } from "@/components/locale-toggle";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { API_URL } from "@/lib/host";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,7 @@ function SetupPage() {
   const input = "rounded border bg-background px-3 py-2";
   return (
     <main className="flex min-h-screen items-center justify-center p-8">
+      <CornerLocaleToggle />
       <div className="flex w-full max-w-sm flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs">
         <h1 className="text-xl font-bold">{t("setup.title")}</h1>
         {needed === false && !done && <p className="text-sm text-muted-foreground">{t("setup.notNeeded")}</p>}

@@ -9,12 +9,14 @@ import { t } from "@/i18n";
 // Not its own entitlement: open to anyone who may use at least one of its tabs -- the `registry`
 // or `query` app, or org owner/admin. Each tab is gated again inside, and the API enforces all of
 // it independently.
-type Search = TeamSearch & { tab?: DevicesTabKey };
+// ?device= opens that device's view (links from OpenProject tasks, D110).
+type Search = TeamSearch & { tab?: DevicesTabKey; device?: string };
 
 export const Route = createFileRoute("/$org/devices")({
   validateSearch: (search: Record<string, unknown>): Search => ({
     ...validateTeamSearch(search),
     tab: DEVICES_TABS.includes(search.tab as DevicesTabKey) ? (search.tab as DevicesTabKey) : undefined,
+    device: typeof search.device === "string" && /^[0-9a-f-]{32,36}$/i.test(search.device) ? search.device : undefined,
   }),
   beforeLoad: async ({ context, location, params }) => {
     const me = await context.queryClient.ensureQueryData(meContextQuery);

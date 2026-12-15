@@ -57,6 +57,7 @@ import { evRoutes } from "./routes/ev";
 import { DJI_WS_PATH, djiPilotRoutes, djiWebSocket, djiWsUpgrade } from "./routes/dji-pilot";
 import { mapLayerRoutes } from "./routes/map-layers";
 import { lnsRoutes } from "./routes/lns";
+import { mqttBrokerRoutes } from "./routes/mqtt-brokers";
 import { influxRoutes } from "./routes/influx";
 import { storageRoutesApi } from "./routes/storage";
 import { agentRoutes } from "./routes/agents";
@@ -249,6 +250,7 @@ const app = new Elysia()
   .use(placesRoomsRoutes)
   .use(mapLayerRoutes)
   .use(lnsRoutes)
+  .use(mqttBrokerRoutes)
   .use(influxRoutes)
   .use(storageRoutesApi)
   .use(agentRoutes)

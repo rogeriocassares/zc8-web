@@ -11,6 +11,9 @@
 //	ack     confirmed downlink acknowledged / not    -> "delivered" / "failed"
 //	status  battery level + link margin             -> lns.devices
 //
+// Also: KS-3000 Wi-Fi meters (D109) over NATS's MQTT listener (KronBridge) or an organization's own broker (BrokerBridge,
+// D112), and DJI aircraft (D54).
+//
 // Env: DATABASE_URL (apps/api's Postgres, owner role), SECRETS_KEY (to open the MQTT passwords
 // apps/api encrypted), LNS_FORWARD (nats | none, see below), NATS_URL/NATS_CREDS (nats),
 // LNS_SHARED_GROUP (MQTT shared subscription when running several replicas), LNS_PERSISTENT_SESSION
@@ -104,7 +107,10 @@ func main() {
 			}
 		}()
 		// Kron KS-3000 Wi-Fi meters over NATS's MQTT listener (D109): readings in, queued commands out.
-		go (&lns.KronBridge{NC: nc, JS: js, Pool: pool}).Run(ctx)
+		kron := &lns.KronBridge{NC: nc, JS: js, Pool: pool}
+		go kron.Run(ctx)
+		// ... and over an organization's own broker (D112, lns.mqtt_brokers): device/{device id}/telemetry.
+		go (&lns.BrokerBridge{Kron: kron, Pool: pool, Open: box.Open, Instance: instance, Group: os.Getenv("LNS_SHARED_GROUP")}).Run(ctx, refresh)
 	} else {
 		log.Printf("[forward] LNS_FORWARD=%s: uplinks are recorded, not forwarded", mode)
 	}

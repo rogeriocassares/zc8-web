@@ -134,7 +134,7 @@ Browser (apps/web) ──GET /api/nats/connect──▶ apps/api ──EdDSA JWT
 | `edge` | `services/edge` | — (supervisor) | The whole Go pipeline in one container for a Raspberry Pi / VM (`deploy/node`); `NAME__KEY` env per service (D48) |
 | `dispatcher` | `services/dispatcher` | `dispatcher` | Durable consumer `dispatcher` on COMMANDS → device request-reply; outcome → `public.commands` |
 | `ocpp` | `services/input/ocpp` | `adapters` | zc8's CSMS for OCPP 1.6J and 2.0.1 EV chargers (`/ocpp/{id}` via the edge; smart-charging limits come from apps/api `src/ev/smart.ts`): status/sessions in schema `ev`, MeterValues -> `ingest.{org}.{device}` (provider `ocpp`), commands from apps/api as NATS requests on `ocpp.cmd.{device}`; `cmd/ocpp-sim` = a charger stand-in (D60) |
-| `lns` | `services/input/lns` | — (MQTT + Postgres) | ChirpStack MQTT events for every `lns.servers` row: uplinks → `lns.uplinks` + forward to `device/{devEui}/telemetry`; txack/ack → downlink status (D31; replaced the old ChirpStack bridge) |
+| `lns` | `services/input/lns` | — (MQTT + Postgres) | ChirpStack MQTT events for every `lns.servers` row: uplinks → `lns.uplinks` + forward to `device/{devEui}/telemetry`; txack/ack → downlink status (D31; replaced the old ChirpStack bridge); KS-3000 Wi-Fi meters over NATS MQTT (`KronBridge`, D109) or an org's own broker (`BrokerBridge`, D112) |
 | `kiozc-agent` | `tools/kiozc-agent` | kiosk player token (`zk1_...`) | The Kiosks app's player (D74, D75, D101). Runs on each player (Pi, Linux, Mac, Windows): pairing (code + QR, reports its monitors), one Chromium-family kiosk window per screen on its monitor, heartbeat, commands; `kiozc-agent install` registers it per OS (systemd user unit / LaunchAgent / logon task) (D34, D49) |
 | `pc-agent` | `tools/pc-agent` | — (HTTPS to apps/api, PC token `zpc1_...`) | Runs on each lab PC (PowerShell / Python): in use (unlocked session) + installed software for Places (D42) |
 | `zctv-agent` | `services/zctv-agent` | gateway token (`ztv1_...`, `ZCTV_TOKEN`, role `zctv`) | Security cameras (CFTV) agent, sidecar of one video gateway (MediaMTX): config over NATS (HTTPS long-poll fallback), heartbeat, readings, commands status/resync/restart/probe/discover (ONVIF), public hosts -> MediaMTX; is MediaMTX's auth hook (D32, D74; apps/docs/src/content/docs/engineering/media-gateways.md) |
@@ -293,6 +293,15 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   KS-3000 Wi-Fi = its own MQTT client on NATS (token `zm1_`, role `meter`, stream KRON -> services/input/lns `KronBridge`; commands
   queued in `lns.meter_commands`, sent after its next message). Per-sensor rollups `rollups.sensor_days` (`queryBuckets({ bySensor })`);
   LAST keeps sensor-attributed records per sensor (`{type}@{sensor id}`).
+- D110: the OpenProject mirror's screens are Inventory's (`?tab=tasks`, `features/inventory/Tasks.tsx`; `OpenTasks` in the item sheet
+  and the device view); the device view also issues/rotates/revokes the device credential (`CredentialControls`). `?device=` opens a device.
+- D111: no device credential for LoRaWAN devices/gateways (`viaNetworkServer`, `src/devices/credentials.ts`): they send through their network server.
+- D112: an org's own MQTT broker as an input (`lns.mqtt_brokers`, Integrations › MQTT brokers, `src/routes/mqtt-brokers.ts`): `services/input/lns`
+  `BrokerBridge` takes the device id from the topic's `+` level and hands KS-3000 Wi-Fi messages to `KronBridge.Process`; `relay_commands` (off by default) sends their commands back there.
+- D113: charts mixing units draw one lane per unit (own y axis, unit label, axis in the measurement's color; never dual axes); chips use `sensorTypeLabel` (i18n `sensorType.*` -- name every new sensor type there in en + pt-BR).
+- D114: Places' tree Select mode edits several places at once: `PATCH /api/orgs/:org/places {ids, set}` (all or nothing), checked by `preparePlacePatch` (shared with `PATCH /places/:id`).
+- D115: platform "Continue with Google" (Better Auth `socialProviders.google`, settings `auth.googleClientId/Secret`, `platformGoogle()` in `src/lib/auth.ts`): any Google account; a new account grants nothing (`/start`); orgs' own SSO unchanged.
+- D116: LoRaWAN downlink port = the device's own (`lns.devices.downlink_f_port`, Commands panel) else the model's; D117: the sensor map's loader watch + 10 s watchdog (3D → 2D, 2D → retry).
 - D107/D108: lab PCs = Inventory equipment type `computer` (trigger keeps `buildings.computers` in step; software/token: room managers or
   equipment editors). Supply tree: `assets.utility`, `point_supply` (fed_by, dated), `point_serves`; `src/routes/supply.ts` (tree, balance,
   live); Energy/Water › Supply; the map's flow lines are generated from it (`flows.ts` `supplyDesign`).

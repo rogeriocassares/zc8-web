@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fmtDate, fmtNumber, fmtTime, t } from "@/i18n";
+import { X } from "lucide-react";
+import { fmtDate, fmtNumber, fmtTime, sensorTypeLabel, t } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { keyOf, useShownTraces } from "./series-filter";
+import { keyOf, useShownTraces, type Picks } from "./series-filter";
 import { clampView, timeTicks, type View } from "./view";
 
 // The analysis chart of every app (DECISIONS.md D26 for Race, D47 everywhere else): a fast canvas
@@ -59,6 +60,8 @@ type Props = {
   // Series of different scales (Trace.scale) on one chart: each is fitted to the chart's height
   // (y axis in % of its own visible range); values at the cursor stay real, with their units.
   normalize?: boolean;
+  // The chart's own picks held by its owner, who then shows their Clear (else Clear is the last chip).
+  picks?: Picks;
 };
 
 // Drag payload of a series chip (ChartsBoard: drop it on another chart).
@@ -71,6 +74,7 @@ export function SeriesChips({
   className,
   compact = false,
   dragData,
+  onClear,
 }: {
   traces: Trace[];
   selection: string[];
@@ -78,6 +82,7 @@ export function SeriesChips({
   className?: string;
   compact?: boolean;
   dragData?: (key: string) => string | undefined;
+  onClear?: () => void; // shown while this chart's own picks are in effect
 }) {
   const seen = new Set<string>();
   const chips = traces.filter((tr) => !seen.has(keyOf(tr)) && seen.add(keyOf(tr)));
@@ -107,7 +112,7 @@ export function SeriesChips({
               e.preventDefault();
               onToggle(k);
             }}
-            title={on ? t("chart.chipOff") : data ? t("chart.chipOnDrag") : t("chart.chipOn")}
+            title={`${sensorTypeLabel(k) !== k ? `${k} · ` : ""}${on ? t("chart.chipOff") : data ? t("chart.chipOnDrag") : t("chart.chipOn")}`}
             className={cn(
               "inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] leading-4 transition-colors",
               on ? "border-foreground/40 bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -115,15 +120,24 @@ export function SeriesChips({
             )}
           >
             <span className="inline-block h-[3px] w-3 rounded" style={{ background: tr.dash ? `repeating-linear-gradient(90deg, ${tr.color} 0 3px, transparent 3px 5px)` : tr.color }} />
-            {k}
+            {sensorTypeLabel(k)}
+            {tr.unit && <span className="opacity-60">{tr.unit}</span>}
           </span>
         );
       })}
+      {onClear && (
+        <button type="button" onClick={onClear} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-[11px] leading-4 text-muted-foreground hover:bg-muted hover:text-foreground" title={t("chart.clearHelp")}>
+          <X className="size-3" /> {t("chart.clear")}
+        </button>
+      )}
     </div>
   );
 }
 
 const PAD = { l: 54, r: 10, t: 20 };
+const PAD_L_NARROW = 40; // phones: the y labels' gutter takes less of the width
+const LANE_MIN = 44; // px: a unit's lane is drawn only this tall or more (else the series are fitted to the height)
+type Lane = { plotted: Trace[]; top: number; h: number; lo: number; hi: number; y: (v: number) => number; unit: string; colors: string[] };
 const DAY = 86_400_000;
 
 function lowerIdx(x: Float64Array, v: number) {
@@ -170,6 +184,49 @@ const fmtY = (v: number) => (Math.abs(v) >= 10_000 ? fmtNumber(v, { notation: "c
 const timeLabel = (x: number, step: number) => (step >= DAY ? fmtDate(x, { day: "2-digit", month: "2-digit" }) : fmtTime(x, { hour: "2-digit", minute: "2-digit" }));
 const timeCursor = (x: number) => `${fmtDate(x, { day: "2-digit", month: "2-digit" })} ${fmtTime(x, { hour: "2-digit", minute: "2-digit" })}`;
 
+// One lane's frame: grid, y labels, zero line, x grid, and its y axis in the measurement's color (one color in the lane)
+// else neutral. Outside the component: plain canvas drawing.
+function drawLaneFrame(
+  g: CanvasRenderingContext2D,
+  lane: Lane,
+  o: { left: number; plotW: number; grid: string; muted: string; xPx: number[]; labels: (readonly [number, string])[]; zero: boolean },
+) {
+  g.strokeStyle = o.grid;
+  g.fillStyle = o.muted;
+  g.lineWidth = 1;
+  g.textAlign = "right";
+  g.textBaseline = "middle";
+  for (const [y, label] of o.labels) {
+    const py = Math.round(lane.y(y)) + 0.5;
+    g.beginPath();
+    g.moveTo(o.left, py);
+    g.lineTo(o.left + o.plotW, py);
+    g.stroke();
+    g.fillText(label, o.left - 6, py);
+  }
+  if (o.zero && lane.lo < 0 && lane.hi > 0) {
+    g.strokeStyle = o.muted;
+    g.beginPath();
+    g.moveTo(o.left, lane.y(0));
+    g.lineTo(o.left + o.plotW, lane.y(0));
+    g.stroke();
+  }
+  g.strokeStyle = o.grid;
+  for (const px of o.xPx) {
+    g.beginPath();
+    g.moveTo(px, lane.top);
+    g.lineTo(px, lane.top + lane.h);
+    g.stroke();
+  }
+  g.strokeStyle = lane.colors.length === 1 ? lane.colors[0]! : o.muted;
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(o.left - 1, lane.top);
+  g.lineTo(o.left - 1, lane.top + lane.h);
+  g.stroke();
+  g.lineWidth = 1;
+}
+
 // Canvas can't read var(--token): resolve it once per draw, from the canvas itself -- a container
 // can restyle its charts by redefining --foreground / --muted-foreground / --border / --chart-n.
 function resolver(el: Element) {
@@ -203,8 +260,9 @@ export function SignalChart({
   chipsCompact,
   chipDragData,
   normalize = false,
+  picks,
 }: Props) {
-  const { shown, keys, selection, toggle } = useShownTraces(traces);
+  const { shown, keys, selection, own, toggle, reset } = useShownTraces(traces, picks);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(600);
   const [select, setSelect] = useState<{ a: number; b: number } | null>(null);
@@ -212,12 +270,13 @@ export function SignalChart({
   const pointers = useRef(new Map<number, number>());
   const pinch = useRef<{ dist: number; view: View; mid: number } | null>(null);
   const H = height + (showX ? 18 : 6);
-  const plotW = Math.max(10, width - PAD.l - PAD.r);
+  const L = width < 480 ? PAD_L_NARROW : PAD.l; // left edge of the plot
+  const plotW = Math.max(10, width - L - PAD.r);
   const plotH = height - PAD.t;
   const clamp = useCallback((v: View) => clampView(v, full, minSpan), [full, minSpan]);
 
-  const pxToX = useCallback((px: number) => view[0] + ((px - PAD.l) / plotW) * (view[1] - view[0]), [view, plotW]);
-  const xToPx = useCallback((x: number) => PAD.l + ((x - view[0]) / (view[1] - view[0] || 1)) * plotW, [view, plotW]);
+  const pxToX = useCallback((px: number) => view[0] + ((px - L) / plotW) * (view[1] - view[0]), [view, plotW, L]);
+  const xToPx = useCallback((x: number) => L + ((x - view[0]) / (view[1] - view[0] || 1)) * plotW, [view, plotW, L]);
 
   useEffect(() => {
     const el = canvas.current?.parentElement;
@@ -241,93 +300,82 @@ export function SignalChart({
     const fg = color("var(--foreground)");
     const muted = color("var(--muted-foreground)");
     const grid = color("var(--border)");
+    const card = color("var(--card)");
     g.font = "11px ui-sans-serif, system-ui, sans-serif";
     const range = (tr: Trace) => {
       const w = tr.kind === "bars" ? (tr.width ?? 0) / 2 : 0;
       return [Math.max(0, lowerIdx(tr.x, view[0] - w) - 1), Math.min(tr.x.length - 1, lowerIdx(tr.x, view[1] + w) + 1)] as const;
     };
 
-    // Mixed scales: each series fitted to its own visible min..max (drawn as 0..1).
-    const scales = new Set(shown.map((tr) => tr.scale ?? tr.unit ?? unit ?? ""));
-    const norm = normalize && scales.size > 1;
-    const plotted: Trace[] = !norm
-      ? shown
-      : shown.map((tr) => {
-          const [a, b] = range(tr);
-          let mn = Infinity;
-          let mx = -Infinity;
-          for (let i = a; i <= b; i++) {
-            for (const y of [tr.y[i]!, tr.lo?.[i], tr.hi?.[i]]) {
-              if (y === undefined || !Number.isFinite(y)) continue;
-              if (y < mn) mn = y;
-              if (y > mx) mx = y;
-            }
-          }
-          const span = mx - mn || 1;
-          const f = (arr?: Float64Array) => (arr ? arr.map((y) => (Number.isFinite(mx) ? (y - mn) / span : NaN)) : undefined);
-          return { ...tr, kind: tr.kind === "area" ? "line" : tr.kind, y: f(tr.y)!, lo: f(tr.lo), hi: f(tr.hi) };
-        });
+    // One lane per unit (D113): series of different units (Trace.scale) on one chart get a band each, stacked, every band
+    // with its own y axis, unit and color -- never two y scales over each other. When the bands would be too thin, the
+    // series are fitted to the chart's height instead (y in % of each one's visible range; values at the cursor stay real).
+    const scaleOf = (tr: Trace) => tr.scale ?? tr.unit ?? unit ?? "";
+    const byScale = new Map<string, Trace[]>();
+    for (const tr of shown) byScale.set(scaleOf(tr), [...(byScale.get(scaleOf(tr)) ?? []), tr]);
+    const GAP = 12;
+    const mixed = normalize && byScale.size > 1;
+    const laned = mixed && (plotH - GAP * (byScale.size - 1)) / byScale.size >= LANE_MIN;
+    const norm = mixed && !laned;
+    const groups: Trace[][] = laned ? [...byScale.values()] : [shown];
+    const laneH = (plotH - GAP * (groups.length - 1)) / groups.length;
     const tickFmt = norm ? (y: number) => `${Math.round(y * 100)}%` : yFormat;
-
-    // y range from what's visible (bands, reference lines and bar/area baselines included).
-    let lo = Infinity;
-    let hi = -Infinity;
-    let base = zeroLine && !norm;
-    for (const tr of plotted) {
-      if (tr.kind === "bars" || tr.kind === "area") base = true;
+    const fit = (tr: Trace): Trace => {
       const [a, b] = range(tr);
+      let mn = Infinity;
+      let mx = -Infinity;
       for (let i = a; i <= b; i++) {
         for (const y of [tr.y[i]!, tr.lo?.[i], tr.hi?.[i]]) {
           if (y === undefined || !Number.isFinite(y)) continue;
-          if (y < lo) lo = y;
-          if (y > hi) hi = y;
+          if (y < mn) mn = y;
+          if (y > mx) mx = y;
         }
       }
-    }
-    if (!norm) for (const r of refLines) [lo, hi] = [Math.min(lo, r.y), Math.max(hi, r.y)];
-    if (!Number.isFinite(lo)) [lo, hi] = [0, 1];
-    if (base) [lo, hi] = [Math.min(lo, 0), Math.max(hi, 0)];
-    if (lo === hi) [lo, hi] = [lo - 1, hi + 1];
-    const padY = (hi - lo) * 0.08;
-    hi += padY;
-    if (!(base && lo === 0)) lo -= padY;
-    const yToPx = (y: number) => PAD.t + plotH - ((y - lo) / (hi - lo)) * plotH;
+      const span = mx - mn || 1;
+      const f = (arr?: Float64Array) => (arr ? arr.map((y) => (Number.isFinite(mx) ? (y - mn) / span : NaN)) : undefined);
+      return { ...tr, kind: tr.kind === "area" ? "line" : tr.kind, y: f(tr.y)!, lo: f(tr.lo), hi: f(tr.hi) };
+    };
+    const lanes: Lane[] = groups.map((traces, li) => {
+      const plotted = norm ? traces.map(fit) : traces;
+      // y range from what's visible (bands, reference lines and bar/area baselines included).
+      let lo = Infinity;
+      let hi = -Infinity;
+      let base = zeroLine && !norm;
+      for (const tr of plotted) {
+        if (tr.kind === "bars" || tr.kind === "area") base = true;
+        const [a, b] = range(tr);
+        for (let i = a; i <= b; i++) {
+          for (const y of [tr.y[i]!, tr.lo?.[i], tr.hi?.[i]]) {
+            if (y === undefined || !Number.isFinite(y)) continue;
+            if (y < lo) lo = y;
+            if (y > hi) hi = y;
+          }
+        }
+      }
+      if (!norm && groups.length === 1) for (const r of refLines) [lo, hi] = [Math.min(lo, r.y), Math.max(hi, r.y)];
+      if (!Number.isFinite(lo)) [lo, hi] = [0, 1];
+      if (base) [lo, hi] = [Math.min(lo, 0), Math.max(hi, 0)];
+      if (lo === hi) [lo, hi] = [lo - 1, hi + 1];
+      const padY = (hi - lo) * 0.08;
+      hi += padY;
+      if (!(base && lo === 0)) lo -= padY;
+      const top = PAD.t + li * (laneH + GAP);
+      const units = [...new Set(traces.map((tr) => tr.unit ?? "").filter(Boolean))];
+      const laneUnit = norm ? "" : units.length === 1 ? units[0]! : groups.length === 1 && !units.length ? (unit ?? "") : "";
+      return { plotted, top, h: laneH, lo, hi, y: (v: number) => top + laneH - ((v - lo) / (hi - lo)) * laneH, unit: laneUnit, colors: [...new Set(traces.map((tr) => color(tr.color)))] };
+    });
+    const laneOf = new Map<Trace, { lane: Lane; plotted: Trace }>();
+    groups.forEach((traces, li) => traces.forEach((tr, k) => laneOf.set(tr, { lane: lanes[li]!, plotted: lanes[li]!.plotted[k]! })));
 
-    // grid + y labels
-    g.strokeStyle = grid;
-    g.fillStyle = muted;
-    g.lineWidth = 1;
-    g.textAlign = "right";
-    g.textBaseline = "middle";
-    for (const y of niceTicks(lo, hi, Math.max(2, Math.floor(plotH / 32)))) {
-      const py = Math.round(yToPx(y)) + 0.5;
-      g.beginPath();
-      g.moveTo(PAD.l, py);
-      g.lineTo(PAD.l + plotW, py);
-      g.stroke();
-      g.fillText(tickFmt(y), PAD.l - 6, py);
-    }
-    if (base && lo < 0 && hi > 0) {
-      g.strokeStyle = muted;
-      g.beginPath();
-      g.moveTo(PAD.l, yToPx(0));
-      g.lineTo(PAD.l + plotW, yToPx(0));
-      g.stroke();
-    }
-    // x ticks
-    g.textAlign = "center";
-    g.textBaseline = "top";
-    g.strokeStyle = grid;
+    // x ticks (shared by the lanes)
     const nX = Math.max(2, Math.floor(plotW / 110));
     const xt = time ? timeTicks(view[0], view[1], nX) : { ticks: niceTicks(view[0], view[1], nX), step: 0 };
-    for (const x of xt.ticks) {
-      const px = Math.round(xToPx(x)) + 0.5;
-      g.beginPath();
-      g.moveTo(px, PAD.t);
-      g.lineTo(px, PAD.t + plotH);
-      g.stroke();
-      if (showX) g.fillText(xFormat ? xFormat(x) : time ? timeLabel(x, xt.step) : String(x), px, PAD.t + plotH + 4);
-    }
+    const xPx = xt.ticks.map((x) => Math.round(xToPx(x)) + 0.5);
+    for (const lane of lanes) drawLaneFrame(g, lane, { left: L, plotW, grid, muted, xPx, labels: niceTicks(lane.lo, lane.hi, Math.max(2, Math.floor(lane.h / 30))).map((y) => [y, tickFmt(y)] as const), zero: !norm });
+    g.textAlign = "center";
+    g.textBaseline = "top";
+    g.fillStyle = muted;
+    if (showX) for (const x of xt.ticks) g.fillText(xFormat ? xFormat(x) : time ? timeLabel(x, xt.step) : String(x), Math.round(xToPx(x)) + 0.5, PAD.t + plotH + 4);
     // markers (lap boundaries, events)
     g.setLineDash([4, 4]);
     g.strokeStyle = muted;
@@ -341,126 +389,150 @@ export function SignalChart({
     }
     g.setLineDash([]);
 
-    // traces
-    g.save();
-    g.beginPath();
-    g.rect(PAD.l, PAD.t, plotW, plotH);
-    g.clip();
-    for (const tr of plotted) {
-      const [a, b] = range(tr);
-      if (b < a || !tr.x.length) continue;
-      const col = color(tr.color);
-      const kind = tr.kind ?? "line";
-      // min/max band
-      if (tr.lo && tr.hi) {
-        g.fillStyle = col;
-        g.globalAlpha = 0.18;
-        g.beginPath();
-        g.moveTo(xToPx(tr.x[a]!), yToPx(tr.hi[a]!));
-        for (let i = a + 1; i <= b; i++) g.lineTo(xToPx(tr.x[i]!), yToPx(tr.hi[i]!));
-        for (let i = b; i >= a; i--) g.lineTo(xToPx(tr.x[i]!), yToPx(tr.lo[i]!));
-        g.closePath();
-        g.fill();
-        g.globalAlpha = 1;
-      }
-      if (kind === "bars") {
-        const w = Math.max(1, ((tr.width ?? 0) / (view[1] - view[0] || 1)) * plotW * 0.78);
-        g.fillStyle = col;
-        for (let i = a; i <= b; i++) {
-          const y = tr.y[i]!;
-          if (!Number.isFinite(y)) continue;
-          const px = xToPx(tr.x[i]!);
-          const y0 = yToPx(Math.max(0, lo));
-          const y1 = yToPx(y);
-          g.fillRect(px - w / 2, Math.min(y0, y1), w, Math.max(1, Math.abs(y0 - y1)));
-        }
-        continue;
-      }
-      g.strokeStyle = col;
-      g.lineWidth = tr.dash ? 1.6 : 1.8;
-      g.setLineDash(tr.dash ? [6, 4] : []);
+    // traces, each in its lane
+    for (const lane of lanes) {
+      const { lo } = lane;
+      const yToPx = lane.y;
+      g.save();
       g.beginPath();
-      let started = false;
-      let lastPy = 0;
-      const pts: [number, number][] = [];
-      const to = (px: number, py: number) => {
-        if (!started) g.moveTo(px, py);
-        else g.lineTo(px, py);
-        started = true;
-        lastPy = py;
-        if (kind === "area") pts.push([px, py]);
-      };
-      if (b - a > plotW * 2) {
-        // min/max per pixel column
-        let colPx = Math.floor(xToPx(tr.x[a]!));
-        let mn = Infinity;
-        let mx = -Infinity;
-        for (let i = a; i <= b; i++) {
-          const y = tr.y[i]!;
-          const pc = Math.floor(xToPx(tr.x[i]!));
-          if (pc !== colPx) {
-            if (mn <= mx) {
-              to(colPx, yToPx(mn));
-              to(colPx, yToPx(mx));
+      g.rect(L, lane.top, plotW, lane.h);
+      g.clip();
+      for (const tr of lane.plotted) {
+        const [a, b] = range(tr);
+        if (b < a || !tr.x.length) continue;
+        const col = color(tr.color);
+        const kind = tr.kind ?? "line";
+        // min/max band
+        if (tr.lo && tr.hi) {
+          g.fillStyle = col;
+          g.globalAlpha = 0.18;
+          g.beginPath();
+          g.moveTo(xToPx(tr.x[a]!), yToPx(tr.hi[a]!));
+          for (let i = a + 1; i <= b; i++) g.lineTo(xToPx(tr.x[i]!), yToPx(tr.hi[i]!));
+          for (let i = b; i >= a; i--) g.lineTo(xToPx(tr.x[i]!), yToPx(tr.lo[i]!));
+          g.closePath();
+          g.fill();
+          g.globalAlpha = 1;
+        }
+        if (kind === "bars") {
+          const w = Math.max(1, ((tr.width ?? 0) / (view[1] - view[0] || 1)) * plotW * 0.78);
+          g.fillStyle = col;
+          for (let i = a; i <= b; i++) {
+            const y = tr.y[i]!;
+            if (!Number.isFinite(y)) continue;
+            const px = xToPx(tr.x[i]!);
+            const y0 = yToPx(Math.max(0, lo));
+            const y1 = yToPx(y);
+            g.fillRect(px - w / 2, Math.min(y0, y1), w, Math.max(1, Math.abs(y0 - y1)));
+          }
+          continue;
+        }
+        g.strokeStyle = col;
+        g.lineWidth = tr.dash ? 1.6 : 1.8;
+        g.setLineDash(tr.dash ? [6, 4] : []);
+        g.beginPath();
+        let started = false;
+        let lastPy = 0;
+        const pts: [number, number][] = [];
+        const to = (px: number, py: number) => {
+          if (!started) g.moveTo(px, py);
+          else g.lineTo(px, py);
+          started = true;
+          lastPy = py;
+          if (kind === "area") pts.push([px, py]);
+        };
+        if (b - a > plotW * 2) {
+          // min/max per pixel column
+          let colPx = Math.floor(xToPx(tr.x[a]!));
+          let mn = Infinity;
+          let mx = -Infinity;
+          for (let i = a; i <= b; i++) {
+            const y = tr.y[i]!;
+            const pc = Math.floor(xToPx(tr.x[i]!));
+            if (pc !== colPx) {
+              if (mn <= mx) {
+                to(colPx, yToPx(mn));
+                to(colPx, yToPx(mx));
+              }
+              colPx = pc;
+              mn = Infinity;
+              mx = -Infinity;
             }
-            colPx = pc;
-            mn = Infinity;
-            mx = -Infinity;
+            if (Number.isFinite(y)) {
+              if (y < mn) mn = y;
+              if (y > mx) mx = y;
+            }
           }
-          if (Number.isFinite(y)) {
-            if (y < mn) mn = y;
-            if (y > mx) mx = y;
+          if (mn <= mx) {
+            to(colPx, yToPx(mn));
+            to(colPx, yToPx(mx));
+          }
+        } else {
+          for (let i = a; i <= b; i++) {
+            const y = tr.y[i]!;
+            if (!Number.isFinite(y)) {
+              started = false; // a gap
+              continue;
+            }
+            const px = xToPx(tr.x[i]!);
+            if (kind === "step" && started) g.lineTo(px, lastPy);
+            to(px, yToPx(y));
           }
         }
-        if (mn <= mx) {
-          to(colPx, yToPx(mn));
-          to(colPx, yToPx(mx));
-        }
-      } else {
-        for (let i = a; i <= b; i++) {
-          const y = tr.y[i]!;
-          if (!Number.isFinite(y)) {
-            started = false; // a gap
-            continue;
-          }
-          const px = xToPx(tr.x[i]!);
-          if (kind === "step" && started) g.lineTo(px, lastPy);
-          to(px, yToPx(y));
+        g.stroke();
+        g.setLineDash([]);
+        if (kind === "area" && pts.length > 1) {
+          g.fillStyle = col;
+          g.globalAlpha = 0.16;
+          g.beginPath();
+          g.moveTo(pts[0]![0], yToPx(Math.max(0, lo)));
+          for (const [px, py] of pts) g.lineTo(px, py);
+          g.lineTo(pts.at(-1)![0], yToPx(Math.max(0, lo)));
+          g.closePath();
+          g.fill();
+          g.globalAlpha = 1;
         }
       }
-      g.stroke();
-      g.setLineDash([]);
-      if (kind === "area" && pts.length > 1) {
-        g.fillStyle = col;
-        g.globalAlpha = 0.16;
+      // reference lines (e.g. contracted demand)
+      for (const r of norm || lanes.length > 1 ? [] : refLines) {
+        const py = Math.round(yToPx(r.y)) + 0.5;
+        g.strokeStyle = color(r.color);
+        g.setLineDash([6, 4]);
+        g.lineWidth = 1.4;
         g.beginPath();
-        g.moveTo(pts[0]![0], yToPx(Math.max(0, lo)));
-        for (const [px, py] of pts) g.lineTo(px, py);
-        g.lineTo(pts.at(-1)![0], yToPx(Math.max(0, lo)));
-        g.closePath();
-        g.fill();
+        g.moveTo(L, py);
+        g.lineTo(L + plotW, py);
+        g.stroke();
+        g.setLineDash([]);
+        if (r.label) {
+          g.fillStyle = color(r.color);
+          g.textAlign = "right";
+          g.textBaseline = "bottom";
+          g.fillText(r.label, L + plotW - 4, py - 2);
+        }
+      }
+      g.restore();
+      // the lane's unit, with its series' colors, top left inside the plot
+      if (lane.unit && (lanes.length > 1 || !title)) {
+        g.font = "600 10px ui-sans-serif, system-ui, sans-serif";
+        const sw = Math.min(lane.colors.length, 4) * 11;
+        const w = sw + g.measureText(lane.unit).width + 10;
+        g.fillStyle = card;
+        g.globalAlpha = 0.85;
+        g.fillRect(L + 3, lane.top + 2, w, 15);
         g.globalAlpha = 1;
+        lane.colors.slice(0, 4).forEach((c, k) => {
+          g.fillStyle = c;
+          g.fillRect(L + 7 + k * 11, lane.top + 8, 8, 3);
+        });
+        g.fillStyle = fg;
+        g.textAlign = "left";
+        g.textBaseline = "top";
+        g.fillText(lane.unit, L + 6 + sw, lane.top + 4);
+        g.font = "11px ui-sans-serif, system-ui, sans-serif";
       }
     }
-    // reference lines (e.g. contracted demand)
-    for (const r of norm ? [] : refLines) {
-      const py = Math.round(yToPx(r.y)) + 0.5;
-      g.strokeStyle = color(r.color);
-      g.setLineDash([6, 4]);
-      g.lineWidth = 1.4;
-      g.beginPath();
-      g.moveTo(PAD.l, py);
-      g.lineTo(PAD.l + plotW, py);
-      g.stroke();
-      g.setLineDash([]);
-      if (r.label) {
-        g.fillStyle = color(r.color);
-        g.textAlign = "right";
-        g.textBaseline = "bottom";
-        g.fillText(r.label, PAD.l + plotW - 4, py - 2);
-      }
-    }
-    g.restore();
+
 
     // selection
     if (select) {
@@ -475,8 +547,8 @@ export function SignalChart({
     g.fillStyle = fg;
     g.font = "600 11px ui-sans-serif, system-ui, sans-serif";
     const head = title ? `${title}${unit ? ` (${unit})` : ""}` : "";
-    g.fillText(head, PAD.l, 3);
-    let hx = PAD.l + (head ? g.measureText(head).width + 12 : 0);
+    g.fillText(head, L, 3);
+    let hx = L + (head ? g.measureText(head).width + 12 : 0);
     g.font = "11px ui-sans-serif, system-ui, sans-serif";
     if (cursor !== null && cursor >= view[0] && cursor <= view[1]) {
       const px = Math.round(xToPx(cursor)) + 0.5;
@@ -493,17 +565,18 @@ export function SignalChart({
         g.fillText(xs, hx, 3);
         hx += g.measureText(xs).width + 10;
       }
-      shown.forEach((tr, k) => {
+      shown.forEach((tr) => {
         const v = valueAt(tr, cursor);
         if (v === null) return;
-        const vy = norm ? valueAt(plotted[k]!, cursor) : v;
+        const at = laneOf.get(tr)!;
+        const vy = norm ? valueAt(at.plotted, cursor) : v;
         g.fillStyle = color(tr.color);
         if (tr.kind !== "bars" && vy !== null) {
           g.beginPath();
-          g.arc(px, yToPx(vy), 3, 0, Math.PI * 2);
+          g.arc(px, at.lane.y(vy), 3, 0, Math.PI * 2);
           g.fill();
         }
-        const u = norm ? (tr.unit ?? "") : !title && unit ? unit : "";
+        const u = mixed ? (tr.unit ?? "") : !title && unit ? unit : "";
         const txt = `${shown.length > 1 ? `${tr.label} ` : ""}${yFormat(v)}${u ? ` ${u}` : ""}`;
         if (hx + g.measureText(txt).width < width - 4) {
           g.fillText(txt, hx, 3);
@@ -511,7 +584,7 @@ export function SignalChart({
         }
       });
     }
-  }, [normalize, shown, view, cursor, width, H, plotW, plotH, title, unit, showX, markers, select, xFormat, cursorFormat, yFormat, xToPx, zeroLine, refLines, time]);
+  }, [normalize, shown, view, cursor, width, H, plotW, plotH, L, title, unit, showX, markers, select, xFormat, cursorFormat, yFormat, xToPx, zeroLine, refLines, time]);
 
   // Wheel needs a non-passive listener to stop the page from scrolling.
   useEffect(() => {
@@ -538,7 +611,7 @@ export function SignalChart({
 
   return (
     <div className="relative w-full select-none">
-      {(legend ?? keys.length > 1) && <SeriesChips traces={traces} selection={selection} onToggle={toggle} compact={chipsCompact} dragData={chipDragData} />}
+      {(legend ?? keys.length > 1) && <SeriesChips traces={traces} selection={selection} onToggle={toggle} compact={chipsCompact} dragData={chipDragData} onClear={own && !picks ? reset : undefined} />}
       <canvas
         ref={canvas}
         tabIndex={0}
@@ -573,7 +646,7 @@ export function SignalChart({
           } else if (d?.mode === "select") {
             setSelect((s) => (s ? { ...s, b: px } : s));
           }
-          onCursor(pxToX(Math.min(Math.max(px, PAD.l), PAD.l + plotW)));
+          onCursor(pxToX(Math.min(Math.max(px, L), L + plotW)));
         }}
         onPointerUp={(e) => {
           pointers.current.delete(e.pointerId);

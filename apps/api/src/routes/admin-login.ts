@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { member, organization, ssoProvider } from "../db/auth/schema";
-import { auth } from "../lib/auth";
+import { auth, platformGoogle } from "../lib/auth";
 import { appUrl } from "../lib/public-url";
 import { busPublish } from "../lib/bus";
 import { oneOf } from "../lib/one-of";
@@ -141,6 +141,12 @@ function cleanDomains(input: string): string | null {
 }
 
 export const adminLoginRoutes = new Elysia()
+  // D115: the platform-wide sign-in methods (the login page without an org, sign-up) and the redirect URI to register
+  // at Google -- not a secret.
+  .get("/api/public/login", () => ({
+    google: !!platformGoogle(),
+    googleRedirectUri: `${appUrl().replace(/\/$/, "")}/api/auth/callback/google`,
+  }))
   // ------------------------------------------------------------------ public
   .get(
     "/api/public/orgs/:org/login",

@@ -10,9 +10,8 @@ description: The Devices app, the Sensor map, Live, Alerts and Reports — how d
 | Tab | What it holds |
 | --- | --- |
 | **Devices** | **One table of every device** (D101): model, serial or DevEUI, team, visibility, where it is installed, last activity; filter by group. Opening one shows its **device view**: identity and connection, installation, **sensors** (one row per measurement it sends, with unit and visibility), **Modbus channels** (for a Modbus controller: which register is which sensor), **groups** (Manage groups creates them). Places are seen in Places, equipment in Inventory -- each with its measurement points. **Needs a look** filters the ones never heard, silent for 7+ days or with no location. **Analyze** opens its data in Data analysis. Its **Installation** panel (Edit) is where it is installed, moved or removed -- the same panel Inventory and Places use (D100). **New device** asks for vendor and model; the model decides how it connects (LoRaWAN, MQTT, HTTP, NATS, camera, recorder, aircraft) and which fields to fill. |
-| **Provisioning** | *Owners/admins.* NATS credentials per device (shown once), enable/disable, move between teams. |
+| **Provisioning** | *Owners/admins*, in the table's last columns: team, visibility, enable/disable and the device's **credential** -- also in its device view (**Issue credential**: the token is shown once; for a KS-3000 Wi-Fi, with what to type in the meter). LoRaWAN devices and gateways get none: they send through their network server (D111). |
 | **LoRaWAN** | **The mirror of each network server:** its devices, gateways, registration and commands, under each ChirpStack or ThingPark connection. |
-| **Tasks** | **OpenProject work packages** linked to devices and assets, when OpenProject is connected. |
 
 **How data arrives:**
 1. A device publishes over one of its connections.

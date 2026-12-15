@@ -59,11 +59,16 @@ Bloco A                                  local (prédio)              -- Locais
   item no Inventário). Instale-o **no ponto** "Entrada principal" (no painel Instalação; o ponto pode ser criado ali
   mesmo). As leituras pertencem à entrada principal; trocar o medidor depois mantém o histórico do ponto.
 - **Um KS3000-WIFI** é o mesmo tipo de dispositivo, mas é o próprio cliente MQTT (D109): informe o **número de série**
-  no zc8, e Administração › Dispositivos › **Emitir** credencial mostra o que digitar no RedeMB TCP da Kron -- o broker
+  no zc8, e **Gerar credencial** (Dispositivos, na tabela ou na visão do dispositivo) mostra o que digitar no RedeMB TCP da Kron -- o broker
   (o endereço MQTT do zc8), client ID = o número de série, o token de 60 caracteres, tópico de publicação
   `kron/{device}`. As leituras seguem o mesmo pipeline; a rotação de grandezas (Comandos › Medições) é enviada logo
   depois de cada mensagem que ele publica: a seleção e depois a Coil 080 (firmware 2.0+). O medidor reinicia a cada
   troca de seleção.
+- **Um medidor já no seu próprio broker** (D112): um KS3000-WIFI que publica em `device/{device id}/telemetry` no broker
+  MQTT da organização não precisa ser reconfigurado -- adicione esse broker em Administração › Integrações › **Brokers
+  MQTT** (endereço, login opcional, tópico com um nível `+` = o id do dispositivo no zc8). O zc8 assina, e as mensagens do
+  medidor seguem o mesmo caminho acima. **Repassar comandos** (desligado por padrão) envia a rotação de grandezas de volta
+  por esse broker.
 - **Um controlador Modbus lendo medidores em RS485 -- um UC100:** o UC100 é o **dispositivo**, instalado **no
   quadro** (o equipamento). Os medidores RS485 (um Mult-K por circuito) não enviam dados sozinhos: cada um é um
   **equipamento** dentro do quadro (um item do Inventário, com série e custo). Na visão do dispositivo UC100,

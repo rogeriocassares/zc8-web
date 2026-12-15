@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Building2, CalendarDays, ChevronRight, Cpu, DoorOpen, Layers, MapPinned, MonitorSmartphone, Pencil, Plus, Rows3, Settings, Trees } from "lucide-react";
+import { Building2, CalendarDays, CheckSquare, ChevronRight, Cpu, DoorOpen, Layers, MapPinned, MonitorSmartphone, Pencil, Plus, Rows3, Settings, Trees } from "lucide-react";
 import { PLACE_METRICS, band, type PlaceMetric, type PlaceMetricKey } from "@zc8/types";
 import {
   addDays,
@@ -30,7 +30,7 @@ import { RoomComputers, SoftwareSearch } from "./Software";
 import { RoomAgenda, ScheduleTab } from "./Schedule";
 import { dateInput, parseDate, useNow } from "./helpers";
 import { AccessSheet } from "./AccessSheet";
-import { DevicesSheet, PlaceSheet } from "./PlaceSheets";
+import { DevicesSheet, GroupPlaceSheet, PlaceSheet } from "./PlaceSheets";
 import { PlanPanel } from "./PlanPanel";
 import { PlaceName } from "./PlaceName";
 import { History } from "./History";
@@ -61,7 +61,16 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
   const { data: live } = useQuery(liveQuery(org));
   const navigate = useNavigate({ from: "/$org/places" });
   const qc = useQueryClient();
-  const [sheet, setSheet] = useState<null | { edit: Place } | { create: { kind: PlaceKind; parentId: string | null } } | { devices: Place } | { access: true }>(null);
+  const [sheet, setSheet] = useState<null | { edit: Place } | { create: { kind: PlaceKind; parentId: string | null } } | { devices: Place } | { access: true } | { group: Place[] }>(null);
+  // D114: Select mode -- tick places in the tree, then edit what they share at once
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const pick = (id: string) => setPicked((cur) => {
+    const next = new Set(cur);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   // D102: drag a place onto another (or onto "All sites" for the top) to move it -- for who may create places
   const [moveMsg, setMoveMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [treeQ, setTreeQ] = useState("");
@@ -188,11 +197,24 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
                 aria-label={t("places.findPlace")}
                 className="mb-1 h-8 w-full rounded-md border bg-background px-2 text-sm"
               />
+              {ov.places.some((p) => p.canEdit) && (
+                <GroupBar
+                  ov={ov}
+                  sel={sel}
+                  picking={picking}
+                  picked={picked}
+                  onToggle={() => (setPicking(!picking), setPicked(new Set()))}
+                  onClear={() => setPicked(new Set())}
+                  onAddInside={(id) => setPicked((cur) => new Set([...cur, ...descendants(ov.places, id).filter((p) => p.canEdit).map((p) => p.id)]))}
+                  onEdit={() => setSheet({ group: ov.places.filter((p) => picked.has(p.id)) })}
+                />
+              )}
               {moveMsg && <p className={`mb-1 rounded px-2 py-1 text-xs ${moveMsg.error ? "bg-destructive/10 text-destructive" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"}`}>{moveMsg.text}</p>}
               {treeQ.trim() ? (
                 <ul className="grid gap-0.5">
                   {found.map((p) => (
                     <li key={p.id}>
+                      {picking && p.canEdit && <input type="checkbox" checked={picked.has(p.id)} onChange={() => pick(p.id)} aria-label={t("places.group.pick", { name: p.name })} className="float-left mt-2 ml-1 mr-1" />}
                       <button type="button" onClick={() => (go(p.id), setTreeQ(""))} className={`w-full rounded-md px-2 py-1 text-left text-sm ${placeId === p.id ? "bg-accent" : "hover:bg-muted"}`}>
                         <PlaceName p={p} />
                         <span className="block truncate text-[11px] text-muted-foreground">{pathTo(ov.places, p.id).slice(0, -1).map((x) => x.name).join(" › ")}</span>
@@ -202,7 +224,7 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
                   {!found.length && <li className="px-2 py-1 text-sm text-muted-foreground">{t("places.noMatch")}</li>}
                 </ul>
               ) : roots.length ? (
-                roots.map((b) => <TreeNode key={b.id} s={b} ov={ov} live={live} metric={metric} sel={placeId} go={go} depth={0} onDrop={(d, target, w) => dropPlace(org, ov, d, target, w, qc, setMoveMsg)} />)
+                roots.map((b) => <TreeNode key={b.id} s={b} ov={ov} live={live} metric={metric} sel={placeId} go={go} depth={0} onDrop={(d, target, w) => dropPlace(org, ov, d, target, w, qc, setMoveMsg)} pick={picking ? { picked, toggle: pick } : undefined} />)
               ) : (
                 <p className="p-2 text-sm text-muted-foreground">{t("places.none")}</p>
               )}
@@ -230,6 +252,20 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
       )}
 
       {sheet && "access" in sheet && <AccessSheet org={org} ov={ov} onClose={() => setSheet(null)} />}
+      {sheet && "group" in sheet && (
+        <GroupPlaceSheet
+          org={org}
+          ov={ov}
+          places={sheet.group}
+          onClose={() => setSheet(null)}
+          onSaved={() => {
+            setSheet(null);
+            setPicking(false);
+            setPicked(new Set());
+            refresh();
+          }}
+        />
+      )}
       {sheet && "edit" in sheet && (
         <PlaceSheet
           org={org}
@@ -341,8 +377,48 @@ function DropTarget({ accepts, onDrop, rows = true, className, children, style }
   );
 }
 
-function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop }: { s: Place; ov: Overview; live: Live | undefined; metric: PlaceMetric; sel?: string; go: (id: string) => void; depth: number; onDrop: (d: Place, target: Place, w: Where) => void }) {
-  const canDrag = ov.canCreate && s.canEdit;
+type Pick = { picked: Set<string>; toggle: (id: string) => void };
+
+// Every place inside one (not the place itself).
+function descendants(places: Place[], id: string): Place[] {
+  const kids = childrenOf(places, id);
+  return kids.flatMap((k) => [k, ...descendants(places, k.id)]);
+}
+
+// D114: Select mode's bar on top of the tree -- how many are ticked, tick everything inside the open place, edit them.
+function GroupBar({ ov, sel, picking, picked, onToggle, onClear, onAddInside, onEdit }: { ov: Overview; sel?: Place; picking: boolean; picked: Set<string>; onToggle: () => void; onClear: () => void; onAddInside: (id: string) => void; onEdit: () => void }) {
+  if (!picking)
+    return (
+      <button type="button" onClick={onToggle} className="mb-1 inline-flex w-full items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" title={t("places.group.selectHelp")}>
+        <CheckSquare className="size-3.5" /> {t("places.group.select")}
+      </button>
+    );
+  const inside = sel ? descendants(ov.places, sel.id).filter((p) => p.canEdit).length : 0;
+  return (
+    <div className="mb-1 space-y-1 rounded-md border bg-muted/40 p-1.5 text-xs">
+      <div className="flex items-center gap-1">
+        <span className="font-medium">{t("places.group.selected", { n: picked.size })}</span>
+        <button type="button" disabled={!picked.size} onClick={onEdit} className="ml-auto rounded-md bg-primary px-2 py-1 font-medium text-primary-foreground disabled:opacity-50">
+          {t("places.group.edit")}
+        </button>
+        <button type="button" onClick={onToggle} className="rounded-md px-2 py-1 hover:bg-muted">{t("places.group.done")}</button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {sel && inside > 0 && (
+          <button type="button" onClick={() => onAddInside(sel.id)} className="rounded-full border px-2 py-0.5 hover:bg-muted">
+            {t("places.group.addInside", { n: inside, name: sel.name })}
+          </button>
+        )}
+        {picked.size > 0 && (
+          <button type="button" onClick={onClear} className="rounded-full border border-dashed px-2 py-0.5 hover:bg-muted">{t("places.group.clear")}</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop, pick }: { s: Place; ov: Overview; live: Live | undefined; metric: PlaceMetric; sel?: string; go: (id: string) => void; depth: number; onDrop: (d: Place, target: Place, w: Where) => void; pick?: Pick }) {
+  const canDrag = ov.canCreate && s.canEdit && !pick;
   const kids = childrenOf(ov.places, s.id);
   const inPath = !!sel && pathTo(ov.places, sel).some((p) => p.id === s.id);
   const [open, setOpen] = useState<boolean | null>(null);
@@ -360,6 +436,7 @@ function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop }: { s: Place; o
         >
           <ChevronRight className={`size-3.5 transition-transform ${isOpen ? "rotate-90" : ""}`} />
         </button>
+        {pick && (s.canEdit ? <input type="checkbox" checked={pick.picked.has(s.id)} onChange={() => pick.toggle(s.id)} aria-label={t("places.group.pick", { name: s.name })} className="shrink-0" /> : <span className="w-[13px] shrink-0" />)}
         <button
           type="button"
           onClick={() => go(s.id)}
@@ -378,7 +455,7 @@ function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop }: { s: Place; o
         </button>
         <MetricValue m={metric} v={v} className="shrink-0 text-xs" />
       </DropTarget>
-      {isOpen && kids.map((k) => <TreeNode key={k.id} s={k} ov={ov} live={live} metric={metric} sel={sel} go={go} depth={depth + 1} onDrop={onDrop} />)}
+      {isOpen && kids.map((k) => <TreeNode key={k.id} s={k} ov={ov} live={live} metric={metric} sel={sel} go={go} depth={depth + 1} onDrop={onDrop} pick={pick} />)}
     </div>
   );
 }

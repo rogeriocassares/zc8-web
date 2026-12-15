@@ -140,6 +140,36 @@ export function ProvisioningCells({ p, id }: { p: Provisioning; id: string }) {
         <input type="checkbox" checked={d.allow} disabled={busy} aria-label={t("prov.enabled")} onChange={() => act(() => adminCall("PATCH", `${p.base}/${d.id}`, { allow: !d.allow }))} />
       </td>
       <td className="p-2 text-xs">
+        <CredentialControls p={p} id={id} />
+      </td>
+    </>
+  );
+}
+
+// A device's NATS credential: its state and issue / rotate / revoke (the token is shown once, by ProvisioningBanner).
+// Used by the Devices table and the device view.
+export function CredentialControls({ p, id }: { p: Provisioning; id: string }) {
+  const d = p.byId.get(id);
+  const busy = p.run.isPending;
+  if (!d) return <span className="text-muted-foreground">…</span>;
+  const act = (fn: () => Promise<unknown>) => p.run.mutate(fn);
+  // D111: a LoRaWAN device or gateway sends through its network server -- nothing to issue; an old token can be revoked.
+  if (d.via_network_server)
+    return (
+      <>
+        <span className="text-muted-foreground" title={t("prov.viaNetworkServerHelp")}>{t("prov.viaNetworkServer")}</span>
+        {d.credential === "active" && (
+          <div className="mt-1">
+            <span className="block text-amber-700 dark:text-amber-400">{t("prov.unusedToken")}</span>
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => act(() => adminCall("DELETE", `${p.base}/${d.id}/credential`))}>
+              {t("prov.revoke")}
+            </Button>
+          </div>
+        )}
+      </>
+    );
+  return (
+    <>
         <span className={d.credential === "active" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}>
           {{ none: t("prov.cred.none"), active: t("prov.cred.active"), revoked: t("prov.cred.revoked") }[d.credential]}
         </span>
@@ -164,7 +194,6 @@ export function ProvisioningCells({ p, id }: { p: Provisioning; id: string }) {
             </Button>
           )}
         </div>
-      </td>
     </>
   );
 }

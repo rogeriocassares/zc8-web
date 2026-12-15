@@ -2,23 +2,20 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { meContextQuery } from "@/lib/me-context";
 import { RegistryPage } from "@/features/registry/RegistryPage";
-import { TasksTab } from "./TasksTab";
 import { t } from "@/i18n";
 import { REGISTRY_TABS, availableDevicesTabs, type DevicesTabKey } from "./tabs";
 
 // The Devices app (/{org}/devices, the `devices` entitlement): one device table (D101). Opening a device shows its view --
 // identity and connection, installation, sensors, Modbus channels, groups -- with Analyze (Data analysis) and its
 // Inventory item. Owners/admins also see provisioning columns. Places are Places' place view, equipment
-// Inventory's equipment view. Tasks: the org's OpenProject mirror. LoRaWAN devices and gateways are created here (New
+// Inventory's equipment view; the org's OpenProject tasks are Inventory's (D110). LoRaWAN devices and gateways are created here (New
 // device: the model decides, the network server is picked in the form, D55); each network server's mirror lives in
 // Administration > Integrations. The platform console keeps only the device model catalog.
 const LABEL: Record<DevicesTabKey, string> = {
   devices: t("devices.tabs.devices"),
-  tasks: t("devices.tabs.tasks"),
 };
 const HELP: Record<DevicesTabKey, string> = {
   devices: t("devices.help.devices"),
-  tasks: t("devices.help.tasks"),
 };
 
 export function DevicesApp({ org, tab: wanted }: { org: string; tab?: DevicesTabKey }) {
@@ -33,7 +30,7 @@ export function DevicesApp({ org, tab: wanted }: { org: string; tab?: DevicesTab
       <h1 className="text-xl font-bold">{t("apps.devices")}</h1>
       {tab && <p className="mb-5 text-sm text-muted-foreground">{HELP[tab]}</p>}
 
-      <nav className="mb-6 flex flex-wrap gap-1 border-b" role="tablist">
+      {tabs.length > 1 && <nav className="mb-6 flex flex-wrap gap-1 border-b" role="tablist">
         {tabs.map((k) => (
           <Link
             key={k}
@@ -49,11 +46,10 @@ export function DevicesApp({ org, tab: wanted }: { org: string; tab?: DevicesTab
             {LABEL[k]}
           </Link>
         ))}
-      </nav>
+      </nav>}
 
       {!tab && <p className="text-sm text-muted-foreground">{t("devices.noAccess")}</p>}
       {tab && REGISTRY_TABS.includes(tab) && <RegistryPage org={org} canAdmin={canAdmin} />}
-      {tab === "tasks" && <TasksTab org={org} />}
     </main>
   );
 }

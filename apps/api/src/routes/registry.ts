@@ -60,12 +60,13 @@ function pgErrorCode(err: unknown): string | undefined {
 }
 
 // read: the three lists (devices, assets, sensors) also serve the Live app's feed (D59) -- names
-// for what streams by; every write still needs the Devices app.
+// for what streams by -- and Inventory's Tasks (D110: what each OpenProject task concerns); every write still needs the
+// Devices app.
 // D100: installing a device has one route for every app, so the apps that install devices (Inventory: a device's item;
 // Places: a place's devices) reach it and the place tree it reads; who may move what is checked in the route.
 const INSTALL_APPS = ["devices", "inventory", "places"] as const;
 async function registryAccess(request: Request, set: { status?: number | string }, read: boolean | "install" = false): Promise<Access | { error: string }> {
-  const access = await resolveAccess(request, read === "install" ? [...INSTALL_APPS] : read ? ["devices", "live"] : ["devices"]);
+  const access = await resolveAccess(request, read === "install" ? [...INSTALL_APPS] : read ? ["devices", "live", "inventory"] : ["devices"]);
   if (isDenied(access)) {
     set.status = access.status;
     return { error: access.error };

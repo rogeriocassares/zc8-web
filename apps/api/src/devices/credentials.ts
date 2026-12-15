@@ -12,6 +12,11 @@ import { deviceCredentials } from "../db/schema";
 // zm1_{device}_{secret}: Kron's token field holds 60 characters, so the secret is 23 hex (92 bits) and services/nats-auth
 // gives that login the meter's MQTT topics only.
 export const MQTT_METER_MODELS = new Set(["ks3000_wifi"]);
+
+// D111: a LoRaWAN device or gateway never logs into zc8 itself -- its readings come through its network server
+// (ChirpStack / ThingPark, services/input/lns, with the server's own credential). A device token for it would only let
+// whoever holds it publish readings as that device, so none is issued.
+export const viaNetworkServer = (d: { device_type: string; kind?: string | null }) => d.device_type === "lorawan" || d.kind === "gateway";
 export async function issueDeviceCredential(deviceId: string, model?: string): Promise<{ token: string; secret: string }> {
   const meter = !!model && MQTT_METER_MODELS.has(model);
   const secret = meter ? randomBytes(12).toString("hex").slice(0, 23) : randomBytes(24).toString("hex");

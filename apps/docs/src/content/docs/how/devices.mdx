@@ -59,10 +59,14 @@ Bloco A                                  place (building)            -- Places
   Install it **at the point** "Entrada principal" (its Installation panel; create the point there on the spot). Its
   readings belong to the main inlet; swapping the meter later keeps the point's history.
 - **A KS3000-WIFI** is the same kind of device, but it is its own MQTT client (D109): set its **serial number** in zc8,
-  then Administration › Devices › **Issue** credential shows what to type in Kron's RedeMB TCP -- the broker (zc8's MQTT
+  then **Issue credential** (Devices, in the table or the device view) shows what to type in Kron's RedeMB TCP -- the broker (zc8's MQTT
   address), client ID = the serial, the 60-character token, publish topic `kron/{device}`. Its readings go through the
   same pipeline; its quantity rotation (Commands › Measurements) is sent right after each message it publishes: the
   selection, then Coil 080 (firmware 2.0+). The meter reboots on every selection change.
+- **A meter already on your own broker** (D112): a KS3000-WIFI that publishes to `device/{device id}/telemetry` on the
+  organization's MQTT broker needs no reconfiguring -- add that broker in Administration › Integrations › **MQTT brokers**
+  (address, optional login, topic with one `+` level = the zc8 device id). zc8 subscribes, and the meter's messages take
+  the same path as above. **Relay commands** (off by default) sends its quantity rotation back on that broker.
 - **A Modbus controller reading meters on RS485 -- a UC100:** the UC100 is the **device**, installed **on the panel**
   (the equipment). The RS485 meters (a Mult-K per circuit) don't send data themselves: each is **equipment** inside
   the panel (an Inventory item, its serial and cost). In the UC100's device view, **Meters on the RS-485 bus › Add

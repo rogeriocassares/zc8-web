@@ -8,6 +8,7 @@ import { lnsServersQuery } from "@/lib/lns";
 import { pmConnectionsQuery } from "@/lib/pm";
 import { ConnectForm, NetworkServers } from "./NetworkServersAdmin";
 import { OpenProjectAdmin } from "./OpenProjectAdmin";
+import { MqttBrokersAdmin } from "./MqttBrokersAdmin";
 import { LakeExportsAdmin } from "./LakeExportsAdmin";
 import { influxQuery, InfluxInstancesTab } from "./InfluxAdmin";
 import { StorageTab } from "./StorageAdmin";
@@ -58,6 +59,9 @@ export function IntegrationsTab({ org }: { org: string }) {
           <LnsConnect org={org} />
           <NetworkServers org={org} />
         </div>
+      </AccordionItem>
+      <AccordionItem title={t("brokers.title")} remember={`${org}:integ:brokers`}>
+        <MqttBrokersAdmin org={org} />
       </AccordionItem>
       <AccordionItem title={t("integ.storage.title")} meta={<InfluxMeta org={org} />} remember={`${org}:integ:storage`}>
         <div className="grid gap-3">

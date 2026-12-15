@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { CornerLocaleToggle } from "@/components/locale-toggle";
+import { GoogleSignIn } from "@/components/google-sign-in";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { authClient } from "@/lib/auth-client";
@@ -139,6 +141,7 @@ function LoginPage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center p-8">
+      <CornerLocaleToggle />
       <div className="flex w-full max-w-sm flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs">
         <h1 className="text-xl font-bold">
           {t("auth.signIn")}
@@ -152,6 +155,13 @@ function LoginPage() {
                 {t("auth.withProvider", { name: providerName(p.kind) })}
               </Button>
             ))}
+          </div>
+        )}
+
+        {/* D115: any Google account (no org needed) -- the page without an org only; an org's page shows its own providers */}
+        {!methods && (
+          <div className="flex flex-col gap-2">
+            <GoogleSignIn redirect={redirect} onError={setError} />
           </div>
         )}
 

@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { meContextQuery } from "@/lib/me-context";
@@ -15,7 +15,8 @@ import type { Asset, Device, ModbusChannel, Sensor } from "./types";
 import { ModbusMeters } from "./ModbusMeters";
 import type { Status } from "./RegistryPage";
 import { t } from "@/i18n";
-import { ProvisioningBanner, ProvisioningCells, ProvisioningHeaders } from "@/features/admin/DevicesAdmin";
+import { CredentialControls, ProvisioningBanner, ProvisioningCells, ProvisioningHeaders } from "@/features/admin/DevicesAdmin";
+import { OpenTasks } from "@/features/inventory/Tasks";
 import { NewDevice, type CatalogModel } from "@/features/devices/NewDevice";
 import { DeviceCommandsSection } from "@/features/devices/DeviceCommands";
 import { useProvisioning } from "@/features/admin/use-provisioning";
@@ -55,6 +56,8 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
   // Opened as a team's view (?team=): a new device is that team's and only that team sees it (D43).
   const viewTeam = useRouterState({ select: (st) => (st.location.search as { team?: string }).team });
   const viewTeamId = myTeams.find((tm) => tm.slug === viewTeam)?.id ?? "";
+  // ?device= (a link from an OpenProject task, D110) opens that device's view once its row has loaded
+  const linkedDevice = useRouterState({ select: (st) => (st.location.search as { device?: string }).device });
   const blank: FormState = viewTeamId ? { ...emptyForm, teamId: viewTeamId, restricted: true } : emptyForm;
   const [form, setForm] = useState<FormState>(blank);
   const [creating, setCreating] = useState(false);
@@ -106,6 +109,16 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
     asset: (d) => (d.asset_id ? assetById.get(d.asset_id)?.asset_name : null),
     seen: (d) => deviceSeen(activity, d.id)?.t,
   });
+
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    const want = linkedDevice?.replace(/-/g, "").toLowerCase();
+    if (!want || opened.current === want) return;
+    const d = devices.find((x) => x.id.replace(/-/g, "") === want);
+    if (!d) return;
+    opened.current = want;
+    startEdit(d); // once per link (opened)
+  }, [linkedDevice, devices]);
 
   function startCreate() {
     setForm(blank);
@@ -337,7 +350,18 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
         </div>
       </form>
       </section>
+      {canAdmin && prov.byId.has(editingDevice.id) && (
+        <section>
+          <h3 className="mb-1 text-sm font-semibold">{t("prov.credential")}</h3>
+          <p className="mb-2 text-xs text-muted-foreground">{t("prov.credentialHelp")}</p>
+          <ProvisioningBanner p={prov} />
+          <div className="text-xs">
+            <CredentialControls p={prov} id={editingDevice.id} />
+          </div>
+        </section>
+      )}
       <DeviceInstallation deviceId={editingDevice.id} assets={assets} canEdit onChanged={reload} />
+      <OpenTasks org={org} links={[{ kind: "device", id: editingDevice.id }, ...(editingDevice.inventory_item_id ? [{ kind: "item" as const, id: editingDevice.inventory_item_id }] : [])]} />
       <section>
         <h3 className="mb-2 text-sm font-semibold">{t("registry.sensorsOf", { n: sensors.filter((x) => x.device_id === editingDevice.id).length })}</h3>
         <SensorsTab deviceId={editingDevice.id} sensors={sensors} devices={devices} assets={assets} reload={reload} setStatus={setStatus} />

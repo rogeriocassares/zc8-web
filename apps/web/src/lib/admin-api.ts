@@ -103,6 +103,7 @@ export type OrgDevices = {
     allow: boolean;
     asset_id: string | null;
     credential: "none" | "active" | "revoked";
+    via_network_server: boolean; // D111: LoRaWAN device or gateway -- no device credential
     groups: string[];
   }[];
   groups: {

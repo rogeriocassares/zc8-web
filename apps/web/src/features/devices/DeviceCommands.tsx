@@ -18,7 +18,7 @@ import {
   type Param,
   type ScheduleAction,
   type SettingsField,
-} from "@/lib/lns";
+ setDownlinkPort } from "@/lib/lns";
 import { fmtDateTime, fmtNumber, t } from "@/i18n";
 
 // A device's command panel (DECISIONS.md D33): commands with typed parameters, the measurement
@@ -73,6 +73,7 @@ export function DeviceCommands({ org, deviceId, deviceName }: { org: string; dev
   return (
     <div className="space-y-3">
       <LinkStrip d={d} />
+      {d.downlink && <DownlinkPort {...ctx} />}
       <div className="flex flex-wrap gap-1" role="tablist">
         {tabs.map((k) => (
           <button
@@ -139,6 +140,27 @@ function LinkStrip({ d }: { d: DC }) {
       <span className={`rounded px-1.5 py-0.5 ${d.events ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-muted"}`} title={t(d.events ? "lns.panel.eventsOnHelp" : "lns.panel.eventsOffHelp")}>
         {t(d.events ? "lns.panel.eventsOn" : "lns.panel.eventsOff")}
       </span>
+    </div>
+  );
+}
+
+// D116: the LoRaWAN port this device takes commands on -- its own, else its model's (Platform › LoRaWAN models).
+function DownlinkPort({ org, deviceId, d, busy, run }: Ctx) {
+  const [port, setPort] = useState(d.downlink?.own?.toString() ?? "");
+  const own = d.downlink?.own ?? null;
+  const model = d.downlink?.model ?? null;
+  const n = port.trim() === "" ? null : Number(port);
+  const valid = n === null || (Number.isInteger(n) && n >= 1 && n <= 223);
+  return (
+    <div className="flex flex-wrap items-end gap-2 text-xs">
+      <label className="flex flex-col gap-0.5 text-muted-foreground">
+        {t("lns.panel.downlinkPort")}
+        <input className={`${input} w-24`} inputMode="numeric" value={port} placeholder={model !== null ? String(model) : "—"} onChange={(e) => setPort(e.target.value)} disabled={!d.canSend || busy} />
+      </label>
+      <Button size="sm" variant="outline" disabled={!d.canSend || busy || !valid || n === own} onClick={() => run(() => setDownlinkPort(org, deviceId, n), t("lns.panel.saved"))}>
+        {t("common.save")}
+      </Button>
+      <span className="text-muted-foreground">{own !== null ? t("lns.panel.downlinkOwn") : model !== null ? t("lns.panel.downlinkModel", { port: model }) : t("lns.panel.downlinkNone")}</span>
     </div>
   );
 }

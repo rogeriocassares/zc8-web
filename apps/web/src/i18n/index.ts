@@ -4,9 +4,10 @@
 //   t("admin.tabs.members")                 -> "Members"
 //   t("admin.summary", { members: 3 })      -> "{members} members" with the value filled in
 //
-// The locale is a per-browser choice (header switcher, or `?lang=pt-BR` for kiosks/TVs that have
-// no header), stored in localStorage. Changing it reloads the page, so `t` is a plain function --
-// usable in components, loaders and lib constants alike, with no provider to forget.
+// The locale is a per-browser choice (header switcher -- also on the sign-in pages -- or `?lang=pt-BR` for kiosks/TVs
+// that have no header), stored in localStorage; without one, the browser's language picks it (navigator.languages:
+// pt* -> pt-BR), else English. Changing it reloads the page, so `t` is a plain function -- usable in components,
+// loaders and lib constants alike, with no provider to forget.
 //
 // Adding a language: copy pt-BR.ts, translate, add it to LOCALES below. Server-side text (emails,
 // API error messages) is not covered here.
@@ -22,8 +23,8 @@ type Leaves<T, P extends string = ""> = {
 export type MessageKey = Leaves<typeof en>;
 
 export const LOCALES = [
-  { code: "en", label: "English", messages: en as Messages },
-  { code: "pt-BR", label: "Português (Brasil)", messages: ptBR },
+  { code: "en", short: "EN", label: "English", messages: en as Messages },
+  { code: "pt-BR", short: "PT", label: "Português (Brasil)", messages: ptBR },
 ] as const;
 export type Locale = (typeof LOCALES)[number]["code"];
 
@@ -41,7 +42,21 @@ function detect(): Locale {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (isLocale(stored)) return stored;
   } catch {
-    // storage blocked: fall through to the default
+    // storage blocked: fall through to the browser's language
+  }
+  return fromBrowser();
+}
+
+// The first of the browser's languages zc8 has: an exact code, else the same language (pt-PT -> pt-BR).
+function fromBrowser(): Locale {
+  const wanted = typeof navigator === "undefined" ? [] : (navigator.languages?.length ? navigator.languages : [navigator.language]);
+  for (const w of wanted) {
+    if (!w) continue;
+    const exact = LOCALES.find((l) => l.code.toLowerCase() === w.toLowerCase());
+    if (exact) return exact.code;
+    const lang = w.split("-")[0]!.toLowerCase();
+    const same = LOCALES.find((l) => l.code.split("-")[0]!.toLowerCase() === lang);
+    if (same) return same.code;
   }
   return "en";
 }
@@ -74,6 +89,12 @@ export function t(key: MessageKey, vars?: Record<string, string | number>): stri
   const raw = brandText(lookup(messages, key) ?? lookup(en, key) ?? key);
   if (!vars) return raw;
   return raw.replace(/\{(\w+)\}/g, (whole, name: string) => (name in vars ? String(vars[name]) : whole));
+}
+
+// A sensor type's name in this language (i18n sensorType.*), e.g. current_i_avg -> "Corrente média trifásica";
+// an unknown type (one added in go-parse but not named here yet) shows as itself.
+export function sensorTypeLabel(type: string): string {
+  return lookup(messages, `sensorType.${type}`) ?? lookup(en, `sensorType.${type}`) ?? type;
 }
 
 // Locale-aware formatting -- use these instead of toLocaleString("pt-BR").

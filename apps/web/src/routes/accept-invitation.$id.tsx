@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CornerLocaleToggle } from "@/components/locale-toggle";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ function AcceptInvitation() {
 
   return (
     <main className="flex min-h-screen items-center justify-center p-6">
+      <CornerLocaleToggle />
       <div className="w-full max-w-sm rounded-xl border bg-card p-6 shadow-xs">
         <h1 className="mb-4 text-xl font-bold">{t("invite.heading")}</h1>
         {isPending ? (

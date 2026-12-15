@@ -70,6 +70,7 @@ export type DeviceCommands = {
   canSend: boolean;
   reason: string | null;
   events: boolean;
+  downlink: { own: number | null; model: number | null } | null; // D116: LoRaWAN port -- the device's own, else the model's
   link: { devEui: string; lastSeenAt: string | null; batteryLevel: number | null; rssi: number | null; snr: number | null; dr: number | null } | null;
   lastUplink: { at: string; sensorTypes: string[]; dr?: number | null; fCnt?: number | null } | null; // dr/fCnt: LoRaWAN only
   commands: { name: string; label: string; transport: "lorawan" | "nats"; params: Param[] }[];
@@ -134,6 +135,7 @@ export const sendCommand = (org: string, device: string, command: string, params
   call<{ transport: string; status?: JobStatus; error?: string | null }>("POST", `${dev(org, device)}/commands`, { command, params });
 export const saveDeviceConfig = (org: string, device: string, kind: "measurements" | "settings", desired: Record<string, unknown>) =>
   call<{ desiredVersion: number }>("PUT", `${dev(org, device)}/configs/${kind}`, { desired });
+export const setDownlinkPort = (org: string, device: string, fPort: number | null) => call("PUT", `${dev(org, device)}/downlink-port`, { fPort });
 export const startRotation = (org: string, device: string) => call<{ jobId: string; pages: number }>("POST", `${dev(org, device)}/rotation`);
 export const applySettings = (org: string, device: string) => call<{ jobId: string | null; downlinks: number; upToDate?: boolean }>("POST", `${dev(org, device)}/settings/apply`);
 export const cancelCommandJob = (org: string, job: string) => call("POST", `${API_URL}/api/orgs/${org}/command-jobs/${job}/cancel`);

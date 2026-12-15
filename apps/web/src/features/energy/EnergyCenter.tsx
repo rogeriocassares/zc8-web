@@ -62,7 +62,7 @@ export function EnergyCenter({ org, tab: wanted }: { org: string; tab?: EnergyTa
   const queryClient = useQueryClient();
 
   return (
-    <main className="mx-auto w-full max-w-[1600px] p-4 md:p-6 2xl:max-w-none 2xl:px-8">
+    <main className="mx-auto w-full max-w-[1600px] px-2 py-4 sm:p-4 md:p-6 2xl:max-w-none 2xl:px-8">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">

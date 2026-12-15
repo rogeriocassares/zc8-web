@@ -113,43 +113,79 @@ func (b *KronBridge) handle(ctx context.Context, msg jetstream.Msg) {
 		_ = msg.Term()
 		return
 	}
+	switch b.Process(ctx, "", device, msg.Data(), b.publishNATS) {
+	case Processed, NotAMeter:
+		if err := msg.Ack(); err != nil {
+			log.Printf("[kron] ack: %v", err)
+		}
+	case Dropped:
+		_ = msg.Term()
+	case Retry:
+		_ = msg.NakWithDelay(10 * time.Second)
+	}
+}
+
+// Outcome of one meter message.
+type Outcome int
+
+const (
+	Processed Outcome = iota // forwarded (and, after a readings message, its next command sent)
+	NotAMeter                // not an enabled KS-3000 Wi-Fi of this organization: ignored
+	Dropped                  // not a device at all
+	Retry                    // Postgres or JetStream failed: try again
+)
+
+// Send publishes one command on the meter's command topic -- NATS (a meter on zc8's MQTT listener) or the
+// organization's own broker (BrokerBridge, D112).
+type Send func(topic, payload string) error
+
+func (b *KronBridge) publishNATS(topic, payload string) error {
+	if err := b.NC.Publish(strings.ReplaceAll(topic, "/", "."), []byte(payload)); err != nil {
+		return err
+	}
+	return b.NC.FlushTimeout(5 * time.Second)
+}
+
+// Process: one KS-3000 Wi-Fi message, wherever it came from. org (32 hex) limits the device to that organization (a
+// broker of one org can't speak for another's devices); "" = any (nats-auth already bound the meter to its own topic).
+// send nil = forward only, leave its commands queued.
+func (b *KronBridge) Process(ctx context.Context, org, device string, data []byte, send Send) Outcome {
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var org, orgID, model string
+	var orgHex, orgID, model string
 	var allow bool
-	err := b.Pool.QueryRow(qctx, `select replace(organization_id::text, '-', ''), organization_id::text, device_model, allow from public.devices where id = $1::uuid`, device).Scan(&org, &orgID, &model, &allow)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (model != kronModel || !allow)) {
-		// nats-auth already confines a meter to its own topic; a device deleted or disabled since its login lands here.
-		log.Printf("[kron] dropping a message of %s: not an enabled %s device", device, kronModel)
-		_ = msg.Term()
-		return
+	err := b.Pool.QueryRow(qctx, `select replace(organization_id::text, '-', ''), organization_id::text, device_model, allow from public.devices where id = $1::uuid`, device).Scan(&orgHex, &orgID, &model, &allow)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Dropped
 	}
 	if err != nil {
 		log.Printf("[kron] device lookup: %v", err)
-		_ = msg.NakWithDelay(10 * time.Second)
-		return
+		return Retry
 	}
-	subject, env := KronEnvelope(org, device, msg.Data(), time.Now())
+	if model != kronModel || !allow || (org != "" && org != orgHex) {
+		return NotAMeter
+	}
+	subject, env := KronEnvelope(orgHex, device, data, time.Now())
 	body, _ := json.Marshal(env)
 	if _, err := b.JS.Publish(qctx, subject, body, jetstream.WithMsgID(env.EventID)); err != nil {
 		log.Printf("[kron] ingest %s: %v", env.EventID, err)
-		_ = msg.NakWithDelay(5 * time.Second)
-		return
+		return Retry
 	}
-	_ = msg.Ack()
-
-	types := KronSensorTypes(device, msg.Data())
+	types := KronSensorTypes(device, data)
 	if len(types) == 0 {
-		return // a log or a command answer: no readings, and the meter is still mid-sequence
+		return Processed // a log or a command answer: no readings, and the meter is still mid-sequence
 	}
 	if _, err := b.Pool.Exec(qctx, `insert into lns.meter_uplinks (organization_id, registry_device_id, sensor_types) values ($1::uuid, $2::uuid, $3)`, orgID, device, types); err != nil {
 		log.Printf("[kron] record uplink: %v", err)
 	}
-	b.sendQueued(qctx, device)
+	if send != nil {
+		b.sendQueued(qctx, device, send)
+	}
+	return Processed
 }
 
 // sendQueued publishes the device's oldest queued command, marked sent first (one bridge replica may send it).
-func (b *KronBridge) sendQueued(ctx context.Context, device string) {
+func (b *KronBridge) sendQueued(ctx context.Context, device string, send Send) {
 	var id, topic, payload string
 	err := b.Pool.QueryRow(ctx, `
 		update lns.meter_commands set status = 'sent', sent_at = now(), updated_at = now()
@@ -170,11 +206,7 @@ func (b *KronBridge) sendQueued(ctx context.Context, device string) {
 		fail("not a KS-3000 command topic: " + topic)
 		return
 	}
-	if err := b.NC.Publish(strings.ReplaceAll(topic, "/", "."), []byte(payload)); err != nil {
-		fail(err.Error())
-		return
-	}
-	if err := b.NC.FlushTimeout(5 * time.Second); err != nil {
+	if err := send(topic, payload); err != nil {
 		fail(err.Error())
 	}
 }

@@ -33,6 +33,13 @@ import { appUrl, secureCookies, webUrl } from "./public-url";
 // null unless STRIPE_* keys are set.
 const stripePlugin = stripeBillingPlugin();
 
+// D115: the platform's own Google OAuth client, when both settings are there.
+export function platformGoogle(): { clientId: string; clientSecret: string } | null {
+  const clientId = setting("auth.googleClientId")?.trim();
+  const clientSecret = setting("auth.googleClientSecret")?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
 export const auth = betterAuth({
   // The real address this API is reachable at -- NOT the same thing as the NATS JWT issuer
   // claim apps/api/src/routes/nats.ts signs (that one has to match services/nats-auth's
@@ -58,6 +65,12 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  // D115: the platform's "Continue with Google" -- any Google account signs in or creates its zc8 account (email verified
+  // by Google). It grants nothing: orgs come from invitations or an approved request (D16), and an org that requires its
+  // own SSO still counts a membership only through its provider (src/login/policy.ts). Read at start (restart on change).
+  socialProviders: platformGoogle() ? { google: { ...platformGoogle()!, prompt: "select_account" } } : undefined,
+  // Google proves the address: signing in with Google links to an existing zc8 account of the same email.
+  account: { accountLinking: { enabled: true, trustedProviders: ["google"] } },
   // Better Auth refuses to accept/reject an invitation from an unverified email (otherwise anyone
   // could sign up with an invitee's address and take the invite) -- so sign-up sends a
   // verification link. The client passes callbackURL (apps/web's accept-invitation page), and

@@ -64,6 +64,20 @@
       "when": 1796500000210,
       "tag": "0008_mqtt_meters",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796500000220,
+      "tag": "0009_mqtt_brokers",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796500000230,
+      "tag": "0010_device_downlink_port",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { Ctx } from "./group-context";
 import type { Trace } from "./SignalChart";
 
@@ -6,10 +6,14 @@ import type { Trace } from "./SignalChart";
 // ChartGroup's page-wide filter, else all.
 export const keyOf = (tr: Trace) => tr.key ?? tr.label;
 
+// A chart's own picks, held by its owner (ChartsBoard's card shows Clear next to the chart's name).
+export type Picks = [string[], Dispatch<SetStateAction<string[]>>];
+
 // Which series a chart shows: its own picks, else the group's filter, else all.
-export function useShownTraces(traces: Trace[]) {
+export function useShownTraces(traces: Trace[], held?: Picks) {
   const group = useContext(Ctx);
-  const [picked, setPicked] = useState<string[]>([]);
+  const local = useState<string[]>([]);
+  const [picked, setPicked] = held ?? local;
   const keys = useMemo(() => [...new Set(traces.map(keyOf))], [traces]);
   const own = picked.filter((k) => keys.includes(k));
   const global = group?.filter ?? [];
@@ -24,6 +28,7 @@ export function useShownTraces(traces: Trace[]) {
     const base = p.filter((x) => keys.includes(x)).length ? p : global.filter((x) => keys.includes(x));
     return base.includes(k) ? base.filter((x) => x !== k) : [...base, k];
   });
-  return { shown, keys, selection, toggle, reset: () => setPicked([]) };
+  // own: this chart's own picks are in effect (its Clear button), not the group's filter
+  return { shown, keys, selection, own: own.length > 0, toggle, reset: () => setPicked([]) };
 }
 

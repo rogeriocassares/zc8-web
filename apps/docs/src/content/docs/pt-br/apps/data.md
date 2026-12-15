@@ -10,9 +10,8 @@ description: O app Dispositivos, o Mapa de sensores, Ao vivo, Alertas e Relatór
 | Aba | O que contém |
 | --- | --- |
 | **Dispositivos** | **Uma tabela com todos os dispositivos** (D101): modelo, número de série ou DevEUI, time, visibilidade, onde está instalado, última atividade; filtro por grupo. Abrir um mostra a **visão do dispositivo**: identidade e conexão, instalação, **sensores** (uma linha por medida que ele envia, com unidade e visibilidade), **canais Modbus** (para um controlador Modbus: qual registrador é qual sensor), **grupos** (Gerenciar grupos cria grupos). Locais são vistos no app Locais, equipamentos no Inventário -- cada um com seus pontos de medição. **Precisa de atenção** filtra os nunca ouvidos, em silêncio há 7+ dias ou sem local. **Analisar** abre seus dados na Análise de dados. O painel **Instalação** (Editar) é onde ele é instalado, movido ou retirado -- o mesmo painel que o Inventário e o app Locais usam (D100). **Novo dispositivo** pede fabricante e modelo; o modelo decide como ele se conecta (LoRaWAN, MQTT, HTTP, NATS, câmera, gravador, aeronave) e quais campos preencher. |
-| **Provisionamento** | *Donos/admins.* Credenciais NATS por dispositivo (mostradas uma vez), ativar/desativar, mudar de time. |
+| **Provisionamento** | *Donos/admins*, nas últimas colunas da tabela: time, visibilidade, ativar/desativar e a **credencial** do dispositivo -- também na visão do dispositivo (**Gerar credencial**: o token é mostrado uma vez; para um KS-3000 Wi-Fi, com o que digitar no medidor). Dispositivos e gateways LoRaWAN não recebem: enviam pelo servidor de rede (D111). |
 | **LoRaWAN** | **O espelho de cada servidor de rede:** seus dispositivos, gateways, registro e comandos, em cada conexão ChirpStack ou ThingPark. |
-| **Tarefas** | **Pacotes de trabalho do OpenProject** ligados a dispositivos e ativos, quando o OpenProject está conectado. |
 
 **Como os dados chegam:**
 1. O dispositivo publica por uma de suas conexões.

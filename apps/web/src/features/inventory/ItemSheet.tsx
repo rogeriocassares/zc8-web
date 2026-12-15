@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { assetsQuery, itemLink, itemQuery, locationPath, peopleQuery, sortedLocations, whCall, type Action, type Item, type Overview, locationIndex } from "@/lib/inventory";
 import { fmtDate, fmtDateTime, t } from "@/i18n";
 import { ItemDocuments } from "./Documents";
+import { OpenTasks } from "./Tasks";
 import { InstallationCosts, ItemCost } from "./CostForm";
 import { field, input, label } from "./ItemForm";
 import { QrCode } from "./Labels";
@@ -124,6 +125,7 @@ export function ItemSheet({ org, ov, id, onClose, onEdit, onPrint }: { org: stri
             <ItemCost org={org} item={it} base={ov.settings.currency} />
             <InstallationCosts org={org} item={it} base={ov.settings.currency} />
             <ItemDocuments org={org} item={it} currency={ov.settings.currency} />
+            <OpenTasks org={org} links={[{ kind: "item", id: it.id }, ...(it.deviceId ? [{ kind: "device" as const, id: it.deviceId }] : [])]} />
 
             {/* D86/D100: a device's item: install, move or remove its device here -- the same panel as Devices */}
             {it.device && <DeviceInstallation deviceId={it.device.id} canEdit={it.canEdit} />}

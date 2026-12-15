@@ -338,3 +338,141 @@ export function DevicesSheet({ org, ov, place, onClose }: { org: string; ov: Ove
     </Sheet>
   );
 }
+
+// D114: one change to several places (the tree's Select mode). Only what they share: the owning team, where they are
+// (a parent every selected kind may sit in), the area, and -- when every one is a space -- use, capacity and booking.
+// Every field starts at "keep as is"; only the ones changed are sent, all or nothing (PATCH /places).
+const KEEP = "_keep";
+export function GroupPlaceSheet({ org, ov, places, onClose, onSaved }: { org: string; ov: Overview; places: Place[]; onClose: () => void; onSaved: () => void }) {
+  const kinds = [...new Set(places.map((p) => p.kind))];
+  const spaces = places.every((p) => isSpaceKind(p.kind));
+  const ids = new Set(places.map((p) => p.id));
+  // a parent every selected kind accepts, that isn't one of them or inside one of them
+  const insideSelected = (p: Place) => { for (let cur: Place | undefined = p; cur; cur = ov.places.find((x) => x.id === cur!.parentId)) if (ids.has(cur.id)) return true; return false; };
+  const parents = ov.places.filter((p) => kinds.every((k) => PARENT[k].includes(p.kind)) && !insideSelected(p) && p.canEdit);
+  const canTop = kinds.every((k) => ROOT.includes(k));
+  const movable = kinds.every((k) => PARENT[k].length > 0);
+  const same = <T,>(get: (p: Place) => T) => (places.every((p) => get(p) === get(places[0]!)) ? get(places[0]!) : undefined);
+  const [f, setF] = useState({ teamId: KEEP, parentId: KEEP, areaM2: "", capacity: "", use: KEEP, booking: KEEP });
+  const num = (v: string) => Number(v.replace(",", "."));
+  const set: Record<string, unknown> = {};
+  if (f.teamId !== KEEP) set.teamId = f.teamId || null;
+  if (f.parentId !== KEEP) set.parentId = f.parentId || null;
+  if (f.areaM2.trim() !== "") set.areaM2 = num(f.areaM2);
+  if (spaces && f.capacity.trim() !== "") set.capacity = Math.round(num(f.capacity));
+  if (spaces && f.use !== KEEP) set.use = f.use || null;
+  if (spaces && f.booking !== KEEP) set.booking = f.booking;
+  const changes = Object.keys(set).length;
+  const save = useMutation({ mutationFn: () => placesCall(org, "PATCH", "", { ids: [...ids], set }), onSuccess: () => onSaved() });
+  // all of them, or none (places inside another selected one go with it)
+  const del = useMutation({ mutationFn: () => placesCall(org, "DELETE", "", { ids: [...ids] }), onSuccess: () => onSaved() });
+  const teamChoices = ov.orgAdmin ? ov.teams : ov.teams.filter((tm) => ov.leadTeams.includes(tm.id));
+  const sameTeam = same((p) => p.teamId);
+  const sameArea = same((p) => p.areaM2);
+  const sameCap = same((p) => p.capacity);
+  const keep = (current: string | undefined) => (current === undefined ? t("places.group.keepMixed") : t("places.group.keepNow", { v: current }));
+  const teamName = (id: string | null) => (id ? (ov.teams.find((tm) => tm.id === id)?.name ?? "…") : t("places.teamOrg"));
+
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>{t("places.group.title", { n: places.length })}</SheetTitle>
+          <SheetDescription>{t("places.group.help")}</SheetDescription>
+        </SheetHeader>
+        <form
+          className="flex flex-col gap-3 p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (changes) save.mutate();
+          }}
+        >
+          <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto rounded-md border p-2">
+            {places.map((p) => (
+              <span key={p.id} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                {t(`places.kind.${p.kind}`)}: {placeLabel(p)}
+              </span>
+            ))}
+          </div>
+          <label>
+            <span className={label}>{t("places.team")}</span>
+            <select value={f.teamId} onChange={(e) => setF({ ...f, teamId: e.target.value })} className={input}>
+              <option value={KEEP}>{keep(sameTeam === undefined ? undefined : teamName(sameTeam))}</option>
+              {ov.orgAdmin && <option value="">{t("places.teamOrg")}</option>}
+              {teamChoices.map((tm) => (
+                <option key={tm.id} value={tm.id}>{tm.name}</option>
+              ))}
+            </select>
+          </label>
+          {movable && (
+            <label>
+              <span className={label}>{t("places.inside")}</span>
+              <select value={f.parentId} onChange={(e) => setF({ ...f, parentId: e.target.value })} className={input}>
+                <option value={KEEP}>{t("places.group.keep")}</option>
+                {canTop && <option value="">{t("places.atTop")}</option>}
+                {parents.map((p) => (
+                  <option key={p.id} value={p.id}>{t(`places.kind.${p.kind}`)}: {placeLabel(p)}</option>
+                ))}
+              </select>
+              {!parents.length && !canTop && <span className="mt-1 block text-xs text-muted-foreground">{t("places.group.noParent")}</span>}
+            </label>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <label>
+              <span className={label}>{t("places.area")}</span>
+              <input inputMode="decimal" value={f.areaM2} placeholder={keep(sameArea === undefined ? undefined : (sameArea?.toString() ?? "—"))} onChange={(e) => setF({ ...f, areaM2: e.target.value })} className={input} />
+            </label>
+            {spaces && (
+              <label>
+                <span className={label}>{t("places.capacity")}</span>
+                <input type="number" min={0} value={f.capacity} placeholder={keep(sameCap === undefined ? undefined : (sameCap?.toString() ?? "—"))} onChange={(e) => setF({ ...f, capacity: e.target.value })} className={input} />
+              </label>
+            )}
+          </div>
+          {spaces ? (
+            <>
+              <label>
+                <span className={label}>{t("places.use")}</span>
+                <select value={f.use} onChange={(e) => setF({ ...f, use: e.target.value })} className={input}>
+                  <option value={KEEP}>{keep((() => { const u = same((p) => p.use); return u === undefined ? undefined : u ? t(`places.uses.${u as (typeof SPACE_USES)[number]}`) : "—"; })())}</option>
+                  <option value="">—</option>
+                  {SPACE_USES.map((u) => (
+                    <option key={u} value={u}>{t(`places.uses.${u}`)}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span className={label}>{t("places.sched.mode")}</span>
+                <select value={f.booking} onChange={(e) => setF({ ...f, booking: e.target.value })} className={input}>
+                  <option value={KEEP}>{keep((() => { const b = same((p) => p.booking); return b === undefined ? undefined : t(`places.sched.modes.${b}`); })())}</option>
+                  {BOOKING_MODES.map((m) => (
+                    <option key={m} value={m}>{t(`places.sched.modes.${m}`)}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">{t("places.group.spacesOnly")}</p>
+          )}
+          {(save.error || del.error) && <p className="text-sm text-destructive">{(save.error ?? del.error)!.message}</p>}
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={del.isPending || save.isPending}
+              onClick={() => confirm(t("places.group.deleteConfirm", { n: places.length })) && del.mutate()}
+              className="mr-auto inline-flex items-center gap-1 rounded-md px-3 py-2 text-sm text-destructive hover:bg-destructive/10"
+              title={t("places.group.deleteHelp")}
+            >
+              <Trash2 className="size-4" /> {t("places.group.delete", { n: places.length })}
+            </button>
+            <span className="text-xs text-muted-foreground">{changes ? t("places.group.changes", { n: changes }) : t("places.group.nothing")}</span>
+            <button type="button" onClick={onClose} className="rounded-md px-3 py-2 text-sm hover:bg-muted">{t("common.cancel")}</button>
+            <button type="submit" disabled={!changes || save.isPending} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+              {t("places.group.apply", { n: places.length })}
+            </button>
+          </div>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}

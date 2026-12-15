@@ -1,11 +1,13 @@
 import {
   AdvancedMarker,
+  APILoadingStatus,
   APIProvider,
   Map,
   Map3D,
   Marker3D,
   useMap,
   useMap3D,
+  useApiLoadingStatus,
   useMapsLibrary,
 } from "@vis.gl/react-google-maps";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -81,6 +83,24 @@ interface View2D {
 // Layers wait for the base map's first frame (2D tilesloaded / 3D steady), but never longer than
 // this: a slow tile server must not hide the markers forever.
 const READY_FALLBACK_MS = 4000;
+// A base map that hasn't painted by then is stuck (a 3D map remounted without its WebGL, Google's script failed on an
+// earlier visit): 3D falls back to 2D by itself, 2D says so with a retry -- never an endless loading page.
+const STALL_MS = 10_000;
+
+// Google's loader state is kept per page, and only the map that started loading gets its error: a later map (coming
+// back from another app) would wait forever. This watches the shared state instead, and logs it for diagnosis.
+function LoaderWatch({ onFail }: { onFail: (status: string) => void }) {
+  const status = useApiLoadingStatus();
+  const failRef = useRef(onFail);
+  useEffect(() => {
+    failRef.current = onFail;
+  });
+  useEffect(() => {
+    console.info("[maps] Google Maps loader:", status);
+    if (status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE) failRef.current(status);
+  }, [status]);
+  return null;
+}
 
 const CAMPUS_CENTER = { lat: -23.6478, lng: -46.5754 };
 const MIN_TILT = 0;
@@ -225,6 +245,10 @@ export function AssetMap(props: AssetMapProps) {
   // Photorealistic 3D needs the Map Tiles API on the key and WebGL; when it fails, stay in 2D.
   const [no3d, setNo3d] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  // D117: the base map that really painted (not the layers' fallback), and what the watchdog decided
+  const [painted, setPainted] = useState<ViewMode | null>(null);
+  const [fellBack, setFellBack] = useState(false); // 3D didn't paint: showing 2D
+  const [stalled, setStalled] = useState(false); // 2D didn't paint either
   // Editing (dragging nodes/cameras, placing points) is done in 2D.
   const mode: ViewMode = editing || no3d ? "2d" : modeState;
   // The mode whose base map has drawn; layers render only into a drawn map.
@@ -251,6 +275,17 @@ export function AssetMap(props: AssetMapProps) {
     const timer = setTimeout(() => markDrawnRef.current(mode), READY_FALLBACK_MS);
     return () => clearTimeout(timer);
   }, [mode, drawn]);
+  useEffect(() => {
+    if (painted === mode || loadError) return;
+    const timer = setTimeout(() => {
+      console.warn(`[maps] the ${mode} map didn't paint in ${STALL_MS / 1000} s`);
+      if (mode === "3d") {
+        setNo3d(true);
+        setFellBack(true);
+      } else setStalled(true);
+    }, STALL_MS);
+    return () => clearTimeout(timer);
+  }, [mode, painted, loadError]);
   const [initialView3D] = useState(() => loadStoredView("3d", DEFAULT_VIEW_3D));
   const [initialView2D] = useState(() => loadStoredView("2d", DEFAULT_VIEW_2D));
   const [tilt, setTilt] = useState(initialView3D.tilt);
@@ -289,7 +324,34 @@ export function AssetMap(props: AssetMapProps) {
 
   return (
     <APIProvider apiKey={apiKey} onError={() => setLoadError(true)}>
+      <LoaderWatch onFail={() => setLoadError(true)} />
       <div className="relative h-full w-full">
+        {fellBack && !loadError && (
+          <div role="status" className="absolute left-3 top-3 z-20 flex items-center gap-2 rounded-full bg-white/90 px-3 py-1.5 text-xs text-gray-700 shadow-md backdrop-blur">
+            {t("maps.fellBack2d")}
+            <button
+              type="button"
+              className="font-medium text-[#4f46e5] underline"
+              onClick={() => {
+                setFellBack(false);
+                setNo3d(false);
+                setPainted(null);
+              }}
+            >
+              {t("maps.retry3d")}
+            </button>
+          </div>
+        )}
+        {stalled && !loadError && painted !== mode && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-muted/70">
+            <div role="alert" className="max-w-sm rounded-xl bg-card p-6 text-center shadow">
+              <p className="mb-3 text-sm">{t("maps.stalled")}</p>
+              <button type="button" onClick={() => window.location.reload()} className="rounded-full bg-[#4f46e5] px-4 py-1.5 text-sm font-medium text-white">
+                {t("maps.retry")}
+              </button>
+            </div>
+          </div>
+        )}
         {loadError && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-muted/80">
             <div role="alert" className="max-w-sm rounded-xl bg-card p-6 text-center shadow">
@@ -316,7 +378,9 @@ export function AssetMap(props: AssetMapProps) {
               onSelectRequest(null);
             }}
             onSteadyChange={(e) => {
-              if (e.detail.isSteady) markDrawn("3d");
+              if (!e.detail.isSteady) return;
+              setPainted("3d");
+              markDrawn("3d");
             }}
             onError={() => setNo3d(true)}
             onCameraChanged={(e) => {
@@ -344,7 +408,11 @@ export function AssetMap(props: AssetMapProps) {
             defaultZoom={initialView2D.zoom}
             gestureHandling="greedy"
             className="h-full w-full"
-            onTilesLoaded={() => markDrawn("2d")}
+            onTilesLoaded={() => {
+              setPainted("2d");
+              setStalled(false);
+              markDrawn("2d");
+            }}
             onClick={(e) => {
               if (e.detail.latLng) props.onMapClick(e.detail.latLng.lat, e.detail.latLng.lng);
               if (!editing) {

@@ -71,6 +71,12 @@ export async function lnsLink(device: Pick<Device, "id" | "organization_id" | "d
   return link ?? null;
 }
 
+// D116: the port a device takes commands on -- its own (lns.devices.downlink_f_port), else its model's, else the codec's.
+async function downlinkPort(device: Pick<Device, "id" | "organization_id" | "dev_eui">, cap: { downlinkFPort: number | null } | null, fallback?: number) {
+  const link = await lnsLink(device);
+  return link?.device.downlinkFPort ?? cap?.downlinkFPort ?? fallback;
+}
+
 async function capability(model: string) {
   const [c] = await db.select().from(modelCapabilities).where(eq(modelCapabilities.deviceModel, model));
   return c ?? null;
@@ -104,7 +110,7 @@ async function resolveCommand(device: Device, name: string, params: Record<strin
   const cap = await capability(device.device_model);
   try {
     const bytes = action.encode(params);
-    return { transport: "lorawan", label: action.label, step: { label: action.label, fPort: cap?.downlinkFPort ?? codec.fPort, payloadB64: toB64(bytes), confirmed: true, expect: action.expect?.(params) } };
+    return { transport: "lorawan", label: action.label, step: { label: action.label, fPort: (await downlinkPort(device, cap, codec.fPort))!, payloadB64: toB64(bytes), confirmed: true, expect: action.expect?.(params) } };
   } catch (err) {
     if (err instanceof CodecError) throw new CommandError(err.message);
     throw err;
@@ -156,8 +162,8 @@ export async function startRotation(s: Start) {
   const sel = codec.selection;
   if (codec.mqtt) return startMqttRotation(s, codec.mqtt, sel?.maxIds ?? 10, d, cfg.desiredVersion);
   const frame = cap?.measurementFrame;
-  const fPort = sel ? cap?.downlinkFPort : frame?.fPort;
-  if (sel && !fPort) throw new CommandError(`set the ${s.device.device_model} downlink port first (Platform › LoRaWAN models): Kron's manual leaves it to the network setup`);
+  const fPort = sel ? await downlinkPort(s.device, cap) : frame?.fPort;
+  if (sel && !fPort) throw new CommandError(`set the ${s.device.device_model} downlink port first (the device's Commands panel, or Platform › LoRaWAN models for every one): Kron's manual leaves it to the network setup`);
   if (!sel && !frame) throw new CommandError(`the ${s.device.device_model} measurement-selection frame isn't configured yet (from the vendor's manual)`);
   let pages: string[][];
   let payloads: number[][];
@@ -240,7 +246,7 @@ export async function applySettings(s: Start) {
     await db.update(deviceConfigs).set({ applied: cfg.desired, appliedVersion: cfg.desiredVersion }).where(eq(deviceConfigs.id, cfg.id));
     return null;
   }
-  const fPort = cap?.downlinkFPort ?? codec.fPort;
+  const fPort = (await downlinkPort(s.device, cap, codec.fPort))!;
   await db
     .update(commandJobs)
     .set({ status: "cancelled", error: "replaced by a newer settings version", updatedAt: new Date() })

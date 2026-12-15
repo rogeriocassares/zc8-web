@@ -11,16 +11,18 @@ import { ItemForm, input } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
 import { ReceiveDevice } from "./ReceiveDevice";
 import { EquipmentTab } from "./Equipment";
+import { TasksTab } from "./Tasks";
 import { PrintSheet } from "./Labels";
 import { Locations, Settings } from "./Locations";
 import { Scanner } from "./Scanner";
 import { StatusBadge } from "./StatusBadge";
 import { STATUS_TONE, cameraScanSupported } from "./ui";
 
-export type InventoryTab = "items" | "equipment" | "locations" | "costs" | "documents" | "settings";
+export type InventoryTab = "items" | "equipment" | "locations" | "costs" | "documents" | "tasks" | "settings";
 
 // Inventory (DECISIONS.md D39, renamed D81): items with search/scan, status filters, item detail with actions and
-// history, labels, storage, costs and documents (D98) and the org's numbering.
+// history, labels, storage, costs and documents (D98), the org's OpenProject tasks (D63, moved here by D110) and the
+// org's numbering.
 export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string; orgName: string; team?: string; tab: InventoryTab; itemId?: string }) {
   const navigate = useNavigate();
   const ov = useQuery(overviewQuery(org, team));
@@ -94,7 +96,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
           <p className="text-sm text-muted-foreground">{sliceName ? t("inventory.sliceOf", { team: sliceName }) : t("inventory.lead")}</p>
         </div>
         <nav className="flex rounded-lg border bg-card p-0.5 text-sm" aria-label={t("apps.inventory")}>
-          {(["items", "equipment", "locations", "costs", "documents", ...(o.orgAdmin ? (["settings"] as const) : [])] as InventoryTab[]).map((k) => (
+          {(["items", "equipment", "locations", "costs", "documents", "tasks", ...(o.orgAdmin ? (["settings"] as const) : [])] as InventoryTab[]).map((k) => (
             <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setSearch({ tab: k })} className="rounded-md px-3 py-1.5 font-medium text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground">
               {t(`inventory.tabs.${k}`)}
             </button>
@@ -107,6 +109,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
       {tab === "settings" && o.orgAdmin && <Settings org={org} ov={o} />}
       {tab === "costs" && <CostsTab org={org} ov={o} team={team} onOpenItem={(id) => openItem(id)} />}
       {tab === "documents" && <DocumentsTab org={org} canUpload={o.orgAdmin || o.editTeams.length > 0} onOpenItem={(id) => openItem(id)} />}
+      {tab === "tasks" && <TasksTab org={org} onOpenItem={(id) => openItem(id)} />}
 
       {tab === "items" && (
         <>
