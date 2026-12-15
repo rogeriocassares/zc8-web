@@ -16,10 +16,11 @@ import { auth } from "../lib/auth";
 import { verifyServiceToken } from "../registryAuth";
 import { getMeContext } from "./apps";
 import { bindTenant } from "../db/client";
+import { linkWriteRefused, logLinkAccess } from "../links/links";
 
 export type Access =
   | { kind: "service" }
-  | { kind: "user"; userId: string; orgId: string; orgSlug: string; role: string };
+  | { kind: "user"; userId: string; orgId: string; orgSlug: string; role: string; link?: NonNullable<MeContext["orgs"][number]["link"]> };
 
 export type Denied = { status: number; error: string };
 
@@ -62,9 +63,16 @@ export async function resolveAccess(
 
   const ctx = await cachedContext(session.user.id);
   const wantedSlug = opts.orgParam ? params[opts.orgParam]?.toLowerCase() : undefined;
+  // Routes without an :org use the org the page is on (header X-Zc8-Org, sent by the web's apiFetch) when it is one of
+  // this person's orgs -- needed for orgs shared through a link (D119), which can't be Better Auth's active org; any
+  // other value is ignored (it only ever chooses among the person's own orgs).
+  const pageSlug = opts.orgParam ? undefined : request.headers.get("x-zc8-org")?.toLowerCase();
+  const pageOrg = pageSlug ? ctx?.orgs.find((o) => o.slug === pageSlug) : undefined;
   const org = wantedSlug
     ? ctx?.orgs.find((o) => o.slug === wantedSlug)
-    : session.session.activeOrganizationId
+    : pageOrg
+      ? pageOrg
+      : session.session.activeOrganizationId
       ? ctx?.orgs.find((o) => o.id === session.session.activeOrganizationId)
       : // No active org set yet (e.g. a fresh API-client session): unambiguous only with one org.
         ctx?.orgs.length === 1
@@ -80,9 +88,17 @@ export async function resolveAccess(
   if (!allowed) return { status: 404, error: "not found" };
   if (opts.legacyData && org.slug !== legacyDataOrg()) return { status: 404, error: "not found" };
 
+  // D119: shared through an organization link -- viewers read, operators also command, editors act as a member; logged.
+  if (org.link) {
+    const path = new URL(request.url).pathname;
+    const refused = linkWriteRefused(org.link.role, request.method, path);
+    if (refused) return { status: 403, error: refused };
+    void logLinkAccess(org.link.id, session.user.id, request.method, path);
+  }
+
   // From here on this request reads/writes Postgres as this org only (RLS, DECISIONS.md D7).
   await bindTenant(org.id);
-  return { kind: "user", userId: session.user.id, orgId: org.id, orgSlug: org.slug, role: org.role };
+  return { kind: "user", userId: session.user.id, orgId: org.id, orgSlug: org.slug, role: org.role, ...(org.link ? { link: org.link } : {}) };
 }
 
 export const isDenied = (a: Access | Denied): a is Denied => "error" in a;

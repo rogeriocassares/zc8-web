@@ -1,3 +1,4 @@
+import { hiddenTypes } from "../links/links";
 import { Elysia, t } from "elysia";
 import { zipSync } from "fflate";
 import { config, type OrgTarget } from "../config";
@@ -839,6 +840,12 @@ async function hiddenDevices(request: Request, orgSlug: string): Promise<Set<str
   return new Set(rows.filter((d) => !d.team || !r.member.has(d.team)).flatMap((d) => [d.id, subjectToken(d.id)]));
 }
 
+// D119: personal sensor types a caller reading through an organization link may not see (null = nothing hidden).
+async function linkHidden(request: Request, orgSlug: string): Promise<ReadonlySet<string> | null> {
+  const a = await resolveAccess(request, ["query"], { orgParam: "org" }, { org: orgSlug });
+  return isDenied(a) || a.kind !== "user" ? null : hiddenTypes(a.link);
+}
+
 export const timeseries = new Elysia()
   .onBeforeHandle(appGuard(["query"], { orgParam: "org" }))
   .get(
@@ -855,7 +862,10 @@ export const timeseries = new Elysia()
         query = { ...query, deviceId: ids.join(",") } as typeof query;
       }
       const body = await querySeries(params, query, set);
-      return hidden.size && Array.isArray(body) ? body.filter((r: { device_id?: string }) => !r.device_id || !hidden.has(r.device_id.toLowerCase())) : body;
+      const personal = await linkHidden(request, params.org);
+      return (hidden.size || personal) && Array.isArray(body)
+        ? body.filter((r: { device_id?: string; sensor_type?: string }) => (!r.device_id || !hidden.has(r.device_id.toLowerCase())) && !(personal && r.sensor_type && personal.has(r.sensor_type)))
+        : body;
     },
     {
       params: t.Object({
@@ -971,7 +981,7 @@ export const timeseries = new Elysia()
   )
   .get(
     "/api/timeseries/v0.4/:org/sensors",
-    async ({ params, query, set }) => {
+    async ({ params, query, set, request }) => {
       const org = await resolveOrg(params.org);
       if (!org.ok) {
         set.status = org.status;
@@ -986,7 +996,8 @@ export const timeseries = new Elysia()
 
       // The registry holds every org's sensors -- list only this org's.
       const orgToken = await orgTokenForSlug(params.org);
-      let result = sensorRegistry.list.filter((s) => s.organization_id.replaceAll("-", "") === orgToken);
+      const personal = await linkHidden(request, params.org);
+      let result = sensorRegistry.list.filter((s) => s.organization_id.replaceAll("-", "") === orgToken && !(personal && personal.has(s.sensor_type)));
       // Comma-separated multi-value per filter (OR within one filter), AND between deviceId and
       // the asset filters when combined — same convention as every tag filter on the main routes.
       // assetId and assetSlug narrow the same "asset" dimension (two spellings of the same thing),

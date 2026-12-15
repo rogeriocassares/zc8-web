@@ -19,7 +19,7 @@
 // canSubjectAccessSensor for the recursive walk that makes that cascade actually happen.
 import { jsonb } from "../jsonb";
 import { sql } from "drizzle-orm";
-import { index, pgSchema, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, pgSchema, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { assets, sensors } from "../schema";
 import { organization, team, user } from "../auth/schema";
 
@@ -134,3 +134,52 @@ export const ssoManagedMembers = access.table("sso_managed_members", {
   mappingId: uuid("mapping_id").notNull().references(() => ssoGroupMappings.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// D119: organization links (drizzle/access/0004). Cross-org: ownerDb only (OWNER_ONLY).
+export const LINK_ROLES = ["viewer", "operator", "editor"] as const;
+export type LinkRole = (typeof LINK_ROLES)[number];
+export const orgLinks = access.table("org_links", {
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  ownerOrgId: uuid("owner_org_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  granteeOrgId: uuid("grantee_org_id").references(() => organization.id, { onDelete: "cascade" }),
+  granteeAccountId: uuid("grantee_account_id").references(() => enterpriseAccounts.id, { onDelete: "cascade" }),
+  apps: text("apps").array().notNull().default(sql`'{}'`),
+  role: text("role").$type<LinkRole>().notNull().default("viewer"),
+  includePersonal: boolean("include_personal").notNull().default(false),
+  purpose: text("purpose").notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }),
+  status: text("status").$type<"offered" | "active" | "declined" | "revoked">().notNull().default("offered"),
+  audience: text("audience").$type<"members" | "people" | "group">().notNull().default("members"),
+  audienceGroup: text("audience_group"),
+  offeredBy: uuid("offered_by"),
+  decidedBy: uuid("decided_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+});
+export const orgLinkPeople = access.table(
+  "org_link_people",
+  {
+    linkId: uuid("link_id").notNull().references(() => orgLinks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ name: "org_link_people_pk", columns: [t.linkId, t.userId] })],
+);
+export const orgLinkAccess = access.table("org_link_access", {
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  linkId: uuid("link_id").notNull().references(() => orgLinks.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull(),
+  method: text("method").notNull(),
+  path: text("path").notNull(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const userIdpGroups = access.table(
+  "user_idp_groups",
+  {
+    userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    sourceOrgId: uuid("source_org_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    groups: text("groups").array().notNull().default(sql`'{}'`),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "user_idp_groups_pk", columns: [t.userId, t.sourceOrgId] })],
+);

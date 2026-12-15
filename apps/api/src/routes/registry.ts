@@ -19,6 +19,7 @@
 // asset — `sensor.asset_id ?? device.asset_id` — is a concern for whoever consumes this data for
 // filtering/display, not something baked into the registry's own CRUD surface).
 
+import { hiddenTypes } from "../links/links";
 import { inventoryCodes, setDeviceInventory } from "../inventory/device-link";
 import { registerDevice, registerFailure } from "../devices/register";
 import { placeFailure, placeParentProblem, registerEquipment, registerPoint } from "../places/register";
@@ -930,14 +931,17 @@ export const registry = new Elysia()
     const access = await registryAccess(request, set, true);
     if ("error" in access) return access;
     const visible = await deviceVisible(access);
-    if (!visible) return db.select().from(sensors).where(inOrg(sensors.organization_id, access));
+    // D119: through an organization link, personal sensor types only when the owner included them
+    const personal = access.kind === "user" ? hiddenTypes(access.link) : null;
+    const keep = <T extends { sensor_type: string }>(list: T[]) => (personal ? list.filter((s) => !personal.has(s.sensor_type)) : list);
+    if (!visible) return db.select().from(sensors).where(inOrg(sensors.organization_id, access)).then(keep);
     // Sensors of devices restricted to other teams stay hidden with their devices (D43).
     return db
       .select({ s: sensors })
       .from(sensors)
       .innerJoin(devices, eq(devices.id, sensors.device_id))
       .where(and(inOrg(sensors.organization_id, access), visible))
-      .then((rows) => rows.map((r) => r.s));
+      .then((rows) => keep(rows.map((r) => r.s)));
   })
   .get(
     "/api/registry/v0.1/sensors/:id",

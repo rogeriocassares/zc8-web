@@ -17,9 +17,16 @@ export { API_URL };
 // read through a POST: the data lake's SQL, exports, or any call made with `readOnly: true` (a query must never be a
 // "write", or refreshing would re-run it forever).
 const READ_POSTS = [/\/lake\/sql$/, /\/export(\?|$)/];
+// The org the page is on (/{org}/...): routes without an :org use it (D119 -- a shared org can't be the session's active
+// org). The API only honours it among the person's own orgs.
+const pageOrg = () => (typeof window === "undefined" ? null : /^\/([a-z0-9][a-z0-9-]{0,62})(\/|$)/.exec(window.location.pathname)?.[1] ?? null);
+
 export async function apiFetch(input: string, init: RequestInit & { readOnly?: boolean } = {}): Promise<Response> {
   const { readOnly, ...rest } = init;
-  const res = await fetch(input, { ...rest, credentials: "include" });
+  const org = pageOrg();
+  const headers = new Headers(rest.headers);
+  if (org && !headers.has("x-zc8-org")) headers.set("x-zc8-org", org);
+  const res = await fetch(input, { ...rest, headers, credentials: "include" });
   const method = (rest.method ?? "GET").toUpperCase();
   if (res.ok && !readOnly && method !== "GET" && method !== "HEAD" && !READ_POSTS.some((r) => r.test(input.split("#")[0]!))) writeHappened();
   return res;

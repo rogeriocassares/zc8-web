@@ -36,7 +36,8 @@ export function Header({ org, brand }: Props) {
   async function switchOrg(slug: string) {
     const target = myOrgs.find((o) => o.slug === slug);
     if (!target) return;
-    await authClient.organization.setActive({ organizationId: target.id });
+    // a shared org (D119) isn't a membership: Better Auth can't make it active -- the page's org header does the rest
+    if (!target.link) await authClient.organization.setActive({ organizationId: target.id });
     window.location.href = `/${slug}`;
   }
 
@@ -89,7 +90,7 @@ export function Header({ org, brand }: Props) {
               >
                 {!org && <option value="">{t("nav.orgPlaceholder")}</option>}
                 {myOrgs.map((o) => (
-                  <option key={o.slug} value={o.slug}>{o.name}</option>
+                  <option key={o.slug} value={o.slug}>{o.link ? `${o.name} · ${t("links.sharedTag")}` : o.name}</option>
                 ))}
               </select>
             )}

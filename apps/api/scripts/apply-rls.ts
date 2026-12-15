@@ -71,7 +71,7 @@ for (const s of schemas) {
 // SMTP, NATS keys, the auth secret -- are read only through ownerDb by the API itself).
 // transport.influx_*: InfluxDB admin tokens open every database of an instance (D79).
 // D118: enterprise accounts and SSO group mappings span organizations -- the API reads them as owner only.
-const OWNER_ONLY = ["settings.platform", "transport.influx_instances", "transport.influx_databases", "sites.releases", "access.enterprise_accounts", "access.enterprise_orgs", "access.enterprise_admins", "access.sso_group_mappings", "access.sso_managed_members"];
+const OWNER_ONLY = ["settings.platform", "transport.influx_instances", "transport.influx_databases", "sites.releases", "access.enterprise_accounts", "access.enterprise_orgs", "access.enterprise_admins", "access.sso_group_mappings", "access.sso_managed_members", "access.org_links", "access.org_link_people", "access.org_link_access", "access.user_idp_groups"];
 for (const t of OWNER_ONLY) {
   const [schema, name] = t.split(".");
   const [exists] = await owner`select 1 from information_schema.tables where table_schema = ${schema} and table_name = ${name}`;

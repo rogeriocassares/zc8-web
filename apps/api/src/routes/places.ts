@@ -23,6 +23,7 @@
 // (assets.team_id), or the members of an "admin" manager team covering it. Mounting a device also
 // needs the right to edit that device's team (managers: org-owned devices and their own teams').
 // Rooms, computers and bookings: src/routes/places-rooms.ts.
+import { hiddenTypes } from "../links/links";
 import { createHash } from "node:crypto";
 import { Elysia, t } from "elysia";
 import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
@@ -324,7 +325,9 @@ export const placesRoutes = new Elysia()
     if ("error" in ctx) return ctx;
     const inside = await insidePlaces(ctx.a.orgId, new Set((await placeRows(ctx.a.orgId)).map((r) => r.asset.id)));
     const devRows = inside.size ? await db.select({ id: devices.id }).from(devices).where(and(eq(devices.organization_id, ctx.a.orgId), inArray(devices.asset_id, [...inside.keys()]))) : [];
-    const latest = await latestValues(ctx.a.orgSlug, devRows.map((d) => d.id), [...PLACE_SENSOR_TYPES], new Date());
+    // D119: through an organization link, personal types (occupancy, people) only when the owner included them
+    const personal = hiddenTypes(ctx.a.link);
+    const latest = await latestValues(ctx.a.orgSlug, devRows.map((d) => d.id), PLACE_SENSOR_TYPES.filter((ty) => !personal?.has(ty)), new Date());
     return Object.fromEntries(
       [...latest.entries()].map(([id, m]) => [id, { lastSeen: Math.max(...[...m.values()].map((x) => x.t)), values: Object.fromEntries([...m.entries()].map(([k, x]) => [k, x.v])) }]),
     );
@@ -338,6 +341,7 @@ export const placesRoutes = new Elysia()
         set.status = 400;
         return { error: "unknown metric type" };
       }
+      if (hiddenTypes(ctx.a.link)?.has(query.type)) return (set.status = 403), { error: "personal data isn't part of this shared access" };
       // The place and everything below it.
       const rows = await placeRows(ctx.a.orgId);
       const ids = new Set([query.place]);
@@ -727,7 +731,9 @@ export const placesRoutes = new Elysia()
     const inside = await insidePlaces(ctx.a.orgId, new Set(rows.map((r) => r.asset.id)));
     const devRows = (inside.size ? await db.select({ id: devices.id, asset: devices.asset_id }).from(devices).where(and(eq(devices.organization_id, ctx.a.orgId), inArray(devices.asset_id, [...inside.keys()]))) : []).map((d) => ({ ...d, asset: d.asset ? (inside.get(d.asset)?.place ?? d.asset) : null }));
     const canOpen = !isDenied(await resolveAccess(request, ["places"], { orgParam: "org" }, { org: params.org }));
-    const latest = await latestValues(ctx.a.orgSlug, devRows.map((d) => d.id), [...PLACE_SENSOR_TYPES], new Date());
+    // D119: through an organization link, personal types (occupancy, people) only when the owner included them
+    const personal = hiddenTypes(ctx.a.link);
+    const latest = await latestValues(ctx.a.orgSlug, devRows.map((d) => d.id), PLACE_SENSOR_TYPES.filter((ty) => !personal?.has(ty)), new Date());
     const summary = (ids: string[]) => {
       const out: Record<string, number> = {};
       for (const m of PLACE_METRICS) {

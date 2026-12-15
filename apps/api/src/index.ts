@@ -92,6 +92,7 @@ import { requestScope } from "./db/client";
 import { assertRls } from "./db/rls-check";
 import { adminLoginRoutes } from "./routes/admin-login";
 import { enterpriseRoutes } from "./routes/enterprise";
+import { linkRoutes } from "./routes/links";
 import { announceSetup, setupRoutes } from "./routes/setup";
 import "./settings/sync";
 import { setting } from "./settings/store";
@@ -210,6 +211,7 @@ const app = new Elysia()
   .use(publicRoutes)
   .use(adminLoginRoutes)
   .use(enterpriseRoutes)
+  .use(linkRoutes)
   .use(setupRoutes)
   .use(meRoutes)
   .use(deviceRoutes)

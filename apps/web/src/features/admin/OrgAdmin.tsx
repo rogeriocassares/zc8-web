@@ -1,3 +1,4 @@
+import { PartnersTab } from "./PartnersAdmin";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ const TABS = {
   developers: t("admin.tabs.developers"),
   site: t("admin.tabs.site"),
   login: t("admin.tabs.login"),
+  partners: t("admin.tabs.partners"),
   plan: t("admin.tabs.plan"),
 } as const;
 type Tab = keyof typeof TABS;
@@ -102,6 +104,7 @@ export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string
       {tab === "developers" && <DevelopersTab org={org} />}
       {tab === "site" && <SiteTab org={org} />}
       {tab === "login" && <LoginTab org={org} />}
+      {tab === "partners" && <PartnersTab org={org} />}
       {tab === "plan" && <PlanTab data={data} org={org} />}
     </main>
   );

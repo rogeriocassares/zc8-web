@@ -172,7 +172,10 @@ export type MeContext = {
     id: string; // uuid (dashed) -- subjectToken() it for NATS
     slug: string;
     name: string;
-    role: string; // auth.member.role: owner | admin | member
+    role: string; // auth.member.role: owner | admin | member -- or "link": shared with this person (D119)
+    // D119: this org is shared with the person through an organization link (they aren't a member): viewer reads,
+    // operator also commands devices, editor acts as a member; personal sensor types hidden unless included.
+    link?: { id: string; role: "viewer" | "operator" | "editor"; includePersonal: boolean; ownerName: string };
     installed: AppSlug[]; // every app the org has installed (plan entitlement), opened or not
     apps: AppSlug[]; // org-scoped apps this user may open in this org
     // The user's role in each of those apps' main (org-wide) view (D43): admin for owners/admins,

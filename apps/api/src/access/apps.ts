@@ -12,6 +12,7 @@
 //
 // What U then sees and may do inside A (role, scope) is src/access/app-view.ts (D43).
 // apps/web never re-derives this; it renders getMeContext's output and guards routes with it.
+import { linkedOrgs } from "../links/links";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { APP_CATALOG, isAppSlug, maxRole, parseGrantScope, type AppRole, type AppSlug, type EffectiveRole, type MeContext } from "@zc8/types";
 import { ownerDb as db } from "../db/client";
@@ -38,7 +39,9 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
   // signed in through one of its providers; GET /api/me/login-required tells the web which.
   const blocked = await ssoBlockedOrgs(userId, memberships, u.platformRole === "admin");
   if (blocked.size) memberships = memberships.filter((m) => !blocked.has(m.orgId));
-  if (memberships.length === 0) return { user: u, orgs: [] };
+  // D119: orgs shared with this person through organization links (src/links/links.ts)
+  const linked = await linkedOrgs(userId, memberships.map((m) => m.orgId));
+  if (memberships.length === 0) return { user: u, orgs: linked };
 
   const orgIds = memberships.map((m) => m.orgId);
   const [installedRows, teamRows, myTeamRows, openRigs] = await Promise.all([
@@ -62,7 +65,7 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
 
   return {
     user: u,
-    orgs: memberships.map((m) => {
+    orgs: [...memberships.map((m) => {
       const isAdmin = ADMIN_ROLES.has(m.role);
       const installed = new Set(installedRows.filter((r) => r.organizationId === m.orgId).map((r) => r.appSlug));
       const orgTeams = teamRows.filter((t) => t.orgId === m.orgId);
@@ -108,7 +111,7 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
             .map((m) => ({ app: m.appSlug as AppSlug, scope: APP_CATALOG[m.appSlug as AppSlug].scope, label: m.label, role: m.role as AppRole, grant: parseGrantScope(m.scope) })),
         })),
       };
-    }),
+    }), ...linked],
   };
 }
 

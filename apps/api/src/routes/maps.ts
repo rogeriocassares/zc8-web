@@ -10,6 +10,7 @@
 // Access: the "maps" app in the session's active org (src/access/guard.ts). No longer pinned to
 // LEGACY_DATA_ORG -- every org's map shows only its own assets, and the timeseries reads are
 // tenant-filtered.
+import { hiddenTypes } from "../links/links";
 import { Elysia, t } from "elysia";
 import { appView, isDeniedView } from "../access/app-view";
 import { isDenied, resolveAccess } from "../access/guard";
@@ -45,7 +46,12 @@ export const maps = new Elysia()
     async ({ request, query, set }) => {
       const org = await mapsOrg(request, set, query.team);
       if ("error" in org) return org;
-      return listMapAssets(org.orgId, org);
+      const out = await listMapAssets(org.orgId, org);
+      // D119: through an organization link, personal sensor types only when the owner included them
+      const access = await resolveAccess(request, ["maps"]);
+      const personal = !isDenied(access) && access.kind === "user" ? hiddenTypes(access.link) : null;
+      if (personal) for (const a of out.assets) a.sensors = a.sensors.filter((s) => !personal.has(s.type));
+      return out;
     },
     { query: t.Object({ team: t.Optional(t.String()) }), detail: { summary: "The active org's map assets (registry), or one team's view", tags: ["maps"] } },
   )

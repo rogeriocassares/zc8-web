@@ -9,7 +9,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { member, teamMember } from "../db/auth/schema";
-import { enterpriseOrgs, enterpriseAccounts, ssoGroupMappings, ssoManagedMembers } from "../db/access/schema";
+import { enterpriseOrgs, enterpriseAccounts, ssoGroupMappings, ssoManagedMembers, userIdpGroups } from "../db/access/schema";
 
 type Tokens = { idToken?: string } | undefined;
 
@@ -51,6 +51,11 @@ export async function applyGroupMappings(user: { id: string }, provider: { organ
   if (!source) return;
   const groups = groupsOf(userInfo, token);
   if (!groups) return;
+  // D119: kept for organization links whose audience is a group
+  await db
+    .insert(userIdpGroups)
+    .values({ userId: user.id, sourceOrgId: source, groups })
+    .onConflictDoUpdate({ target: [userIdpGroups.userId, userIdpGroups.sourceOrgId], set: { groups, seenAt: new Date() } });
   const maps = await db.select().from(ssoGroupMappings).where(eq(ssoGroupMappings.sourceOrgId, source));
   if (!maps.length) return;
   const targets = new Set(await mappingTargets(source));
