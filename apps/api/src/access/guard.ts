@@ -15,6 +15,7 @@ import { APP_CATALOG, type AppSlug, type MeContext } from "@zc8/types";
 import { auth } from "../lib/auth";
 import { verifyServiceToken } from "../registryAuth";
 import { getMeContext } from "./apps";
+import { adminAccess, type AdminAccess } from "./platform-admin";
 import { bindTenant } from "../db/client";
 import { linkWriteRefused, logLinkAccess } from "../links/links";
 
@@ -42,11 +43,13 @@ const ctxCache = new Map<string, { at: number; ctx: MeContext | null }>();
 // rig opened to the whole org). Per-replica; other replicas catch up within CTX_TTL_MS.
 export const invalidateContext = () => ctxCache.clear();
 
-async function cachedContext(userId: string) {
-  const hit = ctxCache.get(userId);
+// keyed by the session's platform-admin standing too (D122: an admin's exemptions need a proved second factor)
+async function cachedContext(userId: string, admin: AdminAccess | null) {
+  const key = `${userId}:${admin ?? ""}`;
+  const hit = ctxCache.get(key);
   if (hit && Date.now() - hit.at < CTX_TTL_MS) return hit.ctx;
-  const ctx = await getMeContext(userId);
-  ctxCache.set(userId, { at: Date.now(), ctx });
+  const ctx = await getMeContext(userId, admin);
+  ctxCache.set(key, { at: Date.now(), ctx });
   return ctx;
 }
 
@@ -61,7 +64,7 @@ export async function resolveAccess(
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) return { status: 401, error: "sign in required" };
 
-  const ctx = await cachedContext(session.user.id);
+  const ctx = await cachedContext(session.user.id, adminAccess(session as never));
   const wantedSlug = opts.orgParam ? params[opts.orgParam]?.toLowerCase() : undefined;
   // Routes without an :org use the org the page is on (header X-Zc8-Org, sent by the web's apiFetch) when it is one of
   // this person's orgs -- needed for orgs shared through a link (D119), which can't be Better Auth's active org; any

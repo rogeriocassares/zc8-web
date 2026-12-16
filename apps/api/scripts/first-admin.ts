@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { ownerDb as db } from "../src/db/client";
 import { user as userTable } from "../src/db/auth/schema";
 import { auth } from "../src/lib/auth";
+import { withoutPersonalWorkspace } from "../src/login/workspace";
 
 const email = process.env.ZC8_ADMIN_EMAIL?.trim().toLowerCase();
 const password = process.env.ZC8_ADMIN_PASSWORD;
@@ -17,7 +18,7 @@ if (admin) {
 }
 if (password.length < 12) throw new Error("ZC8_ADMIN_PASSWORD: at least 12 characters");
 const [existing] = await db.select({ id: userTable.id }).from(userTable).where(eq(userTable.email, email)).limit(1);
-const id = existing?.id ?? (await auth.api.signUpEmail({ body: { email, password, name: email.split("@")[0]! } })).user.id;
+const id = existing?.id ?? (await withoutPersonalWorkspace(() => auth.api.signUpEmail({ body: { email, password, name: email.split("@")[0]! } }))).user.id;
 await db.update(userTable).set({ role: "admin", emailVerified: true }).where(eq(userTable.id, id));
 console.log(`[first-admin] ${email} is the platform admin -- sign in and create the first organization in /admin`);
 process.exit(0);

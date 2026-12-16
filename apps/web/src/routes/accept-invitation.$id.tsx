@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TwoFactorCode } from "@/components/two-factor";
 import { CornerLocaleToggle } from "@/components/locale-toggle";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -45,20 +46,25 @@ function SignInOrUp() {
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [needCode, setNeedCode] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setPending(true);
     setError(null);
-    const { error: err } =
+    const { data, error: err } =
       mode === "in"
         ? await authClient.signIn.email({ email: form.email, password: form.password })
         : // The verification link returns here, signed in (apps/api emailVerification).
           await authClient.signUp.email({ name: form.name, email: form.email, password: form.password, callbackURL: window.location.href });
     setPending(false);
     if (err) setError(err.message ?? t("common.failed"));
+    // D122: two-factor on -- the code next
+    else if ((data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) setNeedCode(true);
     // On success useSession() updates and the parent renders <Invitation />.
   }
+
+  if (needCode) return <TwoFactorCode atSignIn onDone={() => void authClient.getSession()} />;
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">

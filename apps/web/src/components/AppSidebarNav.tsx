@@ -21,6 +21,7 @@ import {
 import type { AppInstance } from "@zc8/types";
 import { instanceUi, orgAppsUi } from "@/lib/apps";
 import { meContextQuery } from "@/lib/me-context";
+import { useSession } from "@/lib/auth-client";
 import { brandLogo, publicOrgPageQuery, publicOrgsQuery } from "@/lib/public-content";
 import { locale, t } from "@/i18n";
 
@@ -30,11 +31,16 @@ import { locale, t } from "@/i18n";
 // across visits via SidebarProvider's own cookie, so a returning user keeps whatever
 // expanded/collapsed choice they left it in.
 //
+// Signed in, only ONE org's menu shows: the org of the page, else the session's active org, else the first (the header's
+// switcher changes org) -- with several orgs (a personal workspace + an institution) the same menu would repeat per org.
+// Visitors see every public org's home.
+//
 // Per org: its home, "Apps" -- an accordion of the org apps the user may open ("All apps" is the
 // /{org}/apps launcher) -- and "Teams", an accordion of the org's teams, each with its own
 // accordion of the apps it uses (each the team's view of the org's app: /{org}/{app}?team={slug}, D43); the team's name opens /{org}/{team}/apps for a signed-in viewer, its
 // ("All teams" is /{org}/teams). Signed out: the org's home only, no teams.
 type NavOrg = {
+  id?: string;
   slug: string;
   name: string;
   canAdmin?: boolean;
@@ -46,6 +52,7 @@ export function AppSidebarNav() {
   const { isMobile, setOpenMobile } = useSidebar();
   const pathname = useRouterState({ select: (st) => st.location.pathname });
   const meQuery = useQuery(meContextQuery);
+  const { data: session } = useSession();
   const me = meQuery.data;
   const orgsQuery = useQuery({ ...publicOrgsQuery, enabled: meQuery.isSuccess && !me });
   const publicOrgs = orgsQuery.data?.orgs ?? [];
@@ -66,6 +73,10 @@ export function AppSidebarNav() {
         apps: [],
         teams: [], // visitors don't see teams
       }));
+
+  const activeOrgId = (session?.session as { activeOrganizationId?: string | null } | undefined)?.activeOrganizationId;
+  const current = me ? (navOrgs.find((o) => o.slug === segment) ?? navOrgs.find((o) => o.id === activeOrgId) ?? navOrgs[0]) : undefined;
+  const shownOrgs = me ? (current ? [current] : []) : navOrgs;
 
   function closeOnMobile() {
     if (isMobile) setOpenMobile(false);
@@ -102,7 +113,7 @@ export function AppSidebarNav() {
       </SidebarHeader>
 
       <SidebarContent>
-        {navOrgs.map((org) => (
+        {shownOrgs.map((org) => (
           <SidebarGroup key={org.slug}>
             <SidebarGroupLabel>{org.name}</SidebarGroupLabel>
             <SidebarGroupContent>
@@ -134,7 +145,7 @@ export function AppSidebarNav() {
           </SidebarGroup>
         ))}
 
-        {isPlatformAdmin && (
+        {(isPlatformAdmin || !!me?.user.adminPending) && (
           <SidebarGroup>
             <SidebarGroupLabel>zc8</SidebarGroupLabel>
             <SidebarGroupContent>

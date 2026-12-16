@@ -7,7 +7,7 @@
 // Clients are made only here: the plugin's own client endpoints (create/update/delete/rotate) answer only inside
 // asClientManager() -- `clientPrivileges` in src/lib/auth.ts -- so no signed-in user can register a client.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { member, oauthClient, organization, user } from "../db/auth/schema";
 import { sites, type Site } from "../db/sites/schema";
@@ -103,7 +103,7 @@ export async function sitePeople(orgId: string) {
     .select({ id: user.id, email: user.email, name: user.name, emailVerified: user.emailVerified, banned: user.banned, role: member.role })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
-    .where(eq(member.organizationId, orgId));
+    .where(and(eq(member.organizationId, orgId), ne(member.role, "customer"))); // D124: customers never reach a site
   return rows
     .filter((r) => !r.banned)
     .map(({ banned: _b, ...r }) => r)

@@ -19,10 +19,11 @@
 // teams' items and the org's shared stock (team_id null); team leads edit their team's items; any
 // member may check out / return / move / audit the items they see. Org stock is edited by owners/admins.
 import { oneOf } from "../lib/one-of";
+import { checkLimit } from "../billing/limits";
 import { COST_CURRENCIES } from "@zc8/types";
 import { placeFailure, registerEquipment } from "../places/register";
 import { Elysia, t } from "elysia";
-import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL, ne } from "drizzle-orm";
 import { db, ownerDb } from "../db/client";
 import { member, organization, team, user } from "../db/auth/schema";
 import { projects } from "../db/projects/schema";
@@ -468,6 +469,11 @@ export const inventoryRoutes = new Elysia()
         set.status = 400;
         return { error: "devices are received with \"Receive device\" (catalog models only); their item is created with them" };
       }
+      const over = await checkLimit(ctx.orgId, "items"); // D124
+      if (over) {
+        set.status = 403;
+        return { error: over };
+      }
       try {
         const row = await db.transaction(async (tx) => {
           const code = v.code ?? (await nextCode(tx as unknown as typeof db, ctx.orgId));
@@ -873,7 +879,7 @@ export const inventoryRoutes = new Elysia()
       const ctx = await access(request, set, params.org);
       if ("error" in ctx) return ctx;
       // org members (auth tables: owner pool, filtered to this org)
-      const rows = await ownerDb.select({ id: user.id, name: user.name, email: user.email }).from(member).innerJoin(user, eq(user.id, member.userId)).where(eq(member.organizationId, ctx.orgId)).orderBy(asc(user.name));
+      const rows = await ownerDb.select({ id: user.id, name: user.name, email: user.email }).from(member).innerJoin(user, eq(user.id, member.userId)).where(and(eq(member.organizationId, ctx.orgId), ne(member.role, "customer"))).orderBy(asc(user.name)); // D124: not customers
       return { people: rows.map((r) => ({ id: r.id, name: r.name || r.email })) };
     },
     { params: t.Object({ org: t.String() }) },

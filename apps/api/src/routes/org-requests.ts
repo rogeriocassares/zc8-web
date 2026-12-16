@@ -27,6 +27,9 @@ import { slugify } from "../lib/slug";
 import { sendMail } from "../lib/mail";
 import { setOrgPlan, ownerCapReached } from "../billing/limits";
 import { webUrl } from "../lib/public-url";
+import { clearSignupPlan, validSignupPlan } from "../login/onboarding";
+import { DOMAIN_PLANS, claimDomain, claimOf, claimedMessage, domainOf, domainProblem } from "../login/email-domains";
+import { adminRefusal } from "../access/platform-admin";
 
 type Set = { status?: number | string };
 
@@ -41,11 +44,16 @@ async function sessionUser(request: Request, set: Set) {
 }
 
 async function platformAdmin(request: Request, set: Set) {
-  const s = await sessionUser(request, set);
-  if ("error" in s) return s;
-  if (s.user.role !== "admin") {
-    set.status = 404;
-    return { error: "not found" } as const;
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session) {
+    set.status = 401;
+    return { error: "sign in required" } as const;
+  }
+  const s = { user: session.user as typeof session.user & { role?: string } };
+  const refused = adminRefusal(session as never); // D122
+  if (refused) {
+    set.status = refused.status;
+    return refused.body as { error: string; code?: string };
   }
   return s;
 }
@@ -93,6 +101,8 @@ export const orgRequestRoutes = new Elysia()
           slug: orgRequests.slug,
           segment: orgRequests.segment,
           message: orgRequests.message,
+          plan: orgRequests.plan,
+          domain: orgRequests.domain,
           status: orgRequests.status,
           decisionNote: orgRequests.decisionNote,
           decidedAt: orgRequests.decidedAt,
@@ -128,6 +138,22 @@ export const orgRequestRoutes = new Elysia()
         return { error: "confirme seu email antes de solicitar uma organização" };
       }
       const slug = slugify(body.slug || body.name);
+      // D123: the plan asked for (picked at sign-up); the approver starts from it
+      const wantedPlan = body.plan ? await validSignupPlan(body.plan) : null;
+      // D124: an address of an organization's domain requests nothing; Education / Enterprise claim the requester's domain
+      const claim = await claimOf(s.user.email);
+      if (claim) {
+        set.status = 409;
+        return { error: claimedMessage(claim) };
+      }
+      const domain = wantedPlan && DOMAIN_PLANS.has(wantedPlan) ? domainOf(s.user.email) : null;
+      if (domain) {
+        const problem = await domainProblem(domain);
+        if (problem) {
+          set.status = 409;
+          return { error: problem };
+        }
+      }
       const problem = await slugProblem(slug);
       if (problem) {
         set.status = problem === "too short" || problem === "reserved" ? 400 : 409;
@@ -136,8 +162,9 @@ export const orgRequestRoutes = new Elysia()
       try {
         const [row] = await db
           .insert(orgRequests)
-          .values({ requestedBy: s.user.id, name: body.name.trim(), slug, segment: body.segment, message: body.message?.trim() || null })
+          .values({ requestedBy: s.user.id, name: body.name.trim(), slug, segment: body.segment, message: body.message?.trim() || null, plan: wantedPlan, domain })
           .returning({ id: orgRequests.id });
+        if (wantedPlan) await clearSignupPlan(s.user.id); // D123: the plan picked at sign-up is on its way
         await notifyPlatformAdmins(
           `zc8: nova solicitação de organização — ${body.name}`,
           `${s.user.name} <${s.user.email}> solicitou a organização "${body.name}" (${slug}, ${body.segment}).\n\n${body.message ?? ""}\n\nAnalise em ${webUrl()}/admin`,
@@ -158,6 +185,7 @@ export const orgRequestRoutes = new Elysia()
         slug: t.Optional(t.String({ maxLength: 60 })),
         segment: t.Union(ORG_SEGMENTS.map((x) => t.Literal(x))),
         message: t.Optional(t.String({ maxLength: 2000 })),
+        plan: t.Optional(t.String({ maxLength: 40 })),
       }),
       detail: { summary: "Request a new organization", tags: ["org-requests"] },
     },
@@ -193,6 +221,8 @@ export const orgRequestRoutes = new Elysia()
           slug: orgRequests.slug,
           segment: orgRequests.segment,
           message: orgRequests.message,
+          plan: orgRequests.plan,
+          domain: orgRequests.domain,
           status: orgRequests.status,
           decisionNote: orgRequests.decisionNote,
           decidedAt: orgRequests.decidedAt,
@@ -215,7 +245,19 @@ export const orgRequestRoutes = new Elysia()
     async ({ request, set, params, body }) => {
       const s = await platformAdmin(request, set);
       if ("error" in s) return s;
-      const planCode = body.plan ?? "free";
+      const [asked] = await db.select({ plan: orgRequests.plan }).from(orgRequests).where(eq(orgRequests.id, params.id));
+      const planCode = body.plan ?? asked?.plan ?? "free"; // D123: what the request asked for, unless the approver picks
+      // D124: Education and Enterprise are organizations: they always have an email domain (the requester's)
+      const [reqRow] = await db.select({ domain: orgRequests.domain, requestedBy: orgRequests.requestedBy }).from(orgRequests).where(eq(orgRequests.id, params.id));
+      const [asker] = reqRow ? await db.select({ email: user.email }).from(user).where(eq(user.id, reqRow.requestedBy)) : [];
+      const claimDomainName = DOMAIN_PLANS.has(planCode) ? (reqRow?.domain ?? (asker ? domainOf(asker.email) : null)) : null;
+      if (DOMAIN_PLANS.has(planCode)) {
+        const problem = claimDomainName ? await domainProblem(claimDomainName, undefined, true) : "no domain";
+        if (problem) {
+          set.status = 409;
+          return { error: `${planCode} needs the requester's email domain: ${problem}` };
+        }
+      }
       const [plan] = await db.select({ code: plans.code }).from(plans).where(eq(plans.code, planCode));
       if (!plan) {
         set.status = 400;
@@ -259,6 +301,7 @@ export const orgRequestRoutes = new Elysia()
         await db.delete(member).where(and(eq(member.organizationId, orgId), eq(member.userId, s.user.id)));
       }
       if (planCode !== "free") await setOrgPlan(orgId, planCode);
+      if (claimDomainName) await claimDomain(orgId, claimDomainName, s.user.id);
       await db.update(orgRequests).set({ createdOrgId: orgId }).where(eq(orgRequests.id, req.id));
       const [requester] = await db.select({ email: user.email, name: user.name }).from(user).where(eq(user.id, req.requestedBy));
       if (requester) {

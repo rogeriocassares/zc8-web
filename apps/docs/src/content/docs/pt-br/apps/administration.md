@@ -25,8 +25,8 @@ resolve.
 
 | Aba | O que faz |
 | --- | --- |
-| **Membros** | Membros e convites. Um convite exige e-mail verificado. |
-| **Times** | Times, seus membros (líder ou membro) e suas **concessões** sobre apps (papel + escopo). |
+| **Membros** | Membros e convites. Um convite exige e-mail verificado. **Quem pode estar aqui:** quem entra automaticamente (qualquer pessoa dos domínios de e-mail verificados, ou só endereços listados) e quem está **bloqueado**. Uma pessoa bloqueada não pode ser convidada, entrar por domínio ou SSO, chegar por mapeamento de grupos nem ser cliente, e bloquear encerra na hora uma participação atual. Donos não podem ser bloqueados. |
+| **Times** | Times, seus membros (líder ou membro) e suas **concessões** sobre apps (papel + escopo). Os **líderes** de um time também gerenciam as pessoas dele na página do time (`/{org}/{team}/apps` › Pessoas): adicionam membros da organização e removem membros. Tornar alguém líder continua aqui. |
 | **Apps** | Apps instalados (do plano) e configurações dos apps, como "aberto à organização inteira". |
 | **Integrações** | Sistemas externos com que o zc8 conversa (abaixo). |
 | **Agentes** | Nosso software nos hosts da organização: agentes de TV, players de quiosque, PCs de laboratório (abaixo). |
@@ -35,6 +35,7 @@ resolve.
 | **Desenvolvedores** | Construa sobre os dados da organização (D90): **chaves publicáveis** para apps no navegador (só leitura, dispositivos e origens escolhidos), **chaves secretas** para servidores (escopos read, stream, commands, lake, video), o download do template de app (ou `pnpm create zc8-app`) e exemplos para copiar (curl, Python + DuckDB, OpenCV por RTSP, o SDK). |
 | **Site público** | O texto e os links das páginas iniciais da organização e dos times. |
 | **Login e chaves** | Senha ligada/desligada, SSO (OIDC/SAML), entrada automática por domínio de e-mail. |
+| **Clientes** | Enterprise: pessoas que usam só os apps abertos a clientes (na aba Apps, "Aberto a clientes"; recarga de veículos elétricos primeiro) e só com os próprios dados. Nunca veem os dispositivos, locais, pessoas ou dados ao vivo da organização, não entram em times e não ocupam vagas de membro (o plano tem um limite próprio de clientes). Um endereço do domínio de e-mail da própria organização não pode ser cliente; reivindicar um domínio depois encerra os clientes dele. |
 | **Plano** | Plano, uso e limites; **pague pelo uso** (D91): dados lidos, downloads e minutos de vídeo do mês contra o plano, e quanto a organização permite gastar além dele (alertas em 80 % e 100 %). |
 
 ### Integrações
@@ -83,14 +84,43 @@ cadastra com ele e guarda a própria chave. Por site:
 Uma **plataforma par** é outro zc8 que compartilha dados com esta organização (dados públicos, dispositivos
 escolhidos ou tudo).
 
+## Contas e planos
+
+**Espaço ou organização.** Um inquilino Grátis ou Pro é um **espaço**: a sua casa, ou uma empresa com suas equipes. Um inquilino Education ou Enterprise é uma **organização**: uma instituição com domínio de e-mail e entrada próprios. Os dois funcionam do mesmo jeito; dentro de um espaço as telas dizem "espaço".
+
+Qualquer pessoa cria uma conta em `/signup` e escolhe ali um plano. A conta e o plano seguem juntos, por e-mail ou com **Continuar com Google**:
+- **Grátis:** o espaço próprio da pessoa fica pronto assim que o e-mail é confirmado. Cada pessoa pode ter um.
+- **Pro** (quando a plataforma vende por cartão): depois de confirmar, o `/start` pede o nome da organização. A organização é criada no Grátis e a aba **Plano** abre para pagar. Até o pagamento ela funciona como Grátis.
+- **Education, Enterprise**, e o Pro quando não é vendido por cartão: o `/start` mostra a solicitação de organização com esse plano, e um admin da plataforma aprova.
+
+Quem entra numa organização existente (por convite ou pela entrada da sua instituição) não ganha um espaço próprio. O `/start` oferece **Criar meu espaço** se a pessoa quiser.
+
+**O domínio de e-mail de uma organização.** Organizações Education e Enterprise sempre têm um: o do endereço de quem as pediu (`alguem@exemplo.edu` → `exemplo.edu`), gravado quando um admin da plataforma aprova a solicitação, ou adicionado em /admin › Organizações. Provedores públicos de e-mail (gmail.com, outlook.com…) nunca podem ser um. Um domínio, e todos os domínios abaixo dele, pertencem a uma só organização.
+- Desde a aprovação, ninguém mais com um endereço do domínio pode criar um espaço ou uma organização. O `/signup` e o `/start` dizem de quem é o domínio, e a conta aguarda um convite. A única exceção: cada pessoa pode pedir o próprio **espaço pessoal Grátis** no `/start` (para testar os próprios dispositivos), a menos que a organização desligue isso na seção Domínio de e-mail.
+- Depois que o domínio é verificado no DNS, as pessoas dele **entram na organização automaticamente** ao fazer login com um endereço confirmado. Os admins da organização publicam o registro TXT mostrado em **Administração › Login e chaves › Domínio de e-mail** e clicam em Verificar. As pessoas entram como *membro sem equipe* (ou *leitor*, como a organização escolher), e os admins dão a elas equipes e aplicativos. Quem um admin remove não é adicionado de novo.
+
+O Google só cria uma conta a partir do `/signup`. Na página de entrada, um endereço Google sem conta é levado ao `/signup`.
+
 ## Console da plataforma
 
 `/admin`, para admins da plataforma:
-- **Organizações:** todos os inquilinos, criar um e convidar o dono, mudar planos;
+- **Organizações:** todos os inquilinos, criar um, mudar planos. O dono é a pessoa indicada: entra na hora se tem uma conta com e-mail confirmado, senão é convidada. O admin da plataforma que cria não vira membro. **Definir dono** dá um dono a uma organização que não tem;
 - **Pedidos:** pedidos de novas organizações (de `/start`);
+- **Planos:** o que cada plano permite e inclui: todos os limites (equipes, membros, dispositivos, locais, itens de inventário, painéis, regras de alerta, players de quiosque, câmeras, domínios, clientes, quantos por pessoa; -1 = sem limite), seus aplicativos, o preço mensal e se é vendido por cartão. Mudar os aplicativos de um plano instala ou remove em todos os espaços e organizações dele;
+- **Admins da plataforma:** quem opera a instalação. Adicionar ou remover alguém pede um código recente, a plataforma sempre mantém um e ninguém remove a si mesmo. A pessoa precisa antes de uma conta com e-mail confirmado e depois configura os dois fatores para usar esses poderes;
 - **Configurações:** todas as configurações da plataforma, como e-mail, NATS, vídeo e versões (D61). O ambiente guarda só a URL do banco e a chave de segredos.
 - **Catálogo:** fabricantes, modelos de dispositivo e seus sensores;
 - **Agentes de TV:** os compartilhados, usados por organizações que não têm os seus;
 - **InfluxDB 3:** os servidores InfluxDB compartilhados, seus bancos e a qual organização cada banco está atribuído;
 - **Sites:** todos os sites gerenciados e plataformas pares, os sites canário e as **versões** assinadas;
 - **Saúde da plataforma:** verificações do Prometheus.
+
+### Autenticação em dois fatores
+
+Qualquer pessoa pode ligar a autenticação em dois fatores pelo escudo ao lado do seu e-mail no cabeçalho. Ela usa um aplicativo autenticador e dá códigos de recuperação. Depois disso, entrar com senha pede um código.
+
+Um admin da plataforma **precisa** tê-la ligada. Uma conta de admin sem ela, ou cujo último código tem mais de 12 horas, funciona como uma conta comum: o `/admin` pede para configurar ou pede um código antes.
+- Alterar configurações da plataforma e adicionar administradores enterprise precisam de um código dos últimos 15 minutos. Se o seu for mais antigo, a página pede um e depois continua.
+- Um dispositivo confiável pula o código ao entrar, mas nunca para a administração da plataforma. Personificar outro usuário está desligado.
+- Todo admin da plataforma recebe um e-mail quando um admin confirma de um dispositivo novo, desliga os dois fatores ou quando alguém vira admin da plataforma.
+- Se você perder o aplicativo e os códigos de recuperação, rode `bun scripts/admin-2fa-reset.ts <email>` em `apps/api` no servidor. Ele desliga os dois fatores dessa conta e encerra as sessões dela, e a próxima entrada configura de novo.

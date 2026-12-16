@@ -654,6 +654,10 @@ func (s *TokenResolver) resolveMember(token string) (Identity, error) {
 	if !ok {
 		return Identity{}, fmt.Errorf("not a member of the active organization")
 	}
+	// D124: an organization's customer uses only the apps opened to customers (over HTTPS) -- never its live data
+	if role == "customer" {
+		return Identity{}, fmt.Errorf("customers get no live data of the organization")
+	}
 
 	ttlSec := int64(expF) - time.Now().Unix()
 	if ttlSec > 900 {

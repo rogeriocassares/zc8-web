@@ -10,6 +10,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { member, teamMember } from "../db/auth/schema";
 import { enterpriseOrgs, enterpriseAccounts, ssoGroupMappings, ssoManagedMembers, userIdpGroups } from "../db/access/schema";
+import { isBlocked } from "./org-access";
 
 type Tokens = { idToken?: string } | undefined;
 
@@ -46,7 +47,7 @@ export async function mappingTargets(sourceOrgId: string): Promise<string[]> {
 
 const RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
 
-export async function applyGroupMappings(user: { id: string }, provider: { organizationId?: string | null }, userInfo: Record<string, unknown>, token: Tokens) {
+export async function applyGroupMappings(user: { id: string; email?: string }, provider: { organizationId?: string | null }, userInfo: Record<string, unknown>, token: Tokens) {
   const source = provider.organizationId;
   if (!source) return;
   const groups = groupsOf(userInfo, token);
@@ -62,6 +63,7 @@ export async function applyGroupMappings(user: { id: string }, provider: { organ
   const want = maps.filter((m) => groups.includes(m.groupId) && targets.has(m.targetOrgId));
 
   for (const m of want) {
+    if (await isBlocked(m.targetOrgId, { userId: user.id, email: user.email })) continue; // D124 step 6
     // org membership: add, or raise member -> admin; never lower anyone
     const [cur] = await db.select().from(member).where(and(eq(member.organizationId, m.targetOrgId), eq(member.userId, user.id)));
     if (!cur) await db.insert(member).values({ organizationId: m.targetOrgId, userId: user.id, role: m.role }).onConflictDoNothing();

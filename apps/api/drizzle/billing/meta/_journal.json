@@ -57,6 +57,13 @@
       "when": 1796500001040,
       "tag": "0007_sso_education",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796700003000,
+      "tag": "0008_plan_limits",
+      "breakpoints": true
     }
   ]
 }

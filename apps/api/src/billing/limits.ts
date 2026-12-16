@@ -3,15 +3,22 @@
 // either = unlimited (-1), so a fresh database without billing seeds never locks anyone out.
 import { member } from "../db/auth/schema";
 import { licensed } from "../settings/deployment";
-import { and, count, desc, eq, inArray } from "drizzle-orm";
-import { deviceGroups, devices } from "../db/schema";
+import { and, count, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { assets, deviceGroups, devices } from "../db/schema";
+import { items } from "../db/inventory/schema";
+import { dashboards } from "../db/kiosk/schema";
+import { alertRules } from "../db/alerts/schema";
+import { streams } from "../db/tv/schema";
 import { players } from "../db/kiosk/schema";
 import { db, ownerDb } from "../db/client";
 import { plans, subscription, type Plan } from "../db/billing/schema";
 import { orgApps, orgDomains, projects, teamApps } from "../db/projects/schema";
 import { APP_SLUGS } from "@zc8/types";
 
-export type PlanLimits = Pick<Plan, "code" | "maxTeams" | "maxMembers" | "maxDevices" | "maxDeviceGroups" | "maxPlayers" | "maxDomains" | "whiteLabel" | "sites" | "includedApps" | "sso" | "maxPerOwner">;
+export type PlanLimits = Pick<
+  Plan,
+  "code" | "maxTeams" | "maxMembers" | "maxDevices" | "maxDeviceGroups" | "maxPlayers" | "maxDomains" | "whiteLabel" | "sites" | "includedApps" | "sso" | "maxPerOwner" | "maxPlaces" | "maxItems" | "maxDashboards" | "maxAlertRules" | "maxStreams" | "maxCustomers"
+>;
 
 const UNLIMITED: PlanLimits = {
   code: "unlimited",
@@ -26,6 +33,12 @@ const UNLIMITED: PlanLimits = {
   includedApps: null,
   sso: true,
   maxPerOwner: -1,
+  maxPlaces: -1,
+  maxItems: -1,
+  maxDashboards: -1,
+  maxAlertRules: -1,
+  maxStreams: -1,
+  maxCustomers: -1,
 };
 
 // D118: how many orgs on this plan the person already owns -- Free and Education allow one (a personal workspace; one
@@ -91,20 +104,72 @@ export async function syncPlanApps(organizationId: string): Promise<void> {
   });
 }
 
-// D13: plan limits on things Better Auth doesn't count itself. Returns an error message when
-// creating one more `kind` would exceed the org's plan, else null. (Teams and members are
-// enforced by Better Auth's own maximumTeams/membershipLimit hooks.)
-export async function checkLimit(organizationId: string, kind: "devices" | "deviceGroups" | "players" | "domains"): Promise<string | null> {
+// D13/D124: plan limits on things Better Auth doesn't count itself. Returns an error message when creating one more `kind`
+// would exceed the org's plan, else null. (Teams and members are enforced by Better Auth's own maximumTeams/membershipLimit
+// hooks.) `tx`: count inside the caller's transaction (registerPlace, registerEquipment).
+export type LimitKind = "devices" | "deviceGroups" | "players" | "domains" | "places" | "items" | "dashboards" | "alertRules" | "streams";
+const LIMIT_OF: Record<LimitKind, keyof PlanLimits> = {
+  devices: "maxDevices",
+  deviceGroups: "maxDeviceGroups",
+  players: "maxPlayers",
+  domains: "maxDomains",
+  places: "maxPlaces",
+  items: "maxItems",
+  dashboards: "maxDashboards",
+  alertRules: "maxAlertRules",
+  streams: "maxStreams",
+};
+const LABEL: Record<LimitKind, string> = {
+  devices: "devices",
+  deviceGroups: "device groups",
+  players: "kiosk players",
+  domains: "custom domains",
+  places: "places",
+  items: "inventory items",
+  dashboards: "dashboards",
+  alertRules: "alert rules",
+  streams: "camera streams",
+};
+type Q = Pick<typeof db, "select">;
+const used = async (q: Q, organizationId: string, kind: LimitKind): Promise<number> => {
+  const one = async (table: Parameters<ReturnType<Q["select"]>["from"]>[0], where: SQL | undefined) => (await q.select({ n: count() }).from(table).where(where))[0]?.n ?? 0;
+  switch (kind) {
+    case "devices":
+      return one(devices, eq(devices.organization_id, organizationId));
+    case "deviceGroups":
+      return one(deviceGroups, eq(deviceGroups.organization_id, organizationId));
+    case "players":
+      return one(players, eq(players.organizationId, organizationId));
+    case "domains":
+      return one(orgDomains, eq(orgDomains.organizationId, organizationId));
+    case "places":
+      return one(assets, and(eq(assets.organization_id, organizationId), eq(assets.category, "place")));
+    case "items":
+      return one(items, eq(items.organizationId, organizationId));
+    case "dashboards":
+      return one(dashboards, eq(dashboards.organizationId, organizationId));
+    case "alertRules":
+      return one(alertRules, eq(alertRules.organizationId, organizationId));
+    case "streams":
+      return one(streams, eq(streams.organizationId, organizationId));
+  }
+};
+
+export async function checkLimit(organizationId: string, kind: LimitKind, tx?: Q, adding = 1): Promise<string | null> {
   const limits = await getOrgLimits(organizationId);
-  const max = { devices: limits.maxDevices, deviceGroups: limits.maxDeviceGroups, players: limits.maxPlayers, domains: limits.maxDomains }[kind];
+  const max = limits[LIMIT_OF[kind]] as number;
   if (max < 0) return null;
-  const table = { devices, deviceGroups, players, domains: orgDomains }[kind];
-  const orgCol = { devices: devices.organization_id, deviceGroups: deviceGroups.organization_id, players: players.organizationId, domains: orgDomains.organizationId }[kind];
-  const [row] = await db.select({ n: count() }).from(table).where(eq(orgCol, organizationId));
-  const used = row?.n ?? 0;
-  if (used < max) return null;
-  const label = { devices: "devices", deviceGroups: "device groups", players: "kiosk players", domains: "custom domains" }[kind];
-  return `plan "${limits.code}" allows ${max} ${label} (in use: ${used})`;
+  const n = await used(tx ?? db, organizationId, kind);
+  if (n + adding <= max) return null;
+  return `plan "${limits.code}" allows ${max} ${LABEL[kind]} (in use: ${n})`;
+}
+
+// Every limit with its use, for the plan page (GET /api/orgs/:org/admin).
+export async function limitUsage(organizationId: string): Promise<Record<LimitKind, { max: number; used: number }>> {
+  const limits = await getOrgLimits(organizationId);
+  const out = {} as Record<LimitKind, { max: number; used: number }>;
+  for (const kind of Object.keys(LIMIT_OF) as LimitKind[]) out[kind] = { max: limits[LIMIT_OF[kind]] as number, used: await used(db, organizationId, kind) };
+  return out;
 }
 
 // Set an org's plan (latest subscription row, or a new one) and resync its installed apps. Used by

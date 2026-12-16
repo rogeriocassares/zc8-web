@@ -10,9 +10,14 @@ import {
   SEGMENTS,
   cancelOrgRequest,
   checkSlug,
+  createCheckoutOrg,
+  createMyWorkspace,
   createOrgRequest,
+  dismissOnboarding,
   myOrgRequestsQuery,
+  onboardingQuery,
   segmentLabel,
+  type PublicPlan,
   type Segment,
 } from "@/lib/org-requests";
 import { fmtDate, t } from "@/i18n";
@@ -46,6 +51,12 @@ function StartPage() {
     queryClient.invalidateQueries({ queryKey: meContextQuery.queryKey });
   };
   const cancel = useMutation({ mutationFn: cancelOrgRequest, onSettled: refresh });
+  // D123: the plan picked at sign-up, still to act on; "Create my workspace" for whoever has none
+  const ob = useQuery(onboardingQuery).data;
+  const refreshAll = () => {
+    refresh();
+    void queryClient.invalidateQueries({ queryKey: onboardingQuery.queryKey });
+  };
 
   return (
     <AppShell>
@@ -62,7 +73,9 @@ function StartPage() {
               {me.orgs.map((o) => (
                 <li key={o.slug}>
                   <Link to="/$org" params={{ org: o.slug }} className="block rounded border p-3 hover:bg-muted">
-                    <span className="font-medium">{o.name}</span> <span className="text-xs text-muted-foreground">/{o.slug} · {o.role}</span>
+                    <span className="font-medium">{o.name}</span>{" "}
+                    {o.kind && <span className="rounded bg-muted px-1.5 py-0.5 text-xs">{t(`signupPlan.kind.${o.kind}`)}</span>}{" "}
+                    <span className="text-xs text-muted-foreground">/{o.slug} · {o.role}</span>
                   </Link>
                 </li>
               ))}
@@ -98,7 +111,15 @@ function StartPage() {
           </section>
         )}
 
-        {data.emailVerified && !pending && <RequestForm onDone={refresh} />}
+        {/* D124: an address of an organization's domain belongs there: no workspace, no request */}
+        {ob?.domainOrg && (
+          <p className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-4 text-sm">
+            {t(ob.domainOrg.verified ? "emailDomains.startJoined" : "emailDomains.startWaits", { org: ob.domainOrg.name })}
+          </p>
+        )}
+        {data.emailVerified && ob?.plan?.kind === "checkout" && <CheckoutOrgForm plan={ob.plan} onDismiss={refreshAll} />}
+        {data.emailVerified && ob?.canCreateWorkspace && <WorkspaceCard onDone={refreshAll} />}
+        {data.emailVerified && !pending && !ob?.domainOrg && ob?.plan?.kind !== "checkout" && <RequestForm plan={ob?.plan?.kind === "request" ? ob.plan : undefined} onDone={refreshAll} />}
         {pending && (
           <p className="text-sm text-muted-foreground">
             {t("start.underReview")}
@@ -132,7 +153,69 @@ function VerifyNotice({ email }: { email: string }) {
   );
 }
 
-function RequestForm({ onDone }: { onDone: () => void }) {
+// D123: "Create my workspace" -- the personal Free organization, for someone who joined without one.
+function WorkspaceCard({ onDone }: { onDone: () => void }) {
+  const make = useMutation({ mutationFn: createMyWorkspace, onSuccess: (r) => window.location.assign(`/${r.slug}`), onSettled: onDone });
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs">
+      <div>
+        <h2 className="font-semibold">{t("signupPlan.workspaceTitle")}</h2>
+        <p className="text-sm text-muted-foreground">{t("signupPlan.workspaceHelp")}</p>
+        {make.error && <p className="text-sm text-destructive">{(make.error as Error).message}</p>}
+      </div>
+      <Button size="sm" disabled={make.isPending} onClick={() => make.mutate()}>
+        {t("signupPlan.workspaceCreate")}
+      </Button>
+    </section>
+  );
+}
+
+// D123: a checkout plan picked at sign-up -- name the organization; it is made on Free and its Plan tab opens to pay.
+function CheckoutOrgForm({ plan, onDismiss }: { plan: PublicPlan; onDismiss: () => void }) {
+  const [form, setForm] = useState({ name: "", slug: "" });
+  const make = useMutation({
+    mutationFn: () => createCheckoutOrg({ name: form.name, ...(form.slug ? { slug: form.slug } : {}) }),
+    onSuccess: (r) => window.location.assign(`/${r.slug}/admin?tab=plan`),
+  });
+  const notNow = useMutation({ mutationFn: dismissOnboarding, onSettled: onDismiss });
+  const input = "rounded border bg-background px-3 py-2 text-sm";
+  return (
+    <section className="rounded-xl border bg-card p-4 shadow-xs">
+      <h2 className="font-semibold">{t("signupPlan.checkoutTitle", { plan: plan.name })}</h2>
+      <p className="mb-3 text-sm text-muted-foreground">{t("signupPlan.checkoutHelp", { plan: plan.name })}</p>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          make.mutate();
+        }}
+      >
+        <label className="flex flex-col gap-1 text-sm">
+          {t("start.orgName")}
+          <input required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={input} placeholder={t("start.orgNamePlaceholder")} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          {t("start.address")}
+          <span className="flex items-center gap-1">
+            <span className="text-muted-foreground">zc8.io/</span>
+            <input value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className={`${input} flex-1`} placeholder={t("start.slugFromName")} />
+          </span>
+        </label>
+        {make.error && <p className="text-sm text-destructive">{(make.error as Error).message}</p>}
+        <div className="flex gap-2">
+          <Button type="submit" disabled={make.isPending}>
+            {t("signupPlan.checkoutCreate")}
+          </Button>
+          <Button type="button" variant="ghost" disabled={notNow.isPending} onClick={() => notNow.mutate()}>
+            {t("signupPlan.notNow")}
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function RequestForm({ onDone, plan }: { onDone: () => void; plan?: PublicPlan }) {
   const [form, setForm] = useState<{ name: string; slug: string; segment: Segment; message: string }>({
     name: "",
     slug: "",
@@ -158,6 +241,7 @@ function RequestForm({ onDone }: { onDone: () => void }) {
         segment: form.segment,
         ...(form.slug ? { slug: form.slug } : {}),
         ...(form.message ? { message: form.message } : {}),
+        ...(plan ? { plan: plan.code } : {}),
       }),
     onMutate: () => setError(null),
     onError: (e) => setError(e instanceof Error ? e.message : String(e)),
@@ -167,7 +251,10 @@ function RequestForm({ onDone }: { onDone: () => void }) {
 
   return (
     <section className="rounded-xl border bg-card p-4 shadow-xs">
-      <h2 className="font-semibold">{t("start.requestOrg")}</h2>
+      <h2 className="font-semibold">
+        {plan ? t(plan.code === "education" || plan.code === "enterprise" ? "signupPlan.requestTitle" : "signupPlan.requestTitleWorkspace", { plan: plan.name }) : t("start.requestOrg")}
+      </h2>
+      {plan && (plan.code === "education" || plan.code === "enterprise") && <p className="text-sm text-muted-foreground">{t("emailDomains.requestClaims")}</p>}
       <p className="mb-3 text-sm text-muted-foreground">
         {t("start.requestOrgHelp")}
       </p>

@@ -11,6 +11,7 @@ import { eq } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { user as userTable } from "../db/auth/schema";
 import { auth } from "../lib/auth";
+import { withoutPersonalWorkspace } from "../login/workspace";
 import { webUrl } from "../lib/public-url";
 import { savePlatformSetting, setting } from "../settings/store";
 
@@ -66,7 +67,7 @@ export const setupRoutes = new Elysia()
       }
       const email = body.email.trim().toLowerCase();
       const [existing] = await db.select({ id: userTable.id }).from(userTable).where(eq(userTable.email, email)).limit(1);
-      const id = existing?.id ?? (await auth.api.signUpEmail({ body: { email, password: body.password, name: body.name.trim() } })).user.id;
+      const id = existing?.id ?? (await withoutPersonalWorkspace(() => auth.api.signUpEmail({ body: { email, password: body.password, name: body.name.trim() } }))).user.id;
       await db.update(userTable).set({ role: "admin", emailVerified: true }).where(eq(userTable.id, id));
       await savePlatformSetting("setup.code", null, id);
       console.log(`[setup] ${email} is the platform admin`);

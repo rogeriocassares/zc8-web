@@ -1,5 +1,6 @@
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebarNav } from "@/components/AppSidebarNav";
+import { AdminVerifyPrompt } from "@/components/two-factor";
 
 // Wraps every page that shows the org/team/app side nav (the root landing page and everything
 // under /$org) -- NOT used by the login page or the kiosk player (/d), which stay
@@ -11,6 +12,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <SidebarProvider>
       <AppSidebarNav />
       <SidebarInset>{children}</SidebarInset>
+      <AdminVerifyPrompt />
     </SidebarProvider>
   );
 }

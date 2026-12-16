@@ -97,7 +97,7 @@ type DeviceSecret struct {
 }
 
 type Membership struct {
-	Role  string   // auth.member.role: owner | admin | member
+	Role  string   // auth.member.role: owner | admin | member | billing | viewer | customer (D124: customers get no NATS)
 	Teams []string // subject tokens of this user's teams in that org
 }
 

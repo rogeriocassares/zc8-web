@@ -3,6 +3,7 @@
 // the account (src/lib/auth.ts user.create.after); not in licensed (on-premises) mode, and off with
 // auth.personalWorkspaces = false. Marked in organization.metadata ({"personal": true}); it counts as the person's one
 // free organization (plans.max_per_owner).
+import { AsyncLocalStorage } from "node:async_hooks";
 import { eq } from "drizzle-orm";
 import { RESERVED_ORG_SLUGS } from "@zc8/types";
 import { ownerDb as db } from "../db/client";
@@ -21,7 +22,12 @@ const slugify = (s: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 30) || "workspace";
 
+// D122: accounts made to run the platform (/setup, scripts/first-admin.ts) get none -- they aren't anyone's workspace.
+const noWorkspace = new AsyncLocalStorage<true>();
+export const withoutPersonalWorkspace = <T>(fn: () => Promise<T>) => noWorkspace.run(true, fn);
+
 export async function createPersonalWorkspace(u: { id: string; name: string; email: string }) {
+  if (noWorkspace.getStore()) return null;
   if (licensed() || (setting("auth.personalWorkspaces") ?? "").trim().toLowerCase() === "false") return null;
   const base = slugify(u.email.split("@")[0] ?? u.name);
   let slug = base;

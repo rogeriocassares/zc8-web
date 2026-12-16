@@ -13,6 +13,7 @@
 // API error messages) is not covered here.
 import { en } from "./en";
 import { brandText } from "@/lib/brand";
+import { asWorkspace, type OrgKind } from "@zc8/types";
 import { ptBR } from "./pt-BR";
 
 export type Messages = Widen<typeof en>;
@@ -85,8 +86,14 @@ function lookup(m: unknown, key: string): string | undefined {
   return typeof cur === "string" ? cur : undefined;
 }
 
+// D124: inside a workspace (Free / Pro) the strings say "workspace" (pt-BR "espaço") where they say "organization".
+// Set by the /$org route before its pages render; the root route resets it.
+let orgKind: OrgKind = "organization";
+export const setOrgKind = (kind: OrgKind | null | undefined) => void (orgKind = kind ?? "organization");
+
 export function t(key: MessageKey, vars?: Record<string, string | number>): string {
-  const raw = brandText(lookup(messages, key) ?? lookup(en, key) ?? key);
+  const text = lookup(messages, key) ?? lookup(en, key) ?? key;
+  const raw = brandText(orgKind === "workspace" ? asWorkspace(text, locale) : text);
   if (!vars) return raw;
   return raw.replace(/\{(\w+)\}/g, (whole, name: string) => (name in vars ? String(vars[name]) : whole));
 }

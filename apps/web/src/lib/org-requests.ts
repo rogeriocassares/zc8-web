@@ -23,6 +23,8 @@ export type MyOrgRequest = {
   slug: string;
   segment: Segment;
   message: string | null;
+  plan: string | null; // D123: the plan asked for
+  domain?: string | null; // D124: the email domain an Education / Enterprise request claims
   status: OrgRequestStatus;
   decisionNote: string | null;
   decidedAt: string | null;
@@ -56,7 +58,7 @@ export async function checkSlug(slug: string) {
   );
 }
 
-export async function createOrgRequest(body: { name: string; slug?: string; segment: Segment; message?: string }) {
+export async function createOrgRequest(body: { name: string; slug?: string; segment: Segment; message?: string; plan?: string }) {
   return json<{ id: string; slug: string }>(
     await apiFetch(`${API_URL}/api/org-requests`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   );
@@ -65,3 +67,21 @@ export async function createOrgRequest(body: { name: string; slug?: string; segm
 export async function cancelOrgRequest(id: string) {
   return json<{ ok: true }>(await apiFetch(`${API_URL}/api/org-requests/${id}`, { method: "DELETE" }));
 }
+
+// D123: sign-up by plan (apps/api/src/login/onboarding.ts)
+export type PlanKind = "free" | "checkout" | "request";
+export type PublicPlan = { code: string; name: string; kind: PlanKind; priceMonthlyCents: number | null; maxDevices: number; maxMembers: number; maxTeams: number; sso: boolean; whiteLabel: boolean };
+export const publicPlansQuery = queryOptions({
+  queryKey: ["public-plans"],
+  queryFn: async () => json<{ plans: PublicPlan[] }>(await fetch(`${API_URL}/api/public/plans`)),
+  staleTime: 5 * 60_000,
+});
+export const onboardingQuery = queryOptions({
+  queryKey: ["me", "onboarding"],
+  queryFn: async () => json<{ plan: PublicPlan | null; canCreateWorkspace: boolean; domainOrg: { name: string; slug: string; verified: boolean } | null }>(await apiFetch(`${API_URL}/api/me/onboarding`)),
+});
+const send = async <T,>(method: string, path: string, body?: unknown) =>
+  json<T>(await apiFetch(`${API_URL}${path}`, { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined }));
+export const createMyWorkspace = () => send<{ id: string; slug: string }>("POST", "/api/me/workspace");
+export const createCheckoutOrg = (body: { name: string; slug?: string }) => send<{ id: string; slug: string; plan: string }>("POST", "/api/me/onboarding/org", body);
+export const dismissOnboarding = () => send<{ ok: true }>("DELETE", "/api/me/onboarding");

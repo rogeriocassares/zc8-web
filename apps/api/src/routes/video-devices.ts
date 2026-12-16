@@ -132,9 +132,12 @@ export const videoDeviceRoutes = new Elysia()
         if (!existing || !itemRights(c, existing).manage) return fail(set, 404, "camera entry not found (or you can't manage it)");
         if (existing.kind !== "rtsp" || existing.deviceId) return fail(set, 400, "only an RTSP camera entry without a device can be attached");
       }
-      for (let i = 0; i < (recorder ? 1 + channels.length : 1); i++) {
-        const limit = await checkLimit(c.orgId, "devices");
+      {
+        const limit = await checkLimit(c.orgId, "devices", undefined, recorder ? 1 + channels.length : 1);
         if (limit) return fail(set, 403, limit);
+        // D124: a camera's stream (a recorder: one per channel); attaching an existing entry adds none
+        const streamsOver = existing ? null : await checkLimit(c.orgId, "streams", undefined, recorder ? channels.length : 1);
+        if (streamsOver) return fail(set, 403, streamsOver);
       }
       const visibility = b.visibility ?? (teamId && c.team?.id === teamId ? "team" : "org");
       if (visibility === "team" && !teamId) return fail(set, 400, "a camera restricted to a team needs a team");

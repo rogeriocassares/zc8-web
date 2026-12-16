@@ -8,6 +8,7 @@
 //                 item (trigger inventory.zc8_equipment_item) and starts its placement history (asset_placements).
 // Devices are installed on any of them (D86); a device's location follows device -> asset -> place (locate.ts).
 import { and, eq, sql } from "drizzle-orm";
+import { checkLimit } from "../billing/limits";
 import { db } from "../db/client";
 import { assets, MAPPED_PLACE_KINDS, PLACE_KINDS, type GeoPolygon, type PlaceKind } from "../db/schema";
 import { slugify } from "../lib/slug";
@@ -93,6 +94,8 @@ export async function registerPlace(tx: Tx, i: PlaceInput) {
   const parent = await parentOf(tx, i.orgId, i.parentId);
   const problem = placeParentProblem(i.kind, parent);
   if (problem) throw new PlaceError(problem);
+  const over = await checkLimit(i.orgId, "places", tx as never); // D124
+  if (over) throw new PlaceError(over);
   const boundary = normalizeBoundary(i.kind, i.boundary);
   const [row] = await tx
     .insert(assets)
@@ -160,6 +163,8 @@ export async function registerEquipment(tx: Tx, i: EquipmentInput) {
   if (type && (PLACE_KINDS as readonly string[]).includes(type)) throw new PlaceError(`"${type}" is a place: places are created in Places`);
   const parent = await parentOf(tx, i.orgId, i.parentId);
   if (parent && parent.category === null) throw new PlaceError("where it stands isn't classified yet (place, point or equipment)");
+  const over = await checkLimit(i.orgId, "items", tx as never); // D124: every equipment gets an inventory item
+  if (over) throw new PlaceError(over);
   // who and why for the item and the placement history (triggers read them for this transaction)
   if (i.createdBy) await tx.execute(sqlSet("zc8.place_by", i.createdBy));
   await tx.execute(sqlSet("zc8.place_note", i.note ?? `registered via ${i.via}`));

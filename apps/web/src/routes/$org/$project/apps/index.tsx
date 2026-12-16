@@ -8,6 +8,7 @@ import { publicTeamPageQuery } from "@/lib/public-content";
 import { AppGrid, PageHeader } from "@/components/home/AppGrid";
 import { Notice } from "@/components/home/Tiles";
 import { t } from "@/i18n";
+import { TeamPeople } from "@/components/TeamPeople";
 
 // /{org}/{team}/apps -- the apps this team uses (each opens as the team's view of the org's app, D43). Like the team home it's public which apps a team
 // uses (projects.team_apps); only the ones the signed-in viewer may open are links.
@@ -44,6 +45,7 @@ function TeamApps() {
         title={t("home.apps")}
       />
       {apps.length ? <AppGrid sections={[{ title: data.team.name, apps }]} /> : <Notice>{t("home.noTeamApps")}</Notice>}
+      {me && <TeamPeople org={org} team={project} />}
       {!me && apps.length > 0 && (
         <Link to="/login" search={{ redirect: `/${org}/${project}/apps` }} className="text-sm font-medium text-primary hover:underline">
           {t("home.signInForApps")}

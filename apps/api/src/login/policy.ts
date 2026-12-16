@@ -13,6 +13,7 @@ import { getOrgLimits } from "../billing/limits";
 import { ownerDb as db } from "../db/client";
 import { account, member, ssoProvider } from "../db/auth/schema";
 import { orgJson, saveOrgSetting } from "../settings/store";
+import { mayAutoJoin } from "./org-access";
 
 export type LoginPolicy = { password: boolean; requireSso: boolean; autoJoin: boolean };
 export const DEFAULT_POLICY: LoginPolicy = { password: true, requireSso: false, autoJoin: false };
@@ -97,6 +98,7 @@ export async function autoJoin(user: { id: string; email: string }, provider: { 
   if (!domains.some((d) => emailDomain === d || emailDomain.endsWith(`.${d}`))) return;
   const [already] = await db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, orgId), eq(member.userId, user.id)));
   if (already) return;
+  if (!(await mayAutoJoin(orgId, { userId: user.id, email: user.email }))) return; // D124 step 6: blocked, or not on the org's join list
   const { maxMembers } = await getOrgLimits(orgId);
   if (maxMembers >= 0) {
     const [{ n }] = await db.select({ n: count() }).from(member).where(eq(member.organizationId, orgId));

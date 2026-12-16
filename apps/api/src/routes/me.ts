@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { auth } from "../lib/auth";
 import { getMeContext } from "../access/apps";
+import { adminAccess } from "../access/platform-admin";
 
 // What the signed-in user can see: their orgs (with role), the org-scoped apps they may open,
 // and their teams (all of the org's teams for an owner/admin) with each team's apps. Drives
@@ -13,7 +14,7 @@ export const meRoutes = new Elysia().get(
       set.status = 401;
       return { error: "not signed in" };
     }
-    const ctx = await getMeContext(session.user.id);
+    const ctx = await getMeContext(session.user.id, adminAccess(session as never));
     if (!ctx) {
       set.status = 401;
       return { error: "unknown user" };

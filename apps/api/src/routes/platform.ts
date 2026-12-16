@@ -25,23 +25,33 @@ import { deviceModelSensors, deviceModels, deviceVendors, devices, sensorTypes }
 import { plans, subscription } from "../db/billing/schema";
 import { CHARGED_METRICS } from "../billing/usage";
 import { slugify } from "../lib/slug";
-import { setOrgPlan as setPlan } from "../billing/limits";
+import { setOrgPlan as setPlan, syncPlanApps } from "../billing/limits";
 import { DATA_CLASS_CODES } from "@zc8/types";
-import { RESERVED_ORG_SLUGS } from "@zc8/types";
+import { APP_SLUGS, RESERVED_ORG_SLUGS } from "@zc8/types";
 import { oneOf } from "../lib/one-of";
+import { adminRefusal } from "../access/platform-admin";
+import { giveOwner } from "../access/org-owner";
+import { DOMAIN_PLANS, hasDomain } from "../login/email-domains";
+import { orgEmailDomains } from "../db/access/schema";
 
-export async function requirePlatformAdmin(request: Request, set: { status?: number | string }) {
+// D122: a platform admin with a second factor proved in the last 12 h (fresh: in the last 15 min -- for the most
+// dangerous actions). Not an admin: 404; an admin who must set up or confirm 2FA: 403 with a code the web acts on.
+export async function requirePlatformAdmin(request: Request, set: { status?: number | string }, opts: { fresh?: boolean } = {}) {
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) {
     set.status = 401;
     return { error: "sign in required" } as const;
   }
-  if ((session.user as { role?: string }).role !== "admin") {
-    set.status = 404;
-    return { error: "not found" } as const;
+  const refused = adminRefusal(session as never, opts.fresh);
+  if (refused) {
+    set.status = refused.status;
+    return refused.body as { error: string; code?: string };
   }
   return { session } as const;
 }
+
+// D124: the numeric limits the plan editor sets (-1 = no limit)
+const PLAN_LIMIT_FIELDS = ["maxTeams", "maxMembers", "maxDevices", "maxDeviceGroups", "maxPlayers", "maxDomains", "maxPlaces", "maxItems", "maxDashboards", "maxAlertRules", "maxStreams", "maxCustomers", "maxPerOwner"] as const;
 
 // D91: a plan's monthly allowances and prices per charged metric (src/billing/usage.ts). Allowances in the metric's
 // unit (bytes, minutes; a missing metric = unlimited); prices in BRL cents per GB (byte metrics) or per minute.
@@ -60,6 +70,21 @@ export const platformRoutes = new Elysia()
           return { error: `unknown metric ${m} (${CHARGED_METRICS.join(", ")})` };
         }
       const patch: Partial<typeof plans.$inferInsert> = { updatedAt: new Date() };
+      // D124: the plan editor -- limits (-1 = none), apps (null = every app), price and how it is sold
+      for (const [k, v] of Object.entries(body.limits ?? {})) (patch as Record<string, unknown>)[k] = v;
+      if (body.includedApps !== undefined) {
+        const bad = (body.includedApps ?? []).filter((a) => !(APP_SLUGS as readonly string[]).includes(a));
+        if (bad.length) {
+          set.status = 400;
+          return { error: `unknown apps: ${bad.join(", ")}` };
+        }
+        patch.includedApps = body.includedApps;
+      }
+      if (body.name !== undefined) patch.name = body.name.trim();
+      if (body.priceMonthlyCents !== undefined) patch.priceMonthlyCents = body.priceMonthlyCents;
+      if (body.selfService !== undefined) patch.selfService = body.selfService;
+      if (body.stripePriceId !== undefined) patch.stripePriceId = body.stripePriceId?.trim() || null;
+      if (body.stripeAnnualPriceId !== undefined) patch.stripeAnnualPriceId = body.stripeAnnualPriceId?.trim() || null;
       if (body.usageAllowance !== undefined) patch.usageAllowance = body.usageAllowance && Object.keys(body.usageAllowance).length ? body.usageAllowance : null;
       if (body.usagePrices !== undefined) patch.usagePrices = body.usagePrices && Object.keys(body.usagePrices).length ? body.usagePrices : null;
       const [row] = await db.update(plans).set(patch).where(eq(plans.code, params.code)).returning();
@@ -67,15 +92,34 @@ export const platformRoutes = new Elysia()
         set.status = 404;
         return { error: "no such plan" };
       }
+      // the apps changed: every org on this plan follows (installs what's new, removes what's gone)
+      if (body.includedApps !== undefined) {
+        const subs = await db.selectDistinctOn([subscription.referenceId], { org: subscription.referenceId, plan: subscription.plan }).from(subscription).orderBy(subscription.referenceId, desc(subscription.createdAt));
+        for (const s of subs) if (s.plan === row.code) await syncPlanApps(s.org);
+      }
       return { plan: row };
     },
-    { params: t.Object({ code: t.String() }), body: t.Object({ usageAllowance: usageMap, usagePrices: usageMap }) },
+    {
+      params: t.Object({ code: t.String() }),
+      body: t.Object({
+        usageAllowance: usageMap,
+        usagePrices: usageMap,
+        limits: t.Optional(t.Partial(t.Object(Object.fromEntries(PLAN_LIMIT_FIELDS.map((k) => [k, t.Integer({ minimum: -1 })])) as Record<(typeof PLAN_LIMIT_FIELDS)[number], ReturnType<typeof t.Integer>>))),
+        includedApps: t.Optional(t.Union([t.Array(t.String(), { maxItems: 100 }), t.Null()])),
+        name: t.Optional(t.String({ minLength: 1, maxLength: 60 })),
+        priceMonthlyCents: t.Optional(t.Union([t.Integer({ minimum: 0 }), t.Null()])),
+        selfService: t.Optional(t.Boolean()),
+        stripePriceId: t.Optional(t.Union([t.String({ maxLength: 120 }), t.Null()])),
+        stripeAnnualPriceId: t.Optional(t.Union([t.String({ maxLength: 120 }), t.Null()])),
+      }),
+    },
   )
   .get(
     "/api/platform/orgs",
     async ({ request, set }) => {
       const ctx = await requirePlatformAdmin(request, set);
       if ("error" in ctx) return ctx;
+      const domainRows = await db.select({ id: orgEmailDomains.id, org: orgEmailDomains.organizationId, domain: orgEmailDomains.domain, verifiedAt: orgEmailDomains.verifiedAt }).from(orgEmailDomains);
       const [orgs, memberCounts, teamCounts, deviceCounts, subs, planRows] = await Promise.all([
         db.select().from(organization).orderBy(organization.createdAt),
         db.select({ orgId: member.organizationId, n: count() }).from(member).groupBy(member.organizationId),
@@ -97,6 +141,8 @@ export const platformRoutes = new Elysia()
             plan: sub?.plan ?? null,
             status: sub?.status ?? null,
             members: n(memberCounts, o.id),
+            // D124: its email domains
+            emailDomains: domainRows.filter((d) => d.org === o.id).map((d) => ({ id: d.id, domain: d.domain, verified: !!d.verifiedAt })),
             teams: n(teamCounts, o.id),
             devices: n(deviceCounts, o.id),
           };
@@ -131,14 +177,12 @@ export const platformRoutes = new Elysia()
       });
       if (!created) throw new Error("createOrganization returned nothing");
       await setPlan(created.id, body.plan);
-      if (body.ownerEmail) {
-        await auth.api.createInvitation({
-          body: { email: body.ownerEmail, role: "owner", organizationId: created.id },
-          headers: request.headers,
-        });
-      }
+      // D122: the platform admin who made it isn't a member (Better Auth adds the creator as owner): the owner is the
+      // person named here -- added now if their account exists and is confirmed, else invited. None named: "Set owner" later.
+      await db.delete(member).where(and(eq(member.organizationId, created.id), eq(member.userId, ctx.session.user.id)));
+      const owner = body.ownerEmail ? await giveOwner(created.id, body.ownerEmail, { id: ctx.session.user.id, email: ctx.session.user.email }) : null;
       set.status = 201;
-      return { id: created.id, slug };
+      return { id: created.id, slug, owner };
     },
     {
       body: t.Object({
@@ -159,6 +203,11 @@ export const platformRoutes = new Elysia()
       if (!plan) {
         set.status = 400;
         return { error: `unknown plan "${body.plan}"` };
+      }
+      // D124: Education and Enterprise are organizations -- they always have an email domain
+      if (DOMAIN_PLANS.has(body.plan) && !(await hasDomain(params.id))) {
+        set.status = 409;
+        return { error: `${plan.name} needs the organization's email domain first (Organizations › Domain)` };
       }
       await setPlan(params.id, body.plan);
       return { ok: true };

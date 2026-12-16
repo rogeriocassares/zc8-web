@@ -49,6 +49,13 @@ export const plans = billing.table("plans", {
   // D118: organization SSO + domain verification (Education, Enterprise); orgs of this plan one person may own (-1 = no cap).
   sso: boolean("sso").notNull().default(false),
   maxPerOwner: integer("max_per_owner").notNull().default(-1),
+  // D124: everything else that grows without end (-1 = no limit); customers: Enterprise only (0 = none)
+  maxPlaces: integer("max_places").notNull().default(-1),
+  maxItems: integer("max_items").notNull().default(-1),
+  maxDashboards: integer("max_dashboards").notNull().default(-1),
+  maxAlertRules: integer("max_alert_rules").notNull().default(-1),
+  maxStreams: integer("max_streams").notNull().default(-1),
+  maxCustomers: integer("max_customers").notNull().default(0),
   // Display price (BRL cents per month); what a provider actually charges is its own price object.
   priceMonthlyCents: integer("price_monthly_cents"),
   // Stripe Price ids (dashboard); a plan without one can't be bought through Stripe.

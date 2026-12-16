@@ -124,6 +124,10 @@ export const orgRequests = projectsSchema.table("org_requests", {
   slug: text("slug").notNull(),
   segment: text("segment", { enum: ORG_SEGMENTS }).notNull(),
   message: text("message"),
+  // D123: the plan asked for (null = the approver decides; Free by default)
+  plan: text("plan"),
+  // D124: the email domain an Education / Enterprise request claims (the requester's own)
+  domain: text("domain"),
   status: text("status", { enum: ORG_REQUEST_STATUSES }).notNull().default("pending"),
   decidedBy: uuid("decided_by").references(() => user.id, { onDelete: "set null" }),
   decidedAt: timestamp("decided_at", { withTimezone: true }),

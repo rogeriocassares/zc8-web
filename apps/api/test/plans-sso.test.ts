@@ -19,8 +19,9 @@ describe.skipIf(!url)("plans and SSO", () => {
 
   test("a Free org can't add a provider or require SSO; the owner cap counts", async () => {
     const pg = new SQL(url!, { max: 1 });
-    const [owner] = await pg`select m.user_id from auth.member m where m.role = 'owner' limit 1`;
-    if (!owner) return void (await pg.close());
+    // a throwaway owner (real accounts own a personal Free workspace too, D118)
+    const owner = { user_id: Bun.randomUUIDv7() };
+    await pg`insert into auth.user (id, name, email, email_verified, created_at, updated_at) values (${owner.user_id}, 'T', ${`zz-d118-${owner.user_id.slice(-6)}@example.com`}, true, now(), now())`;
     const id = Bun.randomUUIDv7();
     const slug = `zz-d118-${id.slice(-6)}`;
     await pg`insert into auth.organization (id, name, slug, created_at) values (${id}, 'test D118', ${slug}, now())`;
@@ -44,6 +45,7 @@ describe.skipIf(!url)("plans and SSO", () => {
     } finally {
       await pg`delete from auth.member where organization_id = ${id}`;
       await pg`delete from auth.organization where id = ${id}`;
+      await pg`delete from auth.user where id = ${owner.user_id}`;
       await pg.close();
     }
   });

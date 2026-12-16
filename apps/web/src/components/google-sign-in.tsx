@@ -8,7 +8,9 @@ import { t } from "@/i18n";
 // D115: the platform's "Continue with Google" -- any Google account signs in, or creates its zc8 account on the first
 // time (it grants nothing: /start lists the person's orgs or requests one). Shown only when the platform's Google client
 // is set (/admin › Settings › auth.googleClient*). Back on /login?done=1, which opens the person's org (or /start).
-export function GoogleSignIn({ redirect, onError }: { redirect?: string; onError?: (message: string) => void }) {
+// D123: only /signup creates an account (signupPlan given: requestSignUp, the plan in the OAuth state, new accounts land
+// on /start); on /login an unknown Google account comes back with error=signup_disabled.
+export function GoogleSignIn({ redirect, onError, signupPlan }: { redirect?: string; onError?: (message: string) => void; signupPlan?: string }) {
   const { data } = useQuery(loginOptionsQuery);
   const [pending, setPending] = useState(false);
   if (!data?.google) return null;
@@ -17,7 +19,15 @@ export function GoogleSignIn({ redirect, onError }: { redirect?: string; onError
     const back = new URL("/login", window.location.origin);
     back.searchParams.set("done", "1");
     if (redirect) back.searchParams.set("redirect", redirect);
-    const { error } = await authClient.signIn.social({ provider: "google", callbackURL: back.toString(), errorCallbackURL: new URL("/login", window.location.origin).toString() });
+    const signUp = signupPlan
+      ? {
+          requestSignUp: true,
+          additionalData: { plan: signupPlan },
+          newUserCallbackURL: new URL("/start", window.location.origin).toString(),
+          errorCallbackURL: new URL(`/signup?plan=${encodeURIComponent(signupPlan)}`, window.location.origin).toString(),
+        }
+      : { errorCallbackURL: new URL("/login", window.location.origin).toString() };
+    const { error } = await authClient.signIn.social({ provider: "google", callbackURL: back.toString(), ...signUp });
     if (error) {
       setPending(false);
       onError?.(error.message ?? t("auth.signInFailed"));

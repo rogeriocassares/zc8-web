@@ -11,6 +11,7 @@
 //   GET    /api/me/notifications                     latest notifications + unread count
 //   POST   /api/me/notifications/read                { ids? } -- none = mark all read
 import { Elysia, t } from "elysia";
+import { checkLimit } from "../billing/limits";
 import { appView, isDeniedView, type DeviceScope } from "../access/app-view";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db, ownerDb } from "../db/client";
@@ -207,6 +208,11 @@ export const alertRoutes = new Elysia()
       if (problem) {
         set.status = 400;
         return { error: problem };
+      }
+      const over = await checkLimit(ctx.orgId, "alertRules"); // D124
+      if (over) {
+        set.status = 403;
+        return { error: over };
       }
       const [row] = await db
         .insert(alertRules)

@@ -25,6 +25,12 @@ import { adminKioskRoutes } from "./routes/admin-kiosk";
 import { kioskRoutes } from "./routes/kiosk";
 import { shareRoutes } from "./routes/shares";
 import { platformRoutes } from "./routes/platform";
+import { platformAdminRoutes } from "./routes/platform-admins";
+import { onboardingRoutes } from "./routes/onboarding";
+import { emailDomainRoutes } from "./routes/email-domains";
+import { teamPeopleRoutes } from "./routes/team-people";
+import { customerRoutes } from "./routes/customers";
+import { orgAccessRoutes } from "./routes/org-access";
 import { platformHealthRoutes } from "./routes/platform-health";
 import { orgRequestRoutes } from "./routes/org-requests";
 import { domainRoutes } from "./routes/domains";
@@ -222,6 +228,12 @@ const app = new Elysia()
   .use(kioskRoutes)
   .use(shareRoutes)
   .use(platformRoutes)
+  .use(platformAdminRoutes)
+  .use(onboardingRoutes)
+  .use(emailDomainRoutes)
+  .use(teamPeopleRoutes)
+  .use(customerRoutes)
+  .use(orgAccessRoutes)
   .use(platformHealthRoutes)
   .use(orgRequestRoutes)
   .use(domainRoutes)

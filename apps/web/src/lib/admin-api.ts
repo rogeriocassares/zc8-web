@@ -21,9 +21,12 @@ export type OrgAdmin = {
     maxPlayers: number;
     sites?: boolean; // D84: the org manages its own sites (Enterprise)
     includedApps: string[] | null;
+    maxCustomers?: number; // D124: Enterprise has customers (0 = none)
   };
   usage: { teams: number; members: number; devices: number; deviceGroups: number; players: number };
-  apps: { slug: AppSlug; scope: "org" | "team"; inPlan: boolean; installed: boolean; audience?: "teams" | "org" }[];
+  // D124: every counted limit with its use (-1 = no limit)
+  limits?: Record<"devices" | "deviceGroups" | "players" | "domains" | "places" | "items" | "dashboards" | "alertRules" | "streams", { max: number; used: number }>;
+  apps: { slug: AppSlug; scope: "org" | "team"; inPlan: boolean; installed: boolean; audience?: "teams" | "org"; customers?: boolean; canOpenToCustomers?: boolean }[];
   teams: {
     id: string;
     slug: string;
@@ -46,6 +49,7 @@ export type PlatformOrgs = {
     createdAt: string;
     plan: string | null;
     status: string | null;
+    emailDomains?: { id: string; domain: string; verified: boolean }[]; // D124
     members: number;
     teams: number;
     devices: number;

@@ -32,7 +32,7 @@ export const publicOrgPageQuery = (org: string) =>
   queryOptions({
     queryKey: ["public-org-page", org],
     queryFn: async (): Promise<{
-      org: { slug: string; name: string };
+      org: { slug: string; name: string; kind?: "workspace" | "organization" };
       brand: Brand;
       page: PublicPage;
       teams: { slug: string; name: string; modules: string[] }[];

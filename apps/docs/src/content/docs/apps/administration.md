@@ -24,8 +24,8 @@ Platform admins also see the platform's services (from Prometheus). Each line li
 
 | Tab | What it does |
 | --- | --- |
-| **Members** | Members and invitations. An invitation needs a verified e-mail. |
-| **Teams** | Teams, their members (lead or member) and their **grants** on apps (role + scope). |
+| **Members** | Members and invitations. An invitation needs a verified e-mail. **Who may be here:** who joins automatically (anyone of the verified email domains, or only listed addresses) and who is **blocked**. A blocked person can't be invited, join by domain or SSO, come in through group mappings or be a customer, and blocking ends a current membership at once. Owners can't be blocked. |
+| **Teams** | Teams, their members (lead or member) and their **grants** on apps (role + scope). A team's **leads** also manage its people on the team's page (`/{org}/{team}/apps` › People): they add members of the organization and remove members. Making someone a lead stays here. |
 | **Apps** | Installed apps (from the plan) and app settings, such as "open to the whole organization". |
 | **Integrations** | External systems zc8 talks to (below). |
 | **Agents** | Our software on the organization's hosts: TV agents, kiosk players, lab PCs (below). |
@@ -34,6 +34,7 @@ Platform admins also see the platform's services (from Prometheus). Each line li
 | **Developers** | Build on the organization's data (D90): **publishable keys** for browser apps (read-only, chosen devices and origins), **secret keys** for servers (scopes read, stream, commands, lake, video), the app template download (or `pnpm create zc8-app`) and copy-paste examples (curl, Python + DuckDB, OpenCV on RTSP, the SDK). |
 | **Public site** | The text and links of the organization's and teams' home pages. |
 | **Sign-in & keys** | Password on/off, SSO (OIDC/SAML), auto-join by e-mail domain. |
+| **Customers** | Enterprise: people who use only the apps opened to customers (on the Apps tab, "Open to customers"; EV charging first) with only their own data. They never see the organization's devices, places, people or live data, aren't in teams, and don't take member seats (the plan has its own customer limit). An address of the organization's own email domain can't be a customer; claiming a domain later ends its customers. |
 | **Plan** | Plan, usage and limits; **pay as you go** (D91): this month's data scanned, downloads and video minutes against the plan, and how much the organization allows spending beyond it (alerts at 80 % and 100 %). |
 
 ### Integrations
@@ -80,14 +81,43 @@ keeps its own key. Per site:
 
 A **peer platform** is another zc8 that shares data into this organization (public data, named devices, or all).
 
+## Accounts and plans
+
+**Workspace or organization.** A Free or Pro tenant is a **workspace**: your home, or a company with its teams. An Education or Enterprise tenant is an **organization**: an institution with its own email domain and sign-in. Both work the same way; inside a workspace the screens say "workspace".
+
+Anyone creates an account at `/signup` and picks a plan there. The account and the plan travel together, by e-mail or with **Continue with Google**:
+- **Free:** the person's own workspace is ready as soon as the e-mail is confirmed. Each person can have one.
+- **Pro** (when the platform sells it by card): after confirming, `/start` asks for the organization's name. The organization is created on Free and its **Plan** tab opens to pay. Until payment it works as Free.
+- **Education, Enterprise**, and Pro when it isn't sold by card: `/start` shows the organization request with that plan, and a platform admin approves it.
+
+People who join an existing organization (an invitation, or their institution's sign-in) get no workspace of their own. `/start` offers **Create my workspace** if they want one.
+
+**An organization's email domain.** Education and Enterprise organizations always have one: the address of the person who asked for them (`someone@example.edu` → `example.edu`), set when a platform admin approves the request, or added in /admin › Organizations. Public mail providers (gmail.com, outlook.com…) can never be one. A domain, and every domain under it, belongs to one organization only.
+- From approval, nobody else with an address of the domain can create a workspace or an organization. `/signup` and `/start` say whose domain it is, and the account waits for an invitation. The one exception: each person may ask for their own **personal Free workspace** on `/start` (to try their own devices), unless the organization turns that off in its Email domain section.
+- Once the domain is verified in DNS, its people **join the organization automatically** when they sign in with a confirmed address. The organization's admins publish the TXT record shown in **Administration › Sign-in & keys › Email domain** and click Verify. People join as *member with no team* (or *viewer*, as the organization chooses), and its admins give them teams and apps. Someone an admin removes isn't added back.
+
+Google creates an account only from `/signup`. On the sign-in page, a Google address with no account is sent to `/signup`.
+
 ## Platform console
 
 `/admin`, for platform admins:
-- **Organizations:** every tenant, creating one and inviting its owner, changing plans;
+- **Organizations:** every tenant, creating one, changing plans. Its owner is the person you name: added at once if they have an account with a confirmed e-mail, otherwise invited. The platform admin who creates it doesn't become a member. **Set owner** gives an owner to an org that has none;
 - **Requests:** requests for new organizations (from `/start`);
+- **Plans:** what each plan allows and includes: every limit (teams, members, devices, places, inventory items, dashboards, alert rules, kiosk players, camera streams, domains, customers, how many per person; -1 = no limit), its apps, its monthly price and whether it is sold by card. Changing a plan's apps installs or removes them on every workspace or organization on it;
+- **Platform admins:** who runs the installation. Adding or removing one asks for a fresh code, the platform always keeps one, and nobody removes themselves. The person needs an account with a confirmed e-mail first, then sets up two-factor before their powers work;
 - **Settings:** every platform setting, such as e-mail, NATS, video and releases (D61). The environment keeps only the database URL and the secrets key.
 - **Catalog:** device vendors, models and their sensors;
 - **TV agents:** the shared ones, used by organizations with none of their own;
 - **InfluxDB 3:** the shared InfluxDB servers, their databases, and which organization each database is assigned to;
 - **Sites:** every managed site and peer platform, canary sites, and the signed **releases**;
 - **Platform health:** Prometheus checks.
+
+### Two-factor authentication
+
+Anyone can turn on two-factor authentication with the shield next to their e-mail in the header. It uses an authenticator app and gives you backup codes. After that, signing in with a password asks for a code.
+
+A platform admin **must** have it on. An admin account without it, or whose last code is more than 12 hours old, works as an ordinary account: `/admin` asks to set it up or for a code first.
+- Changing platform settings and adding enterprise administrators need a code from the last 15 minutes. If yours is older, the page asks for one and then goes on.
+- A trusted device skips the code at sign-in, but never for platform admin. Impersonating another user is off.
+- Every platform admin gets an e-mail when an admin confirms from a new device, turns two-factor off, or a person becomes a platform admin.
+- If you lose both the app and the backup codes, run `bun scripts/admin-2fa-reset.ts <email>` in `apps/api` on the server. It turns two-factor off for that account and ends its sessions, and the next sign-in sets it up again.

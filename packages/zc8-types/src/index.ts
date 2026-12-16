@@ -60,3 +60,4 @@ export * from "./centers";
 export * from "./costs";
 export * from "./devices";
 export * from "./influx";
+export * from "./org-word";

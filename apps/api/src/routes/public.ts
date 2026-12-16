@@ -5,6 +5,8 @@ import { organization, team } from "../db/auth/schema";
 import { teamApps, projects } from "../db/projects/schema";
 import { publicPages } from "../db/content/schema";
 import { brandOf } from "./site";
+import { getOrgLimits } from "../billing/limits";
+import { orgKindOf } from "@zc8/types";
 import { auth } from "../lib/auth";
 
 // Teams are shown to signed-in people only: a visitor sees the org's public page, its public displays and
@@ -61,7 +63,8 @@ export const publicRoutes = new Elysia()
         .where(eq(projects.organizationId, org.id));
       const modules = await modulesByProject(teams.map((t) => t.id));
       return {
-        org: { slug: org.slug, name: org.name },
+        // D124: what it is called -- a workspace (Free / Pro) or an organization (Education / Enterprise)
+        org: { slug: org.slug, name: org.name, kind: orgKindOf((await getOrgLimits(org.id)).code) },
         brand: await brandOf(org.id, org.slug),
         page: page ?? null,
         teams: teams.map(({ id, ...t }) => ({ ...t, modules: modules.get(id) ?? [] })),
@@ -103,7 +106,8 @@ export const publicRoutes = new Elysia()
         .limit(1);
       const modules = (await modulesByProject([proj.id])).get(proj.id) ?? [];
       return {
-        org: { slug: org.slug, name: org.name },
+        // D124: what it is called -- a workspace (Free / Pro) or an organization (Education / Enterprise)
+        org: { slug: org.slug, name: org.name, kind: orgKindOf((await getOrgLimits(org.id)).code) },
         brand: await brandOf(org.id, org.slug),
         team: { slug: params.team, name: proj.name, modules },
         page: page ?? null,

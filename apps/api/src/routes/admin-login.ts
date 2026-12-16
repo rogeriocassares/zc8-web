@@ -18,7 +18,7 @@
 //     PUT    /api/platform/settings                           { values: { key: string | null } }
 import { Elysia, t } from "elysia";
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { getOrgLimits } from "../billing/limits";
 import { signupMode } from "../login/signup";
@@ -33,6 +33,7 @@ import { invalidateContext } from "../access/guard";
 import { verifyDomainTxt } from "../domains/verify";
 import { invalidateLoginPolicy, orgLogin, saveLoginPolicy, type LoginPolicy } from "../login/policy";
 import { invalidateSsoOrigins } from "../login/origins";
+import { isPlatformAdmin } from "../access/platform-admin";
 import { ORG_SETTINGS, orgDef, PLATFORM_SETTINGS, platformDef } from "../settings/catalog";
 import { orgSetting, orgSettingIsOwn, saveOrgSetting, savePlatformSetting, setting, settingSource } from "../settings/store";
 
@@ -196,8 +197,8 @@ export const adminLoginRoutes = new Elysia()
         return { error: "sign in required" };
       }
       const [org] = await db.select({ id: organization.id }).from(organization).where(eq(organization.slug, params.org.toLowerCase()));
-      const isAdmin = (session.user as { role?: string }).role === "admin";
-      const [m] = org ? await db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, org.id), eq(member.userId, session.user.id))) : [];
+      const isAdmin = isPlatformAdmin(session as never);
+      const [m] = org ? await db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, org.id), eq(member.userId, session.user.id), ne(member.role, "customer"))) : [];
       if (!org || (!m && !isAdmin)) {
         set.status = 404;
         return { error: "not found" };
@@ -429,7 +430,7 @@ export const adminLoginRoutes = new Elysia()
   .put(
     "/api/platform/settings",
     async ({ request, body, set }) => {
-      const ctx = await requirePlatformAdmin(request, set);
+      const ctx = await requirePlatformAdmin(request, set, { fresh: true }); // D122: secrets and sign-in live here
       if ("error" in ctx) return ctx;
       for (const [key, value] of Object.entries(body.values)) {
         const d = platformDef(key);

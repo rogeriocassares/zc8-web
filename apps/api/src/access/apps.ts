@@ -14,21 +14,30 @@
 // apps/web never re-derives this; it renders getMeContext's output and guards routes with it.
 import { linkedOrgs } from "../links/links";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { APP_CATALOG, isAppSlug, maxRole, parseGrantScope, type AppRole, type AppSlug, type EffectiveRole, type MeContext } from "@zc8/types";
+import { APP_CATALOG, CUSTOMER_APPS, orgKindOf, type OrgKind, isAppSlug, maxRole, parseGrantScope, type AppRole, type AppSlug, type EffectiveRole, type MeContext } from "@zc8/types";
 import { ownerDb as db } from "../db/client";
 import { member, organization, team, teamMember, user } from "../db/auth/schema";
 import { orgApps, teamApps, projects } from "../db/projects/schema";
 import { rigs } from "../db/weblab/schema";
 import { ssoBlockedOrgs } from "../login/policy";
+import { getOrgLimits } from "../billing/limits";
+import type { AdminAccess } from "./platform-admin";
 
 const ADMIN_ROLES = new Set(["owner", "admin"]);
 
-export async function getMeContext(userId: string): Promise<MeContext | null> {
-  const [u] = await db
+// D122: `adminAccess` = the session's standing as platform admin (src/access/platform-admin.ts): only "ok" makes
+// platformRole "admin"; "enroll"/"verify" tell the web to ask for 2FA set-up or a code.
+export async function getMeContext(userId: string, adminAccess: AdminAccess | null = null): Promise<MeContext | null> {
+  const [row] = await db
     .select({ id: user.id, name: user.name, email: user.email, platformRole: user.role })
     .from(user)
     .where(eq(user.id, userId));
-  if (!u) return null;
+  if (!row) return null;
+  const u = {
+    ...row,
+    platformRole: row.platformRole === "admin" && adminAccess !== "ok" ? "user" : row.platformRole,
+    ...(row.platformRole === "admin" && adminAccess && adminAccess !== "ok" ? { adminPending: adminAccess } : {}),
+  };
 
   let memberships = await db
     .select({ orgId: organization.id, slug: organization.slug, name: organization.name, role: member.role })
@@ -37,7 +46,7 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
     .where(eq(member.userId, userId));
   // An org that requires its own SSO (D61, src/login/policy.ts) doesn't count until this user has
   // signed in through one of its providers; GET /api/me/login-required tells the web which.
-  const blocked = await ssoBlockedOrgs(userId, memberships, u.platformRole === "admin");
+  const blocked = await ssoBlockedOrgs(userId, memberships, adminAccess === "ok");
   if (blocked.size) memberships = memberships.filter((m) => !blocked.has(m.orgId));
   // D119: orgs shared with this person through organization links (src/links/links.ts)
   const linked = await linkedOrgs(userId, memberships.map((m) => m.orgId));
@@ -63,13 +72,21 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
   const modulesOf = (teamId: string) =>
     moduleRows.filter((m) => m.teamId === teamId && isAppSlug(m.appSlug)).map((m) => m.appSlug as AppSlug);
 
+  // D124: customers see only the apps opened to customers, and only while the org's plan has customers (Enterprise)
+  const customerOrgs = new Set<string>();
+  const kinds = new Map<string, OrgKind>();
+  for (const m of memberships) {
+    const limits = await getOrgLimits(m.orgId);
+    kinds.set(m.orgId, orgKindOf(limits.code));
+    if (m.role === "customer" && limits.maxCustomers !== 0) customerOrgs.add(m.orgId);
+  }
   return {
     user: u,
     orgs: [...memberships.map((m) => {
       const isAdmin = ADMIN_ROLES.has(m.role);
       const installed = new Set(installedRows.filter((r) => r.organizationId === m.orgId).map((r) => r.appSlug));
       const orgTeams = teamRows.filter((t) => t.orgId === m.orgId);
-      const visibleTeams = orgTeams.filter((t) => isAdmin || myTeams.has(t.id));
+      const visibleTeams = m.role === "customer" ? [] : orgTeams.filter((t) => isAdmin || myTeams.has(t.id));
 
       const orgScoped = (Object.keys(APP_CATALOG) as AppSlug[]).filter(
         (a) => APP_CATALOG[a].scope === "org" && installed.has(a),
@@ -81,7 +98,15 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
       if (openWeblab.has(m.orgId)) openToOrg.add("weblab");
 
       // D118: "viewer" (read-only) opens every installed app; "billing" (plan and invoices) none
-      const apps = m.role === "billing" ? [] : orgScoped.filter((a) => isAdmin || m.role === "viewer" || usedByMyTeams.has(a) || openToOrg.has(a));
+      const openToCustomers = new Set(installedRows.filter((r) => r.organizationId === m.orgId && (r.config as { customers?: boolean } | null)?.customers === true).map((r) => r.appSlug));
+      const apps =
+        m.role === "billing"
+          ? []
+          : m.role === "customer"
+            ? customerOrgs.has(m.orgId)
+              ? orgScoped.filter((a) => CUSTOMER_APPS.includes(a) && openToCustomers.has(a))
+              : []
+            : orgScoped.filter((a) => isAdmin || m.role === "viewer" || usedByMyTeams.has(a) || openToOrg.has(a));
       // Main-view role per app (D43): the best org-wide grant among my teams, else viewer.
       const roles: Partial<Record<AppSlug, EffectiveRole>> = {};
       for (const a of apps) {
@@ -99,6 +124,7 @@ export async function getMeContext(userId: string): Promise<MeContext | null> {
         slug: m.slug,
         name: m.name,
         role: m.role,
+        kind: kinds.get(m.orgId),
         installed: (Object.keys(APP_CATALOG) as AppSlug[]).filter((a) => installed.has(a)),
         apps,
         roles,

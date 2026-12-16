@@ -79,6 +79,7 @@ function LoadFailed({ title, error }: { title: string; error: unknown }) {
 export function LoginTab({ org }: { org: string }) {
   return (
     <div className="flex flex-col gap-4">
+      <EmailDomainsSection org={org} />
       <SignInSection org={org} />
       <OrgKeysSection org={org} />
     </div>
@@ -453,5 +454,80 @@ export function GroupMappings({ org }: { org: string }) {
         <Button size="sm" type="submit" disabled={run.isPending || !target}>{t("signin.groups.add")}</Button>
       </form>
     </div>
+  );
+}
+
+// D124: the organization's email domain (Education / Enterprise; set when a platform admin approved it). Approved: nobody
+// else of the domain creates a workspace or an organization. Verified (DNS): its people join at sign-in, with this role.
+type EmailDomain = { id: string; domain: string; joinRole: "member" | "viewer"; personalWorkspaces: boolean; verified: boolean; lastCheckError: string | null; txt: { name: string; value: string } };
+
+function EmailDomainsSection({ org }: { org: string }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["org-email-domains", org], queryFn: () => adminCall("GET", `/api/orgs/${org}/admin/email-domains`) as Promise<{ domains: EmailDomain[] }> });
+  const [error, setError] = useState<string | null>(null);
+  const run = useMutation({
+    mutationFn: (fn: () => Promise<unknown>) => fn(),
+    onMutate: () => setError(null),
+    onError: (e) => setError((e as Error).message),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["org-email-domains", org] }),
+  });
+  const domains = q.data?.domains ?? [];
+  if (!domains.length) return null; // Free / Pro workspaces have none
+  return (
+    <section className="rounded-xl border bg-card p-4 shadow-xs">
+      <h2 className="font-semibold">{t("emailDomains.title")}</h2>
+      <p className="mb-3 text-sm text-muted-foreground">{t("emailDomains.help")}</p>
+      {error && <p className="mb-2 rounded bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      <ul className="flex flex-col gap-3">
+        {domains.map((d) => (
+          <li key={d.id} className="rounded-lg border p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">
+                {d.domain}{" "}
+                <span className={`ml-1 rounded px-1.5 py-0.5 text-xs ${d.verified ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
+                  {d.verified ? t("emailDomains.verified") : t("emailDomains.approved")}
+                </span>
+              </span>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                {t("emailDomains.joinRole")}
+                <select
+                  className={input}
+                  value={d.joinRole}
+                  disabled={run.isPending}
+                  onChange={(e) => run.mutate(() => adminCall("PATCH", `/api/orgs/${org}/admin/email-domains/${d.id}`, { joinRole: e.target.value }))}
+                >
+                  <option value="member">{t("emailDomains.role.member")}</option>
+                  <option value="viewer">{t("emailDomains.role.viewer")}</option>
+                </select>
+              </label>
+            </div>
+            <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={d.personalWorkspaces}
+                disabled={run.isPending}
+                onChange={() => run.mutate(() => adminCall("PATCH", `/api/orgs/${org}/admin/email-domains/${d.id}`, { personalWorkspaces: !d.personalWorkspaces }))}
+              />
+              {t("emailDomains.personalWorkspaces")}
+            </label>
+            {!d.verified && (
+              <div className="mt-2 space-y-1">
+                <p className="text-xs text-muted-foreground">{t("emailDomains.txtHelp")}</p>
+                <p className="font-mono text-xs">
+                  TXT {d.txt.name} <Copy text={d.txt.name} />
+                </p>
+                <p className="font-mono text-xs">
+                  {d.txt.value} <Copy text={d.txt.value} />
+                </p>
+                {d.lastCheckError && <p className="text-xs text-destructive">{d.lastCheckError}</p>}
+                <Button size="sm" variant="outline" disabled={run.isPending} onClick={() => run.mutate(() => adminCall("POST", `/api/orgs/${org}/admin/email-domains/${d.id}/verify`))}>
+                  {t("emailDomains.verify")}
+                </Button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

@@ -1,5 +1,5 @@
 import { createAuthClient } from "better-auth/react";
-import { organizationClient } from "better-auth/client/plugins";
+import { organizationClient, twoFactorClient } from "better-auth/client/plugins";
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import { createAccessControl } from "better-auth/plugins/access";
 import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
@@ -12,7 +12,7 @@ import { writeHappened } from "@/lib/query-client";
 
 // D118: the same org roles as the server (apps/api/src/lib/auth.ts): Better Auth's three plus "billing" and "viewer".
 const ac = createAccessControl(defaultStatements);
-const roles = { owner: ac.newRole(ownerAc.statements), admin: ac.newRole(adminAc.statements), member: ac.newRole(memberAc.statements), billing: ac.newRole({}), viewer: ac.newRole({}) };
+const roles = { owner: ac.newRole(ownerAc.statements), admin: ac.newRole(adminAc.statements), member: ac.newRole(memberAc.statements), billing: ac.newRole({}), viewer: ac.newRole({}), customer: ac.newRole({}) };
 
 export const authClient = createAuthClient({
   baseURL: API_URL,
@@ -26,7 +26,8 @@ export const authClient = createAuthClient({
   // D120: on the platform's /login during a site's sign-in, every sign-in request carries the signed authorization request,
   // so the platform goes back to the site afterwards. (At a site, "Sign in with <platform>" is signIn.social: Better Auth 1.7
   // serves generic OAuth providers as social providers.)
-  plugins: [organizationClient({ teams: { enabled: true }, ac, roles }), oauthProviderClient()],
+  // D122: two-factor (the sign-in pages handle `twoFactorRedirect` themselves: no redirect here)
+  plugins: [organizationClient({ teams: { enabled: true }, ac, roles }), oauthProviderClient(), twoFactorClient()],
 });
 
 export const { useSession, signIn, signOut } = authClient;

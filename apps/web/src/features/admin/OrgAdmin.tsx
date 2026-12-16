@@ -1,4 +1,6 @@
 import { PartnersTab } from "./PartnersAdmin";
+import { OrgAccess } from "./OrgAccess";
+import { CustomersTab } from "./CustomersTab";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -37,6 +39,7 @@ const TABS = {
   site: t("admin.tabs.site"),
   login: t("admin.tabs.login"),
   partners: t("admin.tabs.partners"),
+  customers: t("customers.title"),
   plan: t("admin.tabs.plan"),
 } as const;
 type Tab = keyof typeof TABS;
@@ -79,7 +82,7 @@ export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string
       </p>
 
       <div className="mb-6 flex flex-wrap gap-1 border-b" role="tablist">
-        {(Object.keys(TABS) as Tab[]).filter((k) => (billingOnly ? k === "plan" : k !== "sites" || data.plan.sites || data.isPlatformAdmin)).map((k) => (
+        {(Object.keys(TABS) as Tab[]).filter((k) => (billingOnly ? k === "plan" : (k !== "sites" || data.plan.sites || data.isPlatformAdmin) && (k !== "customers" || (data.plan.maxCustomers ?? 0) !== 0))).map((k) => (
           <button
             key={k}
             type="button"
@@ -108,6 +111,7 @@ export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string
       {tab === "site" && <SiteTab org={org} />}
       {tab === "login" && <LoginTab org={org} />}
       {tab === "partners" && <PartnersTab org={org} />}
+      {tab === "customers" && <CustomersTab org={org} />}
       {tab === "plan" && <PlanTab data={data} org={org} />}
     </main>
   );
@@ -216,11 +220,26 @@ function MembersTab({ data, act, busy }: TabProps) {
                 >
                   {t("common.remove")}
                 </Button>
+                {/* D124 step 6: keep them out -- every way back in refuses them */}
+                {m.role !== "owner" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      const reason = window.prompt(t("orgAccess.blockPrompt", { email: m.email }));
+                      if (reason !== null) act(() => adminCall("POST", `/api/orgs/${data.org.slug}/admin/access/blocks`, { email: m.email, ...(reason.trim() ? { reason } : {}) }));
+                    }}
+                  >
+                    {t("orgAccess.block")}
+                  </Button>
+                )}
               </div>
             </li>
           ))}
         </ul>
       </Section>
+      <OrgAccess org={data.org.slug} />
     </>
   );
 }
@@ -398,6 +417,13 @@ function AppsTab({ data, act, busy }: TabProps) {
                 {t("admin.apps.everyMember")}
               </label>
             )}
+            {/* D124: an Enterprise organization opens EV (and later others) to its customers */}
+            {a.installed && a.canOpenToCustomers && (data.plan.maxCustomers ?? 0) !== 0 && (
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title={t("customers.openHelp")}>
+                <input type="checkbox" checked={!!a.customers} disabled={busy} onChange={() => act(() => adminCall("PATCH", `/api/orgs/${data.org.slug}/apps/${a.slug}`, { customers: !a.customers }))} />
+                {t("customers.open")}
+              </label>
+            )}
             <Button
               variant={a.installed ? "outline" : "default"}
               size="sm"
@@ -423,6 +449,15 @@ function PlanTab({ data, org }: { data: OrgAdminData; org: string }) {
     [t("devices.tabs.devices"), data.usage.devices, data.plan.maxDevices],
     [t("devices.tabs.groups"), data.usage.deviceGroups, data.plan.maxDeviceGroups],
     [t("apps.kiosks"), data.usage.players, data.plan.maxPlayers],
+    ...((data.limits
+      ? [
+          [t("planLimits.places"), data.limits.places.used, data.limits.places.max],
+          [t("planLimits.items"), data.limits.items.used, data.limits.items.max],
+          [t("planLimits.dashboards"), data.limits.dashboards.used, data.limits.dashboards.max],
+          [t("planLimits.alertRules"), data.limits.alertRules.used, data.limits.alertRules.max],
+          [t("planLimits.streams"), data.limits.streams.used, data.limits.streams.max],
+        ]
+      : []) as [string, number, number][]),
   ];
   return (
     <Section title={`${t("admin.plan")} ${data.plan.code}`}>

@@ -112,7 +112,7 @@ export const enterpriseRoutes = new Elysia()
   .post(
     "/api/platform/enterprise-accounts/:id/admins",
     async ({ request, set, params, body }) => {
-      const s = await requirePlatformAdmin(request, set);
+      const s = await requirePlatformAdmin(request, set, { fresh: true }); // D122
       if ("error" in s) return s;
       if (!(await accountView(params.id))) return fail(set, 404, "account not found");
       const [u] = await db.select({ id: user.id }).from(user).where(eq(user.email, body.email.trim().toLowerCase()));

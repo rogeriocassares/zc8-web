@@ -22,6 +22,7 @@ export async function requireOrgAdmin(args: Args) {
 
 export async function requirePlatformAdmin(args: Args) {
   const ctx = await me(args);
-  if (ctx.user.platformRole !== "admin") throw notFound();
+  // D122: a platform admin who must set up or confirm 2FA gets the console's gate (routes/admin.tsx), not a 404
+  if (ctx.user.platformRole !== "admin" && !ctx.user.adminPending) throw notFound();
   return ctx;
 }

@@ -53,11 +53,13 @@ export function OrgRequestsAdmin({ plans }: { plans: { code: string; name: strin
             </div>
             <div className="text-xs text-muted-foreground">
               {r.requester.name} &lt;{r.requester.email}&gt;{!r.requester.emailVerified && ` · ${t("platform.emailUnverified")}`}
+              {r.plan && ` · ${r.plan}`}
+              {r.domain && ` · @${r.domain}`}
             </div>
             {r.message && <p className="mt-1 whitespace-pre-wrap rounded bg-muted/50 p-2 text-xs">{r.message}</p>}
             {r.status === "pending" ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <select value={plan[r.id] ?? "free"} onChange={(e) => setPlan({ ...plan, [r.id]: e.target.value })} className={input} aria-label={t("admin.plan")}>
+                <select value={plan[r.id] ?? r.plan ?? "free"} onChange={(e) => setPlan({ ...plan, [r.id]: e.target.value })} className={input} aria-label={t("admin.plan")}>
                   {plans.map((p) => (
                     <option key={p.code} value={p.code}>{p.name}</option>
                   ))}
@@ -66,7 +68,7 @@ export function OrgRequestsAdmin({ plans }: { plans: { code: string; name: strin
                 <Button
                   size="sm"
                   disabled={run.isPending}
-                  onClick={() => run.mutate(() => adminCall("POST", `/api/platform/org-requests/${r.id}/approve`, { plan: plan[r.id] ?? "free", ...(note[r.id] ? { note: note[r.id] } : {}) }))}
+                  onClick={() => run.mutate(() => adminCall("POST", `/api/platform/org-requests/${r.id}/approve`, { plan: plan[r.id] ?? r.plan ?? "free", ...(note[r.id] ? { note: note[r.id] } : {}) }))}
                 >
                   {t("platform.approve")}
                 </Button>

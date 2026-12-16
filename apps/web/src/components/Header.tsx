@@ -7,6 +7,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { ModeToggle } from "@/components/mode-toggle";
 import { LocaleToggle } from "@/components/locale-toggle";
 import { NotificationsBell } from "@/components/NotificationsBell";
+import { AccountSecurity } from "@/components/two-factor";
 import { brandLogo, type Brand } from "@/lib/public-content";
 import { t } from "@/i18n";
 
@@ -95,6 +96,7 @@ export function Header({ org, brand }: Props) {
               </select>
             )}
             <span className="hidden sm:inline">{session.user.email}</span>
+            <AccountSecurity />
             <button
               type="button"
               onClick={() => authClient.signOut().then(() => window.location.reload())}

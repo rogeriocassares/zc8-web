@@ -78,6 +78,10 @@ export type AppSlug = keyof typeof APP_CATALOG;
 
 export const APP_SLUGS = Object.keys(APP_CATALOG) as AppSlug[];
 
+// D124: the apps an Enterprise organization may open to its customers (org role "customer": not a member seat, sees only
+// these apps when opened to customers, and only their own data in them). EV charging first.
+export const CUSTOMER_APPS: readonly AppSlug[] = ["ev"];
+
 export function isAppSlug(slug: string): slug is AppSlug {
   return slug in APP_CATALOG;
 }
@@ -166,13 +170,15 @@ export type AppInstance = { app: AppSlug; scope: AppScope; label: string | null;
 // GET /api/me/context -- what the signed-in user can see, already resolved server-side (the web
 // only renders it; it never re-derives access rules).
 export type MeContext = {
-  // platformRole: Better Auth admin-plugin user.role -- "admin" = zc8 platform admin.
-  user: { id: string; name: string; email: string; platformRole: string };
+  // platformRole: Better Auth admin-plugin user.role -- "admin" = zc8 platform admin, and (D122) only once this session
+  // proved a second factor; until then "user", with adminPending = what is missing ("enroll": turn 2FA on; "verify": a code).
+  user: { id: string; name: string; email: string; platformRole: string; adminPending?: "enroll" | "verify" };
   orgs: {
     id: string; // uuid (dashed) -- subjectToken() it for NATS
     slug: string;
     name: string;
     role: string; // auth.member.role: owner | admin | member -- or "link": shared with this person (D119)
+    kind?: "workspace" | "organization"; // D124: Free / Pro = workspace; Education / Enterprise = organization
     // D119: this org is shared with the person through an organization link (they aren't a member): viewer reads,
     // operator also commands devices, editor acts as a member; personal sensor types hidden unless included.
     link?: { id: string; role: "viewer" | "operator" | "editor"; includePersonal: boolean; ownerName: string };

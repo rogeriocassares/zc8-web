@@ -23,7 +23,7 @@
 // plugin fields -- user.role is the *platform* role ("superadmin" | "user"), never an org role
 // (that's member.role). team_member.role is ours (Better Auth has no team roles): lead | member.
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, pgSchema, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgSchema, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { jsonb } from "../jsonb";
 
 const id = () => uuid("id").primaryKey().default(sql`uuidv7()`);
@@ -42,6 +42,10 @@ export const user = authSchema.table("user", {
   banExpires: timestamp("ban_expires", { withTimezone: true }),
   // @better-auth/stripe (dormant until STRIPE_* keys; customers are orgs here, see billing schema).
   stripeCustomerId: text("stripe_customer_id"),
+  // D122: better-auth twoFactor (authenticator app); required for the platform admin's powers (src/access/platform-admin.ts).
+  twoFactorEnabled: boolean("two_factor_enabled").default(false),
+  // D123: the plan picked at sign-up (null = joined an existing org); cleared once acted on (src/login/onboarding.ts).
+  signupPlan: text("signup_plan"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -64,6 +68,8 @@ export const session = authSchema.table(
     activeOrganizationId: uuid("active_organization_id"),
     activeTeamId: uuid("active_team_id"),
     impersonatedBy: uuid("impersonated_by"),
+    // D122: when this session last proved a second factor (2FA sign-in or a step-up); the platform admin's powers need it recent.
+    secondFactorAt: timestamp("second_factor_at", { withTimezone: true }),
   },
   (table) => [index("session_user_idx").on(table.userId)],
 );
@@ -365,3 +371,35 @@ export type User = typeof user.$inferSelect;
 export type Organization = typeof organization.$inferSelect;
 export type Team = typeof team.$inferSelect;
 export type Member = typeof member.$inferSelect;
+
+// D122: better-auth twoFactor's table (secret and backup codes encrypted with the auth secret).
+export const twoFactor = authSchema.table(
+  "two_factor",
+  {
+    id: id(),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    verified: boolean("verified").default(true),
+    failedVerificationCount: integer("failed_verification_count").default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  },
+  (table) => [index("two_factor_user_idx").on(table.userId), index("two_factor_secret_idx").on(table.secret)],
+);
+
+// D122: devices a platform admin proved a second factor from (zc8's own; a new one mails every admin).
+export const adminDevices = authSchema.table(
+  "admin_devices",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    device: text("device").notNull(),
+    firstAt: timestamp("first_at", { withTimezone: true }).notNull().defaultNow(),
+    lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
+    lastIp: text("last_ip"),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.device] })],
+);

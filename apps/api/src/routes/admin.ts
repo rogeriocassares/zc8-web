@@ -15,14 +15,14 @@
 //
 // Access: the org's owner/admin (auth.member.role) or a platform admin (user.role "admin").
 import { Elysia, t } from "elysia";
-import { and, count, eq, inArray } from "drizzle-orm";
-import { APP_CATALOG, APP_ROLES, APP_SLUGS, isAppSlug, parseGrantScope, scopeKindsFor, type GrantScope } from "@zc8/types";
+import { and, count, eq, inArray, ne } from "drizzle-orm";
+import { APP_CATALOG, APP_ROLES, APP_SLUGS, CUSTOMER_APPS, isAppSlug, parseGrantScope, scopeKindsFor, type GrantScope } from "@zc8/types";
 import { db } from "../db/client";
 import { invitation, member, team, teamMember, user } from "../db/auth/schema";
 import { orgApps, projects, teamApps } from "../db/projects/schema";
 import { assets, deviceGroups, devices } from "../db/schema";
 import { players } from "../db/kiosk/schema";
-import { getOrgLimits } from "../billing/limits";
+import { getOrgLimits, limitUsage } from "../billing/limits";
 import { requireOrgAdmin, requireOrgBilling } from "../access/org-admin";
 import { invalidateContext } from "../access/guard";
 import { oneOf } from "../lib/one-of";
@@ -56,7 +56,8 @@ export const adminRoutes = new Elysia()
           .select({ memberId: member.id, userId: user.id, name: user.name, email: user.email, role: member.role })
           .from(member)
           .innerJoin(user, eq(user.id, member.userId))
-          .where(eq(member.organizationId, orgId)),
+          // D124: customers are listed (and counted) in their own tab, not as members
+          .where(and(eq(member.organizationId, orgId), ne(member.role, "customer"))),
         db
           .select({ teamId: teamMember.teamId, userId: teamMember.userId, role: teamMember.role })
           .from(teamMember)
@@ -89,11 +90,15 @@ export const adminRoutes = new Elysia()
           deviceGroups: usage[1][0]?.n ?? 0,
           players: usage[2][0]?.n ?? 0,
         },
+        // D124: every counted limit of the plan with its use (places, items, dashboards, alert rules, streams too)
+        limits: await limitUsage(orgId),
         apps: APP_SLUGS.map((slug) => ({
           slug,
           scope: APP_CATALOG[slug].scope,
           inPlan: limits.includedApps === null || limits.includedApps.includes(slug),
           installed: installedSet.has(slug),
+          customers: (installed.find((r) => r.appSlug === slug)?.config as { customers?: boolean } | undefined)?.customers === true,
+          canOpenToCustomers: (CUSTOMER_APPS as readonly string[]).includes(slug),
           audience: (installed.find((r) => r.appSlug === slug)?.config as { audience?: string } | undefined)?.audience === "org" ? "org" : "teams",
         })),
         teams: teamRows.map((t) => ({
@@ -168,12 +173,25 @@ export const adminRoutes = new Elysia()
       }
       const config = { ...(inst.config ?? {}) } as Record<string, unknown>;
       if (body.audience === "org") config.audience = "org";
-      else delete config.audience;
+      else if (body.audience === "teams") delete config.audience;
+      // D124: open to the organization's customers (Enterprise; the apps CUSTOMER_APPS lists)
+      if (body.customers !== undefined) {
+        if (body.customers && !(CUSTOMER_APPS as readonly string[]).includes(params.app)) {
+          set.status = 400;
+          return { error: `only ${CUSTOMER_APPS.join(", ")} can be opened to customers` };
+        }
+        if (body.customers && (await getOrgLimits(ctx.org.id)).maxCustomers === 0) {
+          set.status = 402;
+          return { error: "customers are part of the Enterprise plan" };
+        }
+        if (body.customers) config.customers = true;
+        else delete config.customers;
+      }
       await db.update(orgApps).set({ config }).where(and(eq(orgApps.organizationId, ctx.org.id), eq(orgApps.appSlug, params.app)));
       invalidateContext();
       return { ok: true };
     },
-    { params: t.Object({ org: t.String(), app: t.String() }), body: t.Object({ audience: oneOf(["teams", "org"]) }), detail: { summary: "Open an app to every member, or only to its teams", tags: ["admin"] } },
+    { params: t.Object({ org: t.String(), app: t.String() }), body: t.Object({ audience: t.Optional(oneOf(["teams", "org"])), customers: t.Optional(t.Boolean()) }), detail: { summary: "Open an app to every member, or only to its teams; open it to customers", tags: ["admin"] } },
   )
   .put(
     "/api/orgs/:org/teams/:team/apps/:app",

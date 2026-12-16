@@ -19,7 +19,7 @@
 // canSubjectAccessSensor for the recursive walk that makes that cascade actually happen.
 import { jsonb } from "../jsonb";
 import { sql } from "drizzle-orm";
-import { boolean, index, pgSchema, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { assets, sensors } from "../schema";
 import { organization, team, user } from "../auth/schema";
 
@@ -183,3 +183,68 @@ export const userIdpGroups = access.table(
   },
   (t) => [primaryKey({ name: "user_idp_groups_pk", columns: [t.userId, t.sourceOrgId] })],
 );
+
+// D124: an organization's email domains (Education / Enterprise). Approved = nobody else of the domain creates a workspace
+// or organization; verified (DNS TXT) = its people join at sign-in with joinRole. src/login/email-domains.ts.
+export const orgEmailDomains = access.table(
+  "org_email_domains",
+  {
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    joinRole: text("join_role").notNull().default("member"),
+    // its people may ask for their own personal Free workspace (/start)
+    personalWorkspaces: boolean("personal_workspaces").notNull().default(true),
+    verificationToken: text("verification_token").notNull(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    lastCheckError: text("last_check_error"),
+    createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("org_email_domains_domain").on(t.domain), index("org_email_domains_org").on(t.organizationId)],
+);
+
+// D124: who joined through a verified domain (an admin removing them is final: they aren't added back).
+export const domainJoins = access.table(
+  "domain_joins",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.userId] })],
+);
+
+// D124 step 6: people an organization keeps out (an account and/or an address); src/login/org-access.ts.
+export const orgBlocks = access.table(
+  "org_blocks",
+  {
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    reason: text("reason"),
+    createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("org_blocks_email").on(t.organizationId, t.email)],
+);
+
+// D124 step 6: who may join automatically (domain join, SSO auto-join): "anyone" or only the "listed" addresses.
+export const JOIN_RULES = ["anyone", "listed"] as const;
+export const orgJoin = access.table("org_join", {
+  organizationId: uuid("organization_id")
+    .primaryKey()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  rule: text("rule", { enum: JOIN_RULES }).notNull().default("anyone"),
+  allow: jsonb("allow").$type<string[]>().notNull().default([]),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

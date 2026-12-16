@@ -108,10 +108,12 @@ async function main() {
   await db
     .insert(plans)
     .values([
-      { code: "free", name: "Free", maxTeams: 1, maxMembers: 5, maxDevices: 10, maxDeviceGroups: 2, maxPlayers: 0, maxDomains: 0, includedApps: ["maps", "live"], maxPerOwner: 1 },
-      { code: "pro", name: "Pro", maxTeams: 10, maxMembers: 50, maxDevices: 500, maxDeviceGroups: 50, maxPlayers: 5, maxDomains: 3, selfService: true },
-      { code: "enterprise", name: "Enterprise", sso: true, whiteLabel: true, sites: true },
-      { code: "education", name: "Education", sso: true, whiteLabel: true, maxPerOwner: 1 },
+      // D124: the same values as drizzle/billing/0008_plan_limits.sql (the migration is the source; this only fills a
+      // database seeded before it)
+      { code: "free", name: "Free", maxTeams: 2, maxMembers: 5, maxDevices: 10, maxDeviceGroups: 2, maxPlayers: 0, maxDomains: 0, maxPlaces: 20, maxItems: 100, maxDashboards: 3, maxAlertRules: 10, maxStreams: 0, maxCustomers: 0, maxPerOwner: 1, includedApps: ["devices", "live", "maps", "alerts", "reports", "energy", "water", "flows", "ev", "places"] },
+      { code: "pro", name: "Pro", maxTeams: 20, maxMembers: 50, maxDevices: 500, maxDeviceGroups: 50, maxPlayers: 5, maxDomains: 3, maxPlaces: 1000, maxItems: 10000, maxDashboards: 50, maxAlertRules: 200, maxStreams: 10, maxCustomers: 0, maxPerOwner: 1, selfService: true, includedApps: ["devices", "live", "maps", "alerts", "reports", "energy", "water", "flows", "ev", "places", "inventory", "facilities", "query", "analysis", "industry", "agro", "kiosks", "tvs", "drones"] },
+      { code: "enterprise", name: "Enterprise", sso: true, whiteLabel: true, sites: true, maxCustomers: 5000 },
+      { code: "education", name: "Education", sso: true, whiteLabel: true, maxPerOwner: 1, includedApps: ["devices", "live", "maps", "alerts", "reports", "energy", "water", "flows", "ev", "places", "inventory", "facilities", "query", "analysis", "industry", "agro", "kiosks", "tvs", "drones", "safety", "weblab", "testbench", "telemetry", "race"] },
     ])
     .onConflictDoNothing();
   const [existingSub] = await db.select().from(subscription).where(eq(subscription.referenceId, orgId)).limit(1);

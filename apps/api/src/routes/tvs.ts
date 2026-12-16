@@ -16,6 +16,7 @@
 //   GET    /api/public/camera-shares/:token       PUBLIC: camera name + org, while the link is valid
 //   GET    /api/public/camera-shares/:token/play  PUBLIC: WebRTC/HLS URLs + a short play token
 import { Elysia, t } from "elysia";
+import { checkLimit } from "../billing/limits";
 import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db, ownerDb } from "../db/client";
 import { projects } from "../db/projects/schema";
@@ -186,6 +187,8 @@ export const tvRoutes = new Elysia()
       if ("error" in src) return ((set.status = 400), src);
       const badGw = await badAgent(c.orgId, b.agentId);
       if (badGw) return ((set.status = 400), { error: badGw });
+      const over = await checkLimit(c.orgId, "streams"); // D124
+      if (over) return ((set.status = 403), { error: over });
       const [row] = await db.insert(streams).values({ ...b, ...src, url: src.url ?? b.url ?? "", organizationId: c.orgId, teamId, visibility }).returning();
       if (row!.kind === "rtsp") syncSoon();
       set.status = 201;

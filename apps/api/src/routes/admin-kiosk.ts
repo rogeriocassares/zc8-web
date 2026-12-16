@@ -472,6 +472,11 @@ export const adminKioskRoutes = new Elysia()
         set.status = 400;
         return { error: `sensors or teams not in this organization: ${foreign.join(", ")}` };
       }
+      const over = await checkLimit(ctx.org.id, "dashboards"); // D124
+      if (over) {
+        set.status = 403;
+        return { error: over };
+      }
       try {
         const [row] = await db
           .insert(dashboards)

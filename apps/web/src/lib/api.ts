@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import type { SensorReadings, SensorsResponse, SensorType } from "@zc8/types";
 import { API_URL } from "@/lib/host";
 import { writeHappened } from "@/lib/query-client";
+import { askAdminVerify } from "@/lib/admin-verify";
 
 // Single SPA now -- no more Server/Client Component split, so no more
 // API_INTERNAL_URL (that was only ever for server-side fetches reaching the
@@ -26,7 +27,16 @@ export async function apiFetch(input: string, init: RequestInit & { readOnly?: b
   const org = pageOrg();
   const headers = new Headers(rest.headers);
   if (org && !headers.has("x-zc8-org")) headers.set("x-zc8-org", org);
-  const res = await fetch(input, { ...rest, headers, credentials: "include" });
+  let res = await fetch(input, { ...rest, headers, credentials: "include" });
+  // D122: a platform-admin action that needs a newer code: ask for one, then send it again (once)
+  if (res.status === 403 && !(rest.body instanceof ReadableStream)) {
+    const code = await res
+      .clone()
+      .json()
+      .then((b: { code?: string }) => b?.code)
+      .catch(() => undefined);
+    if (code === "ADMIN_VERIFY_REQUIRED" && (await askAdminVerify())) res = await fetch(input, { ...rest, headers, credentials: "include" });
+  }
   const method = (rest.method ?? "GET").toUpperCase();
   if (res.ok && !readOnly && method !== "GET" && method !== "HEAD" && !READ_POSTS.some((r) => r.test(input.split("#")[0]!))) writeHappened();
   return res;

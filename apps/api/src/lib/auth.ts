@@ -14,7 +14,12 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { admin, genericOAuth, jwt, organization } from "better-auth/plugins";
+import { admin, genericOAuth, jwt, organization, twoFactor } from "better-auth/plugins";
+import { APIError, createAuthMiddleware, getOAuthState, getSessionFromCtx } from "better-auth/api";
+import { clearSignupPlan, validSignupPlan } from "../login/onboarding";
+import { claimOf, joinByDomain } from "../login/email-domains";
+import { BLOCKED_MESSAGE, isBlocked } from "../login/org-access";
+import { adminRefusal, noteAdminChange, secondFactorProved, stepUpFailed, stepUpLocked } from "../access/platform-admin";
 import { sso } from "@better-auth/sso";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { CENTRAL_PROVIDER_ID, insecureSiteRedirectOk, managingClients, siteRoleClaim, siteRoleClaimForClient } from "../sites/sign-in";
@@ -26,7 +31,7 @@ import { enforceSignup } from "../login/signup";
 import { createPersonalWorkspace } from "../login/workspace";
 import { setting } from "../settings/store";
 import { ssoOrigins } from "../login/origins";
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { asHookLimit, getOrgLimits, syncPlanApps } from "../billing/limits";
 import { plans, subscription } from "../db/billing/schema";
 import { stripeBillingPlugin } from "../billing/providers/stripe";
@@ -50,6 +55,8 @@ const orgRoles = {
   member: orgAc.newRole(memberAc.statements),
   billing: orgAc.newRole({}),
   viewer: orgAc.newRole({}),
+  // D124: an Enterprise organization's customer -- only the apps opened to customers, not a member seat
+  customer: orgAc.newRole({}),
 };
 
 // D115: the platform's own Google OAuth client, when both settings are there.
@@ -63,6 +70,12 @@ export function platformGoogle(): { clientId: string; clientSecret: string } | n
 const central = centralSignIn();
 // What the login page offers: the provider Better Auth loaded at start (a later change waits for the restart).
 export const centralLoaded = () => (central ? { name: central.name } : null);
+
+// D122: where a second factor is proved (sign-in through 2FA, enrollment, a step-up on a signed-in session).
+const SECOND_FACTOR_PATHS = new Set(["/two-factor/verify-totp", "/two-factor/verify-backup-code"]);
+// Better Auth's own platform-admin actions that also need a code from the last few minutes.
+const FRESH_ADMIN_PATHS = new Set(["/admin/set-role", "/admin/create-user", "/admin/remove-user", "/admin/set-user-password", "/admin/update-user"]);
+const clientIp = (h: Headers | undefined) => h?.get("x-forwarded-for")?.split(",")[0]?.trim() || h?.get("x-real-ip") || null;
 
 // D120: membership changes reach the org's sites with their next configuration (dynamic import: no cycle).
 const pushOrgSites = (orgId: string) =>
@@ -94,11 +107,14 @@ export const auth = betterAuth({
     enabled: true,
   },
   // D120: the jwt plugin's own /token would hand any session a JWT -- the OIDC provider issues tokens instead.
-  disabledPaths: ["/token"],
+  // D122: no impersonation -- a platform admin sees an org through its own gates, never as someone else.
+  disabledPaths: ["/token", "/admin/impersonate-user", "/admin/stop-impersonating"],
   // D115: the platform's "Continue with Google" -- any Google account signs in or creates its zc8 account (email verified
   // by Google). It grants nothing: orgs come from invitations or an approved request (D16), and an org that requires its
   // own SSO still counts a membership only through its provider (src/login/policy.ts). Read at start (restart on change).
-  socialProviders: platformGoogle() ? { google: { ...platformGoogle()!, prompt: "select_account" } } : undefined,
+  // D123: only /signup creates an account with Google (requestSignUp, with the chosen plan); an unknown Google account on
+  // /login comes back with error=signup_disabled and is sent to /signup.
+  socialProviders: platformGoogle() ? { google: { ...platformGoogle()!, prompt: "select_account", disableImplicitSignUp: true } } : undefined,
   // D118 domain claim: an account of a domain an org claims (verified + SSO required) signs in only through that org's
   // provider -- checked where every sign-in ends (src/login/claim.ts).
   databaseHooks: {
@@ -107,10 +123,19 @@ export const auth = betterAuth({
       create: {
         before: async (u, ctx) => {
           await enforceSignup(u.email, ctx?.path);
+          // D123: the plan picked on /signup -- a form field (email) or the OAuth state (Google); anything else: none
+          const state = ctx?.path?.startsWith("/callback") ? ((await getOAuthState().catch(() => null)) as { plan?: unknown } | null) : null;
+          // D124: an address of an organization's domain picks no plan (it joins that organization, or waits for an invitation)
+          const signupPlan = (await claimOf(u.email)) ? null : await validSignupPlan((u as { signupPlan?: unknown }).signupPlan ?? state?.plan);
+          return { data: { ...u, signupPlan } };
         },
-        // D118: a personal workspace for every new account (src/login/workspace.ts); never fails the sign-up
+        // D118/D123: a personal workspace for whoever picked Free at sign-up (src/login/workspace.ts); never fails the
+        // sign-up. People joining an existing org get none (/start offers one).
         after: async (u) => {
-          await createPersonalWorkspace(u).catch((e) => console.warn("[signup] personal workspace:", (e as Error).message));
+          if ((u as { signupPlan?: string | null }).signupPlan !== "free") return;
+          await createPersonalWorkspace(u)
+            .then((made) => (made ? clearSignupPlan(u.id) : undefined))
+            .catch((e) => console.warn("[signup] personal workspace:", (e as Error).message));
         },
       },
     },
@@ -120,6 +145,12 @@ export const auth = betterAuth({
           await enforceDomainClaim(session.userId, ctx?.path, (ctx?.params as { providerId?: string } | undefined)?.providerId);
           // D120, at a site: platform sign-ins need a role in the site's org; any other sign-in is break-glass (reported)
           await onSiteSession(session.userId, ctx?.path, (ctx?.params as { id?: string } | undefined)?.id, (session as { ipAddress?: string | null }).ipAddress ?? null);
+          // D122: a session made by a 2FA sign-in (or by turning 2FA on) has just proved the second factor
+          if (ctx?.path && SECOND_FACTOR_PATHS.has(ctx.path)) return { data: { ...session, secondFactorAt: new Date() } };
+        },
+        // D124: a confirmed address of a DNS-verified organization domain joins that organization (once)
+        after: async (session) => {
+          await joinByDomain(session.userId).catch((e) => console.warn("[domains] join:", (e as Error).message));
         },
       },
     },
@@ -138,11 +169,56 @@ export const auth = betterAuth({
       await sendMail(user.email, "Confirme seu email no zc8", `Olá ${user.name},\n\nConfirme seu email para continuar: ${url}`);
     },
   },
+  // D123: the plan picked at sign-up (validated in user.create.before)
+  user: { additionalFields: { signupPlan: { type: "string", required: false, input: true } } },
   session: {
     // activeOrganizationId/activeTeamId (src/db/auth/schema.ts's session table) are plugin
     // fields on the session itself, not derived -- the organization plugin's own
     // setActiveOrganization endpoint writes them.
     expiresIn: 60 * 60 * 24 * 7, // 7 days
+    // D122: when this session last proved a second factor (src/access/platform-admin.ts)
+    additionalFields: { secondFactorAt: { type: "date", required: false, input: false } },
+  },
+  // D122: the platform admin's powers need a recent second factor -- Better Auth's own admin endpoints and org creation
+  // too (zc8's routes check it in src/access/platform-admin.ts). Step-up codes on a signed-in session get the same lock
+  // as Better Auth's sign-in check.
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path.startsWith("/admin/") || ctx.path === "/organization/create") {
+        const s = await getSessionFromCtx(ctx);
+        if ((s?.user as { role?: string } | undefined)?.role !== "admin") return; // the plugin refuses everyone else itself
+        const r = adminRefusal(s as never, FRESH_ADMIN_PATHS.has(ctx.path));
+        if (r) throw new APIError("FORBIDDEN", { message: r.body.error, code: r.body.code });
+        return;
+      }
+      if (SECOND_FACTOR_PATHS.has(ctx.path)) {
+        const s = await getSessionFromCtx(ctx);
+        if (s && (await stepUpLocked(s.user.id))) throw new APIError("TOO_MANY_REQUESTS", { message: "too many wrong codes, try again in 15 minutes", code: "ACCOUNT_TEMPORARILY_LOCKED" });
+      }
+    }),
+    after: createAuthMiddleware(async (ctx) => {
+      const failed = ctx.context.returned instanceof Error;
+      if (SECOND_FACTOR_PATHS.has(ctx.path)) {
+        const existing = await getSessionFromCtx(ctx).catch(() => null);
+        if (failed) {
+          if (existing) await stepUpFailed(existing.user.id);
+          return;
+        }
+        const made = ctx.context.newSession;
+        const token = made?.session.token ?? existing?.session.token;
+        const userId = made?.user.id ?? existing?.user.id;
+        if (token && userId) await secondFactorProved(token, userId, ctx.headers?.get("user-agent") ?? null, clientIp(ctx.headers));
+        return;
+      }
+      if (failed) return;
+      if (ctx.path === "/two-factor/disable") {
+        const s = await getSessionFromCtx(ctx).catch(() => null);
+        if (s) await noteAdminChange(s.user.id, "desligou a autenticação em dois fatores");
+      } else if (ctx.path === "/admin/set-role" && (ctx.body as { role?: unknown } | undefined)?.role) {
+        const b = ctx.body as { userId: string; role: string | string[] };
+        if ([b.role].flat().includes("admin")) await noteAdminChange(b.userId, "recebeu o papel de administrador da plataforma");
+      }
+    }),
   },
   advanced: {
     // Explicit, not left to Better Auth's own baseURL-protocol inference -- AUTH_SECURE_COOKIES
@@ -159,6 +235,10 @@ export const auth = betterAuth({
     // Platform super-admin = user.role "admin" (Better Auth's admin-plugin convention; zc8 called
     // it "superAdmin"). Distinct from an *org* admin, which is member.role "admin".
     admin({ defaultRole: "user", adminRoles: ["admin"] }),
+    // D122: two-factor authentication (authenticator app + backup codes) for anyone; required for the platform admin's
+    // powers. Accounts without a password (Google only) turn it on without one; trusted devices skip the code at
+    // sign-in but never count as a proved second factor.
+    twoFactor({ issuer: "zc8", allowPasswordless: true }),
     organization({
       // D118: two more org roles -- "billing" (plan, usage, invoices; no apps) and "viewer" (every installed app, read-only).
       // No Better Auth permissions of their own: zc8 decides what they do (src/access/apps.ts, guard.ts, org-admin.ts).
@@ -169,7 +249,13 @@ export const auth = betterAuth({
       // be skipped by calling this plugin's create endpoint directly.
       allowUserToCreateOrganization: (user) => user.role === "admin",
       // Tenant limits come from the org's plan (src/db/billing, src/billing/limits.ts).
-      membershipLimit: async (_user, org) => asHookLimit((await getOrgLimits(org.id)).maxMembers),
+      // D124: customers have their own limit (src/routes/customers.ts): they don't take member seats
+      membershipLimit: async (_user, org) => {
+        const max = (await getOrgLimits(org.id)).maxMembers;
+        if (max < 0) return asHookLimit(max);
+        const [{ n }] = await db.select({ n: count() }).from(authSchema.member).where(and(eq(authSchema.member.organizationId, org.id), eq(authSchema.member.role, "customer")));
+        return max + Number(n);
+      },
       // The link lands on apps/web's /accept-invitation/$id (sign in or create an account, then
       // accept). Logged instead of mailed when no SMTP is configured (src/lib/mail.ts).
       sendInvitationEmail: async ({ id, email, organization: org, inviter }) => {
@@ -181,6 +267,13 @@ export const auth = betterAuth({
         );
       },
       organizationHooks: {
+        // D124 step 6: an organization's blocked people are never invited nor added (invitation accepted, addMember)
+        beforeCreateInvitation: async ({ invitation: inv, organization: org }) => {
+          if (await isBlocked(org.id, { email: inv.email })) throw new APIError("FORBIDDEN", { message: BLOCKED_MESSAGE, code: "BLOCKED_FROM_ORGANIZATION" });
+        },
+        beforeAddMember: async ({ user: u, organization: org }) => {
+          if (await isBlocked(org.id, { userId: u.id, email: u.email })) throw new APIError("FORBIDDEN", { message: BLOCKED_MESSAGE, code: "BLOCKED_FROM_ORGANIZATION" });
+        },
         afterAddMember: async ({ organization: org }) => pushOrgSites(org.id),
         afterRemoveMember: async ({ organization: org }) => pushOrgSites(org.id),
         afterUpdateMemberRole: async ({ organization: org }) => pushOrgSites(org.id),

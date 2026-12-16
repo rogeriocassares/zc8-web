@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { createRootRouteWithContext, HeadContent, Outlet } from "@tanstack/react-router";
 import { brandText, setPlatformBrand } from "@/lib/brand";
+import { setOrgKind } from "@/i18n";
 
 // No <html>/<body> here -- those live as static tags in index.html now (the
 // Vite SPA entry point), unlike Next's root layout which rendered them
@@ -16,7 +17,10 @@ import { brandText, setPlatformBrand } from "@/lib/brand";
 // directly in the page component (see src/routes/$org/reports.tsx).
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   // White label (D41): pages outside an org say zc8; /$org's beforeLoad (runs after this one) sets the brand.
-  beforeLoad: () => setPlatformBrand(null),
+  beforeLoad: () => {
+    setPlatformBrand(null);
+    setOrgKind(null); // D124: outside an org, "organization"
+  },
   component: RootComponent,
 });
 

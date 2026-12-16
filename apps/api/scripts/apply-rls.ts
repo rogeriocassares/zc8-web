@@ -72,7 +72,7 @@ for (const s of schemas) {
 // transport.influx_*: InfluxDB admin tokens open every database of an instance (D79).
 // D120: sites.central_people / break_glass (a site's own sign-in bookkeeping).
 // D118: enterprise accounts and SSO group mappings span organizations -- the API reads them as owner only.
-const OWNER_ONLY = ["settings.platform", "auth.jwks", "auth.oauth_client", "auth.oauth_access_token", "auth.oauth_refresh_token", "auth.oauth_consent", "auth.oauth_client_assertion", "transport.influx_instances", "transport.influx_databases", "sites.releases", "access.enterprise_accounts", "access.enterprise_orgs", "access.enterprise_admins", "access.sso_group_mappings", "access.sso_managed_members", "access.org_links", "access.org_link_people", "access.org_link_access", "access.user_idp_groups", "sites.central_people", "sites.break_glass"];
+const OWNER_ONLY = ["settings.platform", "auth.jwks", "auth.oauth_client", "auth.oauth_access_token", "auth.oauth_refresh_token", "auth.oauth_consent", "auth.oauth_client_assertion", "transport.influx_instances", "transport.influx_databases", "sites.releases", "access.enterprise_accounts", "access.enterprise_orgs", "access.enterprise_admins", "access.sso_group_mappings", "access.sso_managed_members", "access.org_links", "access.org_link_people", "access.org_link_access", "access.user_idp_groups", "sites.central_people", "sites.break_glass", "auth.two_factor", "auth.admin_devices"];
 for (const t of OWNER_ONLY) {
   const [schema, name] = t.split(".");
   const [exists] = await owner`select 1 from information_schema.tables where table_schema = ${schema} and table_name = ${name}`;

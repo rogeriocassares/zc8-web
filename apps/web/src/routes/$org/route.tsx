@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { setOrgKind } from "@/i18n";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { AppShell } from "@/components/AppShell";
 import { Header } from "@/components/Header";
@@ -22,6 +23,7 @@ export const Route = createFileRoute("/$org")({
   beforeLoad: async ({ context, params }) => {
     const page = await context.queryClient.ensureQueryData(publicOrgPageQuery(params.org)).catch(() => null);
     setPlatformBrand(page?.brand?.name ?? null);
+    setOrgKind(page?.org.kind); // D124: "workspace" or "organization" in this org's pages
   },
   loader: ({ context, params }) => context.queryClient.ensureQueryData(publicOrgPageQuery(params.org)),
   component: OrgShell,

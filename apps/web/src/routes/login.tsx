@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CornerLocaleToggle } from "@/components/locale-toggle";
 import { GoogleSignIn } from "@/components/google-sign-in";
+import { TwoFactorCode } from "@/components/two-factor";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { authClient } from "@/lib/auth-client";
@@ -79,6 +80,7 @@ function LoginPage() {
   const [ssoEmail, setSsoEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [needCode, setNeedCode] = useState(false);
 
   // A white-label host knows its org.
   useEffect(() => {
@@ -128,6 +130,11 @@ function LoginPage() {
     setPending(true);
     setError(null);
     const { data: signedIn, error: signInError } = await authClient.signIn.email({ email, password });
+    // D122: this account has two-factor on -- the code comes next (afterSignIn when it's right)
+    if ((signedIn as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) {
+      setPending(false);
+      return setNeedCode(true);
+    }
     // D118 domain claim: this email's organization signs its people in itself -- go there
     if (signInError?.code === "ORGANIZATION_SIGN_IN_REQUIRED") return void sso({ email });
     if (signInError) {
@@ -135,6 +142,10 @@ function LoginPage() {
       setPending(false);
       return;
     }
+    await afterSignIn(signedIn);
+  }
+
+  async function afterSignIn(signedIn: unknown) {
     const next = forSite() ? nextUrl(signedIn) : null;
     if (next) return void window.location.assign(next);
     const hasOrgs = await activate(org);
@@ -163,6 +174,18 @@ function LoginPage() {
   }
 
   if (done) return <main className="flex min-h-screen items-center justify-center p-8 text-sm text-muted-foreground">{t("auth.signingIn")}</main>;
+
+  // D122: the password was right and the account has two-factor on
+  if (needCode)
+    return (
+      <main className="flex min-h-screen items-center justify-center p-8">
+        <CornerLocaleToggle />
+        <div className="flex w-full max-w-sm flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs">
+          <h1 className="text-xl font-bold">{t("twoFactor.title")}</h1>
+          <TwoFactorCode atSignIn onDone={(d) => void afterSignIn(d)} />
+        </div>
+      </main>
+    );
 
   const passwordOn = !methods || methods.password || showPassword;
   const inputCls = "rounded border bg-background px-3 py-2";
@@ -244,7 +267,16 @@ function LoginPage() {
         )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
-        {!error && providerError && <p className="text-sm text-destructive">{t("auth.providerRefused")}</p>}
+        {/* D123: Google creates accounts only from /signup (with a plan) */}
+        {!error && providerError === "signup_disabled" && (
+          <p className="text-sm text-destructive">
+            {t("auth.noAccountYet")}{" "}
+            <Link to="/signup" className="underline">
+              {t("auth.createAccount")}
+            </Link>
+          </p>
+        )}
+        {!error && providerError && providerError !== "signup_disabled" && <p className="text-sm text-destructive">{t("auth.providerRefused")}</p>}
         <p className="text-center text-sm text-muted-foreground">
           {t("auth.newHere")}{" "}
           <Link to="/signup" className="underline">
