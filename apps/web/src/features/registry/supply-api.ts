@@ -8,6 +8,8 @@ export type SupplyPoint = {
   name: string;
   code: string | null;
   utility: Utility | null;
+  // D127: consumption flows (tree, balance); a condition (a level, a pressure) is never fed and never summed
+  measure: "consumption" | "condition";
   path: string[];
   fedBy: string | null;
   serves: { id: string; name: string; code: string | null }[];

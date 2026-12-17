@@ -23,6 +23,8 @@ export interface AssetLocation {
   /** nome do arquivo em public/icons/assets/ (opcional; sem ele usa o pin padrão) */
   icon?: string;
   color?: string;
+  /** a posição vem deste lugar acima dele na árvore (o próprio não tem coordenada): nome do lugar */
+  via?: string;
 }
 
 export interface MapAsset extends Asset {

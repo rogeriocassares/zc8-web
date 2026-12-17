@@ -23,7 +23,7 @@ describe.skipIf(!url)("plan limits", () => {
     expect(by.enterprise!.included_apps).toBeNull();
     expect([by.free!.max_customers, by.pro!.max_customers, by.education!.max_customers]).toEqual([0, 0, 0]);
     expect(by.enterprise!.max_customers).toBeGreaterThan(0);
-    await pg.close();
+    await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
   });
 
   test("counted limits stop at the cap", async () => {
@@ -51,7 +51,7 @@ describe.skipIf(!url)("plan limits", () => {
       await pg`delete from billing.subscription where reference_id = ${org}`;
       await pg`delete from auth.organization where id = ${org}`;
       await pg`delete from billing.plans where code = ${code}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

@@ -26,7 +26,7 @@ describe.skipIf(!url)("viewer and billing roles", () => {
       await pg`delete from auth.member where organization_id = ${org}`;
       for (const id of [v, b]) await pg`delete from auth.user where id = ${id}`;
       await pg`delete from auth.organization where id = ${org}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

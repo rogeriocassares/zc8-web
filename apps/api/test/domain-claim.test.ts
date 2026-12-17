@@ -35,7 +35,7 @@ describe.skipIf(!url)("domain claim", () => {
       await pg`delete from auth.sso_provider where organization_id = ${org}`;
       await pg`delete from billing.subscription where reference_id = ${org}`;
       await pg`delete from auth.organization where id = ${org}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

@@ -47,6 +47,13 @@ export type Item = {
   dueAt: string | null;
   deviceId: string | null;
   device: { id: string; label: string; model: string | null } | null;
+  // D126: what it is -- a device, equipment or another thing; its type (shared list) and supply; equipment's points
+  equipmentId: string | null;
+  kind: "device" | "equipment" | "other";
+  type: string | null;
+  utility: "energy" | "water" | "gas" | null;
+  points: { id: string; name: string; utility: "energy" | "water" | "gas" | null; meters: { id: string; label: string; model: string }[] }[];
+  onIt: { id: string; label: string; model: string }[];
   assetId: string | null;
   assetName: string | null;
   acquiredAt: string | null;
@@ -78,7 +85,7 @@ export type Movement = {
   by: string | null;
   at: string;
 };
-export type ItemFilter = { q?: string; status?: string; team?: string; location?: string; holder?: string; overdue?: boolean };
+export type ItemFilter = { q?: string; status?: string; team?: string; location?: string; holder?: string; overdue?: boolean; kind?: "device" | "equipment" | "other" };
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `${res.status}`);
@@ -100,6 +107,7 @@ export const itemsQuery = (org: string, slice: string | undefined, f: ItemFilter
       if (f.location) q.set("location", f.location);
       if (f.holder) q.set("holder", f.holder);
       if (f.overdue) q.set("overdue", "1");
+      if (f.kind) q.set("kind", f.kind);
       if (slice) q.set("slice", slice);
       return json<{ items: Item[] }>(await apiFetch(`${whBase(org)}/items?${q}`));
     },

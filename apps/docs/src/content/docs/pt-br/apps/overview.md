@@ -4,7 +4,7 @@ description: Organizações, times e apps no zc8 — quem abre o quê, e a lista
 ---
 
 As funções do zc8 são **apps**. Uma organização (um campus, uma empresa) tem **um** de cada app que usa,
-sobre todos os seus dados: um Centro de Energia, um app TVs, um WebLab. Os times não recebem cópias de um
+sobre todos os seus dados: um Energy Center, um app TVs, um WebLab. Os times não recebem cópias de um
 app; recebem **acesso** a ele. Esta página explica esse modelo e lista todos os apps. As páginas seguintes
 descrevem cada app como funciona hoje, agrupados por área:
 
@@ -20,7 +20,7 @@ descrevem cada app como funciona hoje, agrupados por área:
 | --- | --- | --- |
 | **Organização** | Um inquilino. É dona de dispositivos, ativos, apps e membros. | `imt` |
 | **Time** | Um grupo de membros dentro de uma organização. | "Racing Team", "Manutenção" |
-| **App** | Uma função que a organização instalou, sobre os dados da organização. | Centro de Energia |
+| **App** | Uma função que a organização instalou, sobre os dados da organização. | Energy Center |
 
 - **Apps instalados** vêm do **plano** da organização: mudar o plano instala ou remove apps.
 - **Quem abre um app:**
@@ -56,7 +56,7 @@ o motivo) e os times da organização.
 - **Áreas de trabalho:** apps relacionados aparecem como uma entrada com abas no topo:
   - **Alertas & Relatórios:** Relatórios, Alertas;
   - **Locais:** Locais, Manutenção;
-  - **Energia & Água:** Centro de Energia, Centro de Água;
+  - **Energy & Aqua Center:** Energy Center, Aqua Center;
   - **Telemetria veicular:** Telemetria, Análise de corrida.
 - Cada aba continua sendo um app com seu próprio acesso: quem tem só Manutenção vê só essa aba.
 
@@ -69,8 +69,8 @@ o motivo) e os times da organização.
 | Ao vivo | `/{org}/live` | Tudo que está chegando agora, com gráficos em tempo real que você fixa | Em uso |
 | Alertas | `/{org}/alerts` | **Regras** sobre dados ao vivo ou armazenados; avisos por e-mail e na plataforma | Em uso |
 | Relatórios | `/{org}/reports` | **Relatórios em PDF ou planilha**, baixados, enviados por e-mail ou agendados | Em uso |
-| Centro de Energia | `/{org}/energy` | Consumo, demanda, qualidade de energia e custo dos medidores elétricos | Em uso |
-| Centro de Água | `/{org}/water` | Consumo, nível dos reservatórios e hidrômetros | Em uso |
+| Energy Center | `/{org}/energy` | Consumo, demanda, qualidade de energia e custo dos medidores elétricos | Em uso |
+| Aqua Center | `/{org}/water` | Consumo, nível dos reservatórios e hidrômetros | Em uso |
 | Locais | `/{org}/places` | Prédios, andares e salas nas plantas; reservas de salas; software dos PCs dos laboratórios | Em uso |
 | Manutenção | `/{org}/facilities` | Relatar um problema; ordens de serviço até a solução | Em uso |
 | Inventário | `/{org}/inventory` | O registro patrimonial: itens com seus números de patrimônio (código de barras, QR, RFID), onde estão, os dispositivos que são | Em uso |

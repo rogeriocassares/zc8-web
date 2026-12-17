@@ -48,7 +48,7 @@ describe.skipIf(!url)("team people", () => {
       await pg`delete from projects.projects where id = ${teamId}`;
       await pg`delete from auth.organization where id = ${org}`;
       for (const id of [lead, plain, other, lead2, cust]) await pg`delete from auth.user where id = ${id}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

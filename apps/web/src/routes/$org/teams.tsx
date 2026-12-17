@@ -13,7 +13,8 @@ export const Route = createFileRoute("/$org/teams")({
     const me = await context.queryClient.ensureQueryData(meContextQuery);
     if (!me) throw redirect({ to: "/login", search: { redirect: location.href } });
   },
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(publicOrgPageQuery(params.org)),
+  // fetched again on every visit: a list cached before signing in (a visitor's: no teams) must not stay
+  loader: ({ context, params }) => context.queryClient.fetchQuery({ ...publicOrgPageQuery(params.org), staleTime: 0 }),
   component: OrgTeams,
 });
 

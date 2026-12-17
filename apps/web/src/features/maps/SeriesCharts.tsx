@@ -71,6 +71,7 @@ export function SeriesCharts(p: Props) {
           <h2 className="text-lg font-semibold tracking-tight text-white drop-shadow-sm">
             {p.siblings.length > 1 ? p.placeName : p.asset.name}
           </h2>
+          {p.asset.location.via && <p className="text-xs text-sky-100/80">{t("maps.positionVia", { place: p.asset.location.via })}</p>}
           <p className="text-xs text-sky-100/90">
             {t("maps.dashboards")}:{" "}
             {dashboardsFromTypes(

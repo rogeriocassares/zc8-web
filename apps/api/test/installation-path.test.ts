@@ -13,7 +13,7 @@ describe.skipIf(!url)("one installation path", () => {
     const [dev] = await pg`select d.id, d.asset_id from devices d where d.organization_id = ${org.id} and d.asset_id is not null limit 1`;
     const [other] = dev ? await pg`select id from assets where organization_id = ${org.id} and id <> ${dev.asset_id} limit 1` : [];
     const [item] = dev ? await pg`select id from inventory.items where device_id = ${dev.id}` : [];
-    await pg.close();
+    await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     if (!owner || !dev || !other || !item) return;
     const access = { kind: "user" as const, userId: owner.user_id, orgId: org.id, orgSlug: org.slug, role: "owner" };
     const guard = await import("../src/access/guard");
@@ -45,5 +45,41 @@ describe.skipIf(!url)("one installation path", () => {
     const [after] = await pg2`select asset_id from devices where id = ${dev.id}`;
     await pg2.close();
     expect(after.asset_id).toBe(dev.asset_id);
+  });
+});
+
+describe.skipIf(!url)("installing a device", () => {
+  test("at a new point, then moved: the route really moves it (floor-plan pins follow)", async () => {
+    const pg = new SQL(url!, { max: 1 });
+    const org = Bun.randomUUIDv7(), owner = Bun.randomUUIDv7();
+    const slug = `zz-inst-${org.slice(-6)}`;
+    await pg`insert into auth.organization (id, name, slug, created_at) values (${org}, 'zz install', ${slug}, now())`;
+    await pg`insert into auth.user (id, name, email, email_verified, created_at, updated_at) values (${owner}, 'O', ${`zz-inst-${org.slice(-6)}@example.com`}, true, now(), now())`;
+    await pg`insert into auth.member (id, organization_id, user_id, role, created_at) values (${Bun.randomUUIDv7()}, ${org}, ${owner}, 'owner', now())`;
+    try {
+      const guard = await import("../src/access/guard");
+      mock.module("../src/access/guard", () => ({ ...guard, resolveAccess: async () => ({ kind: "user", userId: owner, orgId: org, orgSlug: slug, role: "owner" }) }));
+      const { ownerDb } = await import("../src/db/client");
+      const { registerPlace, registerPoint } = await import("../src/places/register");
+      const site = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "site", name: "Campus" } as never))) as { id: string };
+      const bldg = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "building", name: "Block A", parentId: site.id } as never))) as { id: string };
+      const p1 = await ownerDb.transaction((tx) => registerPoint(tx as never, { orgId: org, name: "Main inlet", parentId: site.id }));
+      const [model] = await pg`select code from device_models limit 1`;
+      const [dev] = await pg`insert into devices (organization_id, device_model, device_type) values (${org}, ${model.code}, 'ip') returning id`;
+      const { registry: registryRoutes } = await import("../src/routes/registry");
+      const put = (body: unknown) => registryRoutes.handle(new Request(`http://localhost/api/registry/v0.1/devices/${dev.id}/installation`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+      expect((await put({ asset_id: p1.id })).status).toBe(200);
+      expect((await pg`select asset_id from devices where id = ${dev.id}`)[0].asset_id).toBe(p1.id);
+      // a new point inside the building, made by the same call
+      expect((await put({ asset_id: bldg.id, point: { name: "Block A · Energy" } })).status).toBe(200);
+      const [at] = await pg`select a.asset_name, a.parent_asset_id from devices d join assets a on a.id = d.asset_id where d.id = ${dev.id}`;
+      expect(at).toMatchObject({ asset_name: "Block A · Energy", parent_asset_id: bldg.id });
+    } finally {
+      // devices first: their delete trigger logs an inventory movement, which needs the org
+      await pg`delete from devices where organization_id = ${org}`;
+      await pg`delete from auth.organization where id = ${org}`;
+      await pg`delete from auth.user where id = ${owner}`;
+      await pg.close({ timeout: 1 });
+    }
   });
 });

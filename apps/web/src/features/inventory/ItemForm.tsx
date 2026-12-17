@@ -35,6 +35,21 @@ export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org:
   const usable = ov.locations.filter((l) => l.teamId === null || l.teamId === (v.teamId || null));
   // D88: a registered device's item: maker, model, serial and category come from Devices and its catalog model
   const isDevice = !!item?.deviceId;
+  // a storage location made here (a cabinet, shelf or bin inside a place), then chosen for this item
+  const [newLoc, setNewLoc] = useState<{ name: string; kind: string; placeId: string } | null>(null);
+  const [locError, setLocError] = useState<string | null>(null);
+  async function createLocation() {
+    if (!newLoc) return;
+    setLocError(null);
+    try {
+      const r = await whCall<{ location: { id: string } }>(org, "POST", "/locations", { name: newLoc.name.trim(), kind: newLoc.kind, placeId: newLoc.placeId, teamId: v.teamId || null });
+      await qc.invalidateQueries({ queryKey: ["inventory", org] });
+      setV((cur) => ({ ...cur, locationId: r.location.id }));
+      setNewLoc(null);
+    } catch (e) {
+      setLocError((e as Error).message);
+    }
+  }
 
   async function save() {
     setBusy(true);
@@ -147,18 +162,62 @@ export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org:
               <input className={`${input} font-mono uppercase`} maxLength={80} value={v.rfidEpc} onChange={set("rfidEpc")} placeholder="E280…" />
             </label>
           </div>
+          {/* D98: where it is mounted (a place, point or equipment) comes from Install / Move; here only where it is KEPT */}
+          {item?.assetId && (
+            <p className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">{t("inventory.form.mountedAt", { where: item.assetName ?? "" })}</p>
+          )}
           <label className={field}>
-            <span className={label}>{t("inventory.f.location")}</span>
-            <select className={input} value={v.locationId} onChange={set("locationId")}>
-              <option value="">—</option>
+            <span className={label}>{t("inventory.form.keptIn")}</span>
+            <select
+              className={input}
+              value={newLoc ? "__new" : v.locationId}
+              onChange={(e) => (e.target.value === "__new" ? setNewLoc({ name: "", kind: "cabinet", placeId: "" }) : (setNewLoc(null), setV({ ...v, locationId: e.target.value })))}
+            >
+              <option value="">{usable.length ? "—" : t("inventory.form.noStorage")}</option>
               {sortedLocations(usable, locs).map((l) => (
                 <option key={l.id} value={l.id}>
                   {locationPath(locs, l.id)}
                   {l.code ? ` (${l.code})` : ""}
                 </option>
               ))}
+              <option value="__new">{t("inventory.form.newStorage")}</option>
             </select>
           </label>
+          {newLoc && (
+            <div className="grid gap-2 rounded-lg border bg-muted/30 p-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input className={input} placeholder={t("inventory.form.storageName")} value={newLoc.name} onChange={(e) => setNewLoc({ ...newLoc, name: e.target.value })} />
+                <select className={input} value={newLoc.kind} onChange={(e) => setNewLoc({ ...newLoc, kind: e.target.value })}>
+                  {(["cabinet", "shelf", "bin", "other"] as const).map((k) => (
+                    <option key={k} value={k}>
+                      {t(`inventory.form.storageKind.${k}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <select className={input} value={newLoc.placeId} onChange={(e) => setNewLoc({ ...newLoc, placeId: e.target.value })}>
+                <option value="">{t("inventory.form.storagePlace")}</option>
+                {ov.places
+                  .filter((p) => p.category === "place")
+                  .map((p) => ({ id: p.id, label: [...p.ancestors.map((a) => ov.places.find((x) => x.id === a)?.name).filter(Boolean), p.name].join(" › ") }))
+                  .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+              </select>
+              {locError && <p className="text-xs text-destructive">{locError}</p>}
+              <div className="flex justify-end gap-2">
+                <Button type="button" size="sm" variant="ghost" onClick={() => setNewLoc(null)}>
+                  {t("common.cancel")}
+                </Button>
+                <Button type="button" size="sm" disabled={!newLoc.name.trim() || !newLoc.placeId} onClick={() => void createLocation()}>
+                  {t("inventory.form.createStorage")}
+                </Button>
+              </div>
+            </div>
+          )}
           {/* D88: devices enter through "Receive device" (the Devices form); here they are shown, not linked */}
           {isDevice ? (
             <p className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">

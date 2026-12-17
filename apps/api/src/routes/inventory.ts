@@ -20,14 +20,14 @@
 // member may check out / return / move / audit the items they see. Org stock is edited by owners/admins.
 import { oneOf } from "../lib/one-of";
 import { checkLimit } from "../billing/limits";
-import { COST_CURRENCIES } from "@zc8/types";
+import { COST_CURRENCIES, utilityOfEquipmentType, type Utility } from "@zc8/types";
 import { placeFailure, registerEquipment } from "../places/register";
 import { Elysia, t } from "elysia";
 import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL, ne } from "drizzle-orm";
 import { db, ownerDb } from "../db/client";
 import { member, organization, team, user } from "../db/auth/schema";
 import { projects } from "../db/projects/schema";
-import { assets, devices } from "../db/schema";
+import { assets, deviceModels, devices } from "../db/schema";
 import { ITEM_STATUSES, LOCATION_KINDS, items, locations, movements, settings, type Item, type ItemStatus, type MovementKind } from "../db/inventory/schema";
 import { isDenied, resolveAccess } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
@@ -107,6 +107,7 @@ const itemCols = {
   holderName: items.holderName,
   dueAt: items.dueAt,
   deviceId: items.deviceId,
+  equipmentId: items.equipmentId,
   assetId: items.assetId,
   acquiredAt: items.acquiredAt,
   value: items.value,
@@ -133,25 +134,66 @@ async function userNames(ids: (string | null | undefined)[]) {
 }
 
 type Row = Pick<Item, keyof typeof itemCols>;
+// D126/D127: every item says what it is -- kind (a device, equipment, or another thing), type (the device model's
+// equipment_type / the equipment's own, from the shared list) and utility: the measurement point's (where a device is
+// installed, the points of equipment), else what its type suggests. Equipment lists its measurement points and
+// what measures each (the devices installed at them), and the devices installed on it (a UC100 on a panel).
+export type ItemPoint = { id: string; name: string; utility: Utility | null; measure: "consumption" | "condition"; meters: { id: string; label: string; model: string }[] };
 async function decorate(ctx: Ctx, rows: Row[]) {
   const names = await userNames(rows.map((r) => r.holderUserId));
   const devIds = rows.map((r) => r.deviceId).filter((x): x is string => !!x);
   const astIds = rows.map((r) => r.assetId).filter((x): x is string => !!x);
+  const eqIds = rows.map((r) => r.equipmentId).filter((x): x is string => !!x);
   const devs = devIds.length
-    ? await db.select({ id: devices.id, devEui: devices.dev_eui, gatewayId: devices.gateway_id, serial: devices.serial_number, model: devices.device_model }).from(devices).where(and(eq(devices.organization_id, ctx.orgId), inArray(devices.id, devIds)))
+    ? await db
+        .select({ id: devices.id, devEui: devices.dev_eui, gatewayId: devices.gateway_id, serial: devices.serial_number, model: devices.device_model, assetId: devices.asset_id, type: deviceModels.equipment_type })
+        .from(devices)
+        .leftJoin(deviceModels, eq(deviceModels.code, devices.device_model))
+        .where(and(eq(devices.organization_id, ctx.orgId), inArray(devices.id, devIds)))
     : [];
   const asts = astIds.length ? await db.select({ id: assets.id, name: assets.asset_name }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, astIds))) : [];
-  const devMap = new Map(devs.map((d) => [d.id, { id: d.id, label: d.devEui ?? d.gatewayId ?? d.serial ?? d.id.slice(0, 8), model: d.model }]));
+  // equipment: its type, its points, what is installed at them / on it
+  const eqs = eqIds.length ? await db.select({ id: assets.id, type: assets.asset_type }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, eqIds))) : [];
+  const pts = eqIds.length
+    ? await db.select({ id: assets.id, name: assets.asset_name, parent: assets.parent_asset_id, utility: assets.utility, measure: assets.measure }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), eq(assets.category, "point"), inArray(assets.parent_asset_id, eqIds)))
+    : [];
+  // the points devices are installed at (a pulse counter's utility)
+  const devPoints = devs.map((d) => d.assetId).filter((x): x is string => !!x);
+  const devAt = devPoints.length ? await db.select({ id: assets.id, category: assets.category, utility: assets.utility }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, devPoints))) : [];
+  const mountIds = [...pts.map((p) => p.id), ...eqIds];
+  const mounted = mountIds.length
+    ? await db.select({ id: devices.id, at: devices.asset_id, devEui: devices.dev_eui, serial: devices.serial_number, model: devices.device_model }).from(devices).where(and(eq(devices.organization_id, ctx.orgId), inArray(devices.asset_id, mountIds)))
+    : [];
+  const meter = (d: (typeof mounted)[number]) => ({ id: d.id, label: d.devEui ?? d.serial ?? d.id.slice(0, 8), model: d.model });
+  const devMap = new Map(devs.map((d) => [d.id, d]));
   const astMap = new Map(asts.map((a) => [a.id, a.name]));
+  const eqMap = new Map(eqs.map((e) => [e.id, e.type]));
+  const atMap = new Map(devAt.map((a) => [a.id, a]));
   const now = Date.now();
-  return rows.map((r) => ({
-    ...r,
-    holder: r.holderUserId ? (names.get(r.holderUserId) ?? null) : (r.holderName ?? null),
-    device: r.deviceId ? (devMap.get(r.deviceId) ?? null) : null,
-    assetName: r.assetId ? (astMap.get(r.assetId) ?? null) : null,
-    overdue: r.status === "in_use" && !!r.dueAt && r.dueAt.getTime() < now,
-    canEdit: canEdit(ctx, r.teamId),
-  }));
+  return rows.map((r) => {
+    const d = r.deviceId ? devMap.get(r.deviceId) : undefined;
+    const kind = r.deviceId ? ("device" as const) : r.equipmentId ? ("equipment" as const) : ("other" as const);
+    const type = d ? (d.type ?? null) : r.equipmentId ? (eqMap.get(r.equipmentId) ?? null) : null;
+    const at = d?.assetId ? atMap.get(d.assetId) : undefined;
+    // D127: the supply is the point's -- where a device is installed, the points of equipment; the type only suggests
+    const pointUtility = at?.category === "point" ? ((at.utility as Utility | null) ?? null) : null;
+    const points: ItemPoint[] = r.equipmentId
+      ? pts.filter((p) => p.parent === r.equipmentId).map((p) => ({ id: p.id, name: p.name, utility: (p.utility as Utility | null) ?? null, measure: p.measure ?? "consumption", meters: mounted.filter((m) => m.at === p.id).map(meter) }))
+      : [];
+    return {
+      ...r,
+      holder: r.holderUserId ? (names.get(r.holderUserId) ?? null) : (r.holderName ?? null),
+      device: d ? { id: d.id, label: d.devEui ?? d.gatewayId ?? d.serial ?? d.id.slice(0, 8), model: d.model } : null,
+      assetName: r.assetId ? (astMap.get(r.assetId) ?? null) : null,
+      overdue: r.status === "in_use" && !!r.dueAt && r.dueAt.getTime() < now,
+      canEdit: canEdit(ctx, r.teamId),
+      kind,
+      type,
+      utility: pointUtility ?? points.find((p) => p.utility)?.utility ?? utilityOfEquipmentType(type),
+      points,
+      onIt: r.equipmentId ? mounted.filter((m) => m.at === r.equipmentId).map(meter) : [],
+    };
+  });
 }
 
 async function loadItem(ctx: Ctx, id: string) {
@@ -369,6 +411,10 @@ export const inventoryRoutes = new Elysia()
       if (query.location && UUID.test(query.location)) conds.push(eq(items.locationId, query.location));
       if (query.holder === "me") conds.push(eq(items.holderUserId, ctx.userId));
       if (query.overdue === "1") conds.push(and(eq(items.status, "in_use"), lt(items.dueAt, new Date())));
+      // D126: what kind of thing
+      if (query.kind === "device") conds.push(sql`${items.deviceId} is not null`);
+      else if (query.kind === "equipment") conds.push(sql`${items.equipmentId} is not null`);
+      else if (query.kind === "other") conds.push(and(isNull(items.deviceId), isNull(items.equipmentId)));
       const q = query.q?.trim();
       if (q) {
         const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
@@ -390,7 +436,7 @@ export const inventoryRoutes = new Elysia()
     },
     {
       params: t.Object({ org: t.String() }),
-      query: t.Object({ q: t.Optional(t.String()), status: t.Optional(t.String()), team: t.Optional(t.String()), slice: t.Optional(t.String()), location: t.Optional(t.String()), holder: t.Optional(t.String()), overdue: t.Optional(t.String()) }),
+      query: t.Object({ q: t.Optional(t.String()), status: t.Optional(t.String()), team: t.Optional(t.String()), slice: t.Optional(t.String()), location: t.Optional(t.String()), holder: t.Optional(t.String()), overdue: t.Optional(t.String()), kind: t.Optional(t.String()) }),
     },
   )
   .get(
@@ -529,13 +575,16 @@ export const inventoryRoutes = new Elysia()
         set.status = 400;
         return { error: "an item becomes a device by registering it (\"Receive device\"), or by giving its number to a device" };
       }
-      // D93: an equipment asset's item follows its asset: its name, type and where it stands are the asset's
-      // (rename it, or move it with "Move" -- PUT /api/registry/v0.1/assets/:id/placement)
+      // D93: an equipment asset's item follows its asset: its name, type and where it stands are the asset's. A new name
+      // is given to the equipment itself (its trigger renames the item); type and place change on the equipment (Move).
+      let renameEquipment: string | null = null;
       if (row.equipmentId) {
-        const locked = (["name", "category", "assetId"] as const).filter((k) => k in v && String((v as Record<string, unknown>)[k] ?? "") !== String((row as Record<string, unknown>)[k] ?? ""));
+        if ("name" in v && v.name && v.name.trim() && v.name.trim() !== row.name) renameEquipment = v.name.trim();
+        delete (v as Record<string, unknown>).name;
+        const locked = (["category", "assetId"] as const).filter((k) => k in v && String((v as Record<string, unknown>)[k] ?? "") !== String((row as Record<string, unknown>)[k] ?? ""));
         if (locked.length) {
           set.status = 400;
-          return { error: `this item is an asset: ${locked.join(", ")} follow the asset (rename or move the asset)` };
+          return { error: `this item is equipment: its ${locked.map((k) => (k === "assetId" ? "place" : "type")).join(" and ")} change on the equipment (Inventory › Equipment › Move)` };
         }
       }
       // D81/D86: a device-linked item is installed where its device is mounted -- change that with the install
@@ -556,6 +605,8 @@ export const inventoryRoutes = new Elysia()
       }
       try {
         const [it] = await db.transaction(async (tx) => {
+          // the equipment's new name (its trigger renames this item in the same transaction)
+          if (renameEquipment && row.equipmentId) await tx.update(assets).set({ asset_name: renameEquipment, updated_at: new Date() }).where(and(eq(assets.id, row.equipmentId), eq(assets.organization_id, ctx.orgId)));
           const out = await tx.update(items).set({ ...v, updatedAt: new Date() }).where(eq(items.id, row.id)).returning();
           const fields = Object.keys(v).filter((k) => String((row as Record<string, unknown>)[k] ?? "") !== String((v as Record<string, unknown>)[k] ?? ""));
           if (fields.length)

@@ -7,7 +7,7 @@
 //   POST /api/platform/catalog/vendors, POST /api/platform/catalog/models,
 //   PUT|DELETE /api/platform/catalog/models/:code/sensors/:type   (type must be in sensor_types)
 //   PATCH /api/platform/catalog/sensor-types/:code                 description (unit/kind/value type: record.Units)
-//   PATCH /api/platform/catalog/models/:code                       { data_class } (D79)
+//   PATCH /api/platform/catalog/models/:code                       { data_class? (D79), equipment_type? (D126) }
 //     Model codes are the decoder routing key (lowercase model_submodel, CLAUDE.md "Routing key
 //     table") -- a model is only useful once packages/go-parse has a decoder for it.
 //
@@ -26,7 +26,7 @@ import { plans, subscription } from "../db/billing/schema";
 import { CHARGED_METRICS } from "../billing/usage";
 import { slugify } from "../lib/slug";
 import { setOrgPlan as setPlan, syncPlanApps } from "../billing/limits";
-import { DATA_CLASS_CODES } from "@zc8/types";
+import { DATA_CLASS_CODES, EQUIPMENT_TYPE_CODES } from "@zc8/types";
 import { APP_SLUGS, RESERVED_ORG_SLUGS } from "@zc8/types";
 import { oneOf } from "../lib/one-of";
 import { adminRefusal } from "../access/platform-admin";
@@ -305,7 +305,11 @@ export const platformRoutes = new Elysia()
     async ({ request, set, params, body }) => {
       const ctx = await requirePlatformAdmin(request, set);
       if ("error" in ctx) return ctx;
-      const [row] = await db.update(deviceModels).set({ data_class: body.data_class, updated_at: new Date() }).where(eq(deviceModels.code, params.code)).returning({ code: deviceModels.code });
+      // absent = unchanged; D126: equipment_type from the shared list (EQUIPMENT_TYPES), null = none
+      const patch: Partial<typeof deviceModels.$inferInsert> = { updated_at: new Date() };
+      if (body.data_class !== undefined) patch.data_class = body.data_class;
+      if (body.equipment_type !== undefined) patch.equipment_type = body.equipment_type as string | null;
+      const [row] = await db.update(deviceModels).set(patch).where(eq(deviceModels.code, params.code)).returning({ code: deviceModels.code });
       if (!row) {
         set.status = 404;
         return { error: "model not found" };
@@ -314,8 +318,8 @@ export const platformRoutes = new Elysia()
     },
     {
       params: t.Object({ code: t.String() }),
-      body: t.Object({ data_class: t.Nullable(oneOf(DATA_CLASS_CODES)) }),
-      detail: { summary: "Set a model's data class (D79)", tags: ["platform"] },
+      body: t.Object({ data_class: t.Optional(t.Nullable(oneOf(DATA_CLASS_CODES))), equipment_type: t.Optional(t.Nullable(oneOf(EQUIPMENT_TYPE_CODES))) }),
+      detail: { summary: "Set a model's data class (D79) and/or what it is (equipment type, D126)", tags: ["platform"] },
     },
   )
   .put(

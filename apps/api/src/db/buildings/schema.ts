@@ -22,6 +22,7 @@ import { organization, team, user } from "../auth/schema";
 import { assets, devices } from "../schema";
 import { jsonb } from "../jsonb";
 import { bytea } from "../content/schema";
+import type { PlaceNumbering } from "@zc8/types";
 
 export const buildings = pgSchema("buildings");
 
@@ -33,7 +34,7 @@ export const BOOKING_MODES = ["off", "open", "approval"] as const;
 export type BookingMode = (typeof BOOKING_MODES)[number];
 export const BOOKING_STATUSES = ["confirmed", "pending", "rejected", "cancelled"] as const;
 // what a space is used for: indoor uses, then outdoor ones (D94: a soccer field, a parking lot, a garden, a crop field)
-export const SPACE_USES = ["classroom", "lab", "office", "meeting", "auditorium", "library", "hallway", "restroom", "kitchen", "storage", "technical", "sports", "parking", "garden", "crop_field", "event", "other"] as const;
+export const SPACE_USES = ["classroom", "lab", "office", "meeting", "auditorium", "library", "hallway", "restroom", "kitchen", "restaurant", "storage", "technical", "sports", "parking", "garden", "crop_field", "event", "other"] as const;
 export type Rect = { x: number; y: number; w: number; h: number };
 
 export const placeDetails = buildings.table(
@@ -50,6 +51,10 @@ export const placeDetails = buildings.table(
     shape: jsonb("shape").$type<Rect | null>(), // rooms/zones: rectangle on the parent floor's plan
     sort: integer("sort").notNull().default(0),
     booking: text("booking").$type<BookingMode>().notNull().default("off"),
+    // D125: a room / zone / area's own number as written ("308", "20", "01"); the code is formatted from it
+    number: text("number"),
+    // D125: a building's (or site's) code formats for its floors and rooms; null = PLACE_NUMBERING_DEFAULT
+    numbering: jsonb("numbering").$type<PlaceNumbering | null>(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

@@ -116,7 +116,7 @@ export async function registerPlace(tx: Tx, i: PlaceInput) {
 }
 
 // A measurement point: in a place or in equipment (a panel's circuit), never at the top.
-export type PointInput = { orgId: string; name: string; parentId: string; teamId?: string | null; coords?: unknown; type?: string | null };
+export type PointInput = { orgId: string; name: string; parentId: string; teamId?: string | null; coords?: unknown; type?: string | null; measure?: "consumption" | "condition" | null };
 
 export async function registerPoint(tx: Tx, i: PointInput) {
   const name = i.name.trim();
@@ -132,6 +132,7 @@ export async function registerPoint(tx: Tx, i: PointInput) {
       asset_slug: await uniqueSlug(tx, i.orgId, name),
       asset_type: i.type?.trim().toLowerCase().replace(/\s+/g, "_") || null, // what is measured: water, energy, gas...
       category: "point",
+      measure: i.measure ?? null, // D127: consumption (null) or condition
       parent_asset_id: parent.id,
       asset_coords: (i.coords as never) ?? null,
     })

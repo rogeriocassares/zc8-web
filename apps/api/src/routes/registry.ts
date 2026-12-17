@@ -683,7 +683,7 @@ export const registry = new Elysia()
           await tx.delete(planPlacements).where(
             and(
               eq(planPlacements.deviceId, d.id),
-              assetId ? sql`not (${planPlacements.planAssetId} = ${assetId}::uuid or ${planPlacements.planAssetId} = any((select ancestors from public.assets where id = ${assetId}::uuid)))` : undefined,
+              assetId ? sql`not (${planPlacements.planAssetId} = ${assetId}::uuid or ${planPlacements.planAssetId} = any(coalesce((select ancestors from public.assets where id = ${assetId}::uuid), '{}'::uuid[])))` : undefined,
             ),
           );
           // D93: a tracker on a mobile asset (a vehicle) reports the vehicle's position: class vehicle (2-year retention),
@@ -719,7 +719,7 @@ export const registry = new Elysia()
       if (!p) return (set.status = 400), { error: "place or equipment not found in this organization" };
       if (!canEditTeamRow(await teamRights(access), p.team_id)) return (set.status = 403), NOT_YOURS;
       try {
-        const row = await db.transaction((tx) => registerPoint(tx, { orgId: access.orgId, name: body.name, type: body.type ?? null, parentId: p.id, teamId: p.team_id, coords: body.coords ?? null }));
+        const row = await db.transaction((tx) => registerPoint(tx, { orgId: access.orgId, name: body.name, type: body.type ?? null, parentId: p.id, teamId: p.team_id, coords: body.coords ?? null, measure: body.measure ?? null }));
         set.status = 201;
         return row;
       } catch (e) {
@@ -729,8 +729,8 @@ export const registry = new Elysia()
       }
     },
     {
-      body: t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), parent_id: t.String({ format: "uuid" }), type: t.Optional(t.Nullable(t.String({ maxLength: 40 }))), coords: t.Optional(t.Nullable(coordsSchema)) }),
-      detail: { summary: "Create a measurement point (D94)", tags: ["registry"] },
+      body: t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), parent_id: t.String({ format: "uuid" }), type: t.Optional(t.Nullable(t.String({ maxLength: 40 }))), coords: t.Optional(t.Nullable(coordsSchema)), measure: t.Optional(t.Nullable(oneOf(["consumption", "condition"]))) }),
+      detail: { summary: "Create a measurement point (D94; measure: consumption or condition, D127)", tags: ["registry"] },
     },
   )
   // D93: where a device or an asset is -- followed, never typed: device -> asset -> place tree (+ GPS for mobile assets).

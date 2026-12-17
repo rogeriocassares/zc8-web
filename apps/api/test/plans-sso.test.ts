@@ -8,7 +8,7 @@ describe.skipIf(!url)("plans and SSO", () => {
   test("plan rows: Education and Enterprise have SSO; Free and Education one per owner", async () => {
     const pg = new SQL(url!, { max: 1 });
     const rows = await pg`select code, sso, max_per_owner from billing.plans where code in ('free', 'pro', 'enterprise', 'education') order by code`;
-    await pg.close();
+    await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     const by = Object.fromEntries(rows.map((r: { code: string; sso: boolean; max_per_owner: number }) => [r.code, r]));
     if (!by.education) return; // a database without the billing seeds
     expect(by.education.sso).toBe(true);
@@ -46,7 +46,7 @@ describe.skipIf(!url)("plans and SSO", () => {
       await pg`delete from auth.member where organization_id = ${id}`;
       await pg`delete from auth.organization where id = ${id}`;
       await pg`delete from auth.user where id = ${owner.user_id}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

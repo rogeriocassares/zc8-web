@@ -67,7 +67,7 @@ describe.skipIf(!url)("cost KPIs", () => {
     const pg = new SQL(url!, { max: 1 });
     const [org] = await pg`select id, slug from auth.organization limit 1`;
     const [sum] = await pg`select count(*)::int n, count(value)::int priced, coalesce(sum(value), 0)::float8 cost from inventory.items where organization_id = ${org.id}`;
-    await pg.close();
+    await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     mock.module("../src/routes/inventory", () => ({
       ...real,
       access: async () => ({ orgId: org.id, orgSlug: org.slug, userId: "00000000-0000-7000-8000-000000000001", rights: { orgAdmin: true, member: new Set(), lead: new Set() }, slice: null }),
@@ -134,7 +134,7 @@ describe.skipIf(!url)("item cost, installation cost and the installation report"
     const pg = new SQL(url!, { max: 1 });
     const [org] = await pg`select id, slug from auth.organization limit 1`;
     const [place] = await pg`select id, asset_name from assets where organization_id = ${org.id} limit 1`;
-    if (!place) return void (await pg.close());
+    if (!place) return void (await pg.close({ timeout: 1 }));
     const [cur] = await pg`select coalesce((select currency from inventory.settings where organization_id = ${org.id}), 'BRL') c`;
     const [item] = await pg`insert into inventory.items (organization_id, name, status, asset_id) values (${org.id}, 'test item (D98 report)', 'installed', ${place.id}) returning id`;
     mock.module("../src/routes/inventory", () => ({
@@ -165,7 +165,7 @@ describe.skipIf(!url)("item cost, installation cost and the installation report"
     } finally {
       await pg`delete from inventory.installation_costs where item_id = ${item.id}`;
       await pg`delete from inventory.items where id = ${item.id}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

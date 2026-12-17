@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { PLACE_METRICS, deviceMetric, rollup, type PlaceMetric, type PlaceMetricKey } from "@zc8/types";
+import { PLACE_METRICS, deviceMetric, rollup, type PlaceMetric, type PlaceMetricKey, type PlaceNumbering } from "@zc8/types";
 import { API_URL, apiFetch } from "@/lib/api";
 import { fmtNumber } from "@/i18n";
 
@@ -13,7 +13,7 @@ export const isSpaceKind = (k: PlaceKind) => SPACE_KINDS.includes(k);
 // the kinds with a position and an outline on the map
 export const MAPPED_PLACE_KINDS: readonly PlaceKind[] = ["site", "building", "area"];
 // indoor uses, then outdoor ones (a soccer field, a parking lot, a garden, a crop field)
-export const SPACE_USES = ["classroom", "lab", "office", "meeting", "auditorium", "library", "hallway", "restroom", "kitchen", "storage", "technical", "sports", "parking", "garden", "crop_field", "event", "other"] as const;
+export const SPACE_USES = ["classroom", "lab", "office", "meeting", "auditorium", "library", "hallway", "restroom", "kitchen", "restaurant", "storage", "technical", "sports", "parking", "garden", "crop_field", "event", "other"] as const;
 export type GeoPolygon = { type: "Polygon"; coordinates: [number, number][][] };
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -31,6 +31,9 @@ export type Place = {
   // a place people use (room, zone, area)
   space: boolean;
   level: number | null;
+  // D125: a room / zone / area's number as written on the door; a building's (or site's) code formats
+  number: string | null;
+  numbering: PlaceNumbering | null;
   areaM2: number | null;
   capacity: number | null;
   use: string | null;
@@ -158,6 +161,26 @@ export const placeLabel = (p: { name: string; code?: string | null }) => (p.code
 // D103: the next code by the convention, from the parent's code -- a building "A" (next free letter), its floor "A-2"
 // (basement "A-S1"), a room on it "A-201" (2-digit sequence; directly in a building "A-001"), a zone / area inside
 // a coded place "A-201-01". Empty when the parent has no code (a site: free). The API checks format and uniqueness.
+// A code written in the place's name -- "Bloco W" -> W, "Sala U-20" -> U-20, "Bloco W300" -> W300, "Lab H-105" -> H-105:
+// the last word made of 1-3 letters and a number (hyphen optional), else a name that is just "Bloco X".
+// null when the name has none ("Laboratório de Controles"). The place form fills the code from it and keeps it in step
+// with the name until a code is typed by hand.
+const LEAD_WORD = /^(bloco|block|predio|edificio|building|torre|tower|sala|room|lab|laboratorio|andar|piso|floor|pavimento|level|nivel)$/i;
+export function codeFromName(name: string): string | null {
+  const words = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[\s,;:·()]+/)
+    .filter(Boolean);
+  for (let i = words.length - 1; i >= 0; i--) {
+    const w = words[i]!;
+    if (/^[A-Za-z]{1,3}-?\d{1,4}[A-Za-z]?$/.test(w) || /^[A-Za-z]{1,3}-\d{1,4}(-[A-Za-z0-9]{1,4})*$/.test(w)) return w.toUpperCase();
+  }
+  // only the whole name: "Restaurante - Bloco N" is in building N, not building N itself
+  if (words.length === 2 && LEAD_WORD.test(words[0]!) && /^[A-Z0-9]{1,3}$/.test(words[1]!)) return words[1]!;
+  return null;
+}
+
 export function suggestPlaceCode(places: Place[], kind: PlaceKind, parentId: string | null, level: number | null): string {
   const parent = parentId ? places.find((p) => p.id === parentId) : undefined;
   const pc = parent?.code ?? "";

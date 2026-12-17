@@ -59,7 +59,8 @@ describe.skipIf(!url)("sign-up by plan", () => {
         }
         await pg`delete from auth.user where id = ${id}`;
       }
-      await pg.close();
+      // with a timeout: in a full run Bun's SQL client close() here waited forever (every query above had finished)
+      await pg.close({ timeout: 1 });
     }
   });
 });

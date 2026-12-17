@@ -56,6 +56,8 @@ export interface MapLayer {
 }
 export * from "./apps";
 export * from "./places";
+export * from "./place-code";
+export * from "./equipment-types";
 export * from "./centers";
 export * from "./costs";
 export * from "./devices";

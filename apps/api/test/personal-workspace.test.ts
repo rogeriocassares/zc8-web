@@ -32,7 +32,7 @@ describe.skipIf(!url)("personal workspace", () => {
         await pg`delete from auth.organization where id = ${orgId}`;
       }
       await pg`delete from auth.user where id = ${u}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

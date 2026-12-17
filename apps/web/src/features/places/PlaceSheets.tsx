@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { FLOOR_CODE_FORMATS, ROOM_CODE_FORMATS, PLACE_NUMBERING_DEFAULT, formatPlaceCode, formattedCode, type PlaceNumbering } from "@zc8/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { installDevice } from "@/features/registry/install";
-import { PointsIn } from "@/features/registry/Points";
 import { Search, Trash2 } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { PLACE_PARENT, PLACE_ROOT, placeLabel, suggestPlaceCode, placesCall, BOOKING_MODES, candidatesQuery, isSpaceKind, MAPPED_PLACE_KINDS, SPACE_USES, type BookingMode, type GeoPolygon, type Overview, type Place, type PlaceKind } from "@/lib/places";
+import { PLACE_PARENT, PLACE_ROOT, placeLabel, suggestPlaceCode, codeFromName, placesCall, BOOKING_MODES, candidatesQuery, isSpaceKind, MAPPED_PLACE_KINDS, SPACE_USES, type BookingMode, type GeoPolygon, type Overview, type Place, type PlaceKind } from "@/lib/places";
 import { BoundaryMap } from "./BoundaryMap";
 import { t } from "@/i18n";
 
@@ -16,6 +16,17 @@ const HAS_COORDS = MAPPED_PLACE_KINDS;
 
 // Create (kind + parent given) or edit (place given) any place. Rooms, zones and areas are spaces (use, capacity,
 // booking); sites, buildings and areas have a position and an outline on the map (D94).
+// The place a place is in, for its map: the nearest one up the tree with an outline or a pin.
+function placeWithin(places: Place[], parentId: string | null) {
+  for (let id = parentId, i = 0; id && i < 10; i++) {
+    const up = places.find((p) => p.id === id);
+    if (!up) break;
+    if (up.boundary || up.coords) return { boundary: up.boundary ?? null, pin: up.coords ? { lat: up.coords.latitude, lng: up.coords.longitude } : null };
+    id = up.parentId;
+  }
+  return null;
+}
+
 export function PlaceSheet({
   org,
   ov,
@@ -40,6 +51,8 @@ export function PlaceSheet({
     parentId: place?.parentId ?? create?.parentId ?? null,
     teamId: place?.teamId ?? (create?.parentId ? undefined : ov.orgAdmin ? null : (ov.leadTeams[0] ?? null)),
     level: place?.level?.toString() ?? "",
+    number: place?.number ?? "",
+    numbering: (place?.numbering ?? null) as PlaceNumbering | null,
     areaM2: place?.areaM2?.toString() ?? "",
     capacity: place?.capacity?.toString() ?? "",
     use: place?.use ?? "",
@@ -48,13 +61,32 @@ export function PlaceSheet({
     lng: place?.coords?.longitude.toString() ?? "",
   });
   const parents = ov.places.filter((s) => PARENT[kind].includes(s.kind) && s.id !== place?.id);
-  // D103: a new place's code is suggested from its parent and floor until the user types one
-  const [codeTyped, setCodeTyped] = useState(!!place);
+  // D125: the code is formatted from the floor's level / the room's number and the building's numbering; else (D103) it
+  // follows a code written in the name ("Bloco W" -> W); else a new place's is suggested from its parent -- all until the
+  // user types one. Editing: a code that is what the format (or the name) gave keeps following; one typed by hand stays.
+  const formatted = formattedCode(ov.places, place?.id ?? "", {
+    kind,
+    parentId: f.parentId,
+    level: kind === "floor" && f.level.trim() !== "" ? Number(f.level) : null,
+    number: f.number,
+    numbering: f.numbering,
+  });
+  const [codeTyped, setCodeTyped] = useState(!!place?.code && place.code !== codeFromName(place.name) && place.code !== formattedCode(ov.places, place.id));
   const suggested = suggestPlaceCode(ov.places, kind, f.parentId, kind === "floor" && f.level.trim() !== "" ? Number(f.level) : null);
+  const fromName = codeFromName(f.name);
   // A building's (or site's) next letter is only a guess: shown as a hint, never filled in. Floors, rooms, zones and areas
   // follow their parent's code, so theirs is filled in until the user types.
   const guessOnly = kind === "building" || kind === "site";
-  const code = codeTyped || guessOnly ? f.code : suggested;
+  // the old next-free suggestion only where no format applies (a zone or area without a number); floors and rooms follow
+  // the building's numbering, "No code" included
+  const fallback = kind === "zone" || kind === "area" ? suggested : "";
+  const code = codeTyped ? f.code : (formatted ?? fromName ?? (place?.code || (guessOnly ? f.code : fallback)));
+  // what this building's numbering makes, as an example (its own code, floor 3, room 308 / unit 08)
+  const example = (n: PlaceNumbering) => {
+    const b = code.trim() || null;
+    return { floor: formatPlaceCode(n, "floor", { building: b, level: 3, number: null }), room: formatPlaceCode(n, "room", { building: b, level: 3, number: n.room === "floorUnit" ? "08" : "308" }) };
+  };
+  const within = placeWithin(ov.places, f.parentId);
   const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
   const save = useMutation({
     mutationFn: async () => {
@@ -64,6 +96,8 @@ export function PlaceSheet({
         name: f.name,
         code: code.trim() || null,
         level: kind === "floor" ? num(f.level) : undefined,
+        number: isSpace ? f.number.trim() || null : undefined,
+        numbering: guessOnly ? f.numbering : undefined,
         areaM2: num(f.areaM2),
         capacity: isSpace ? num(f.capacity) : undefined,
         use: isSpace ? f.use || null : undefined,
@@ -118,8 +152,51 @@ export function PlaceSheet({
               }}
               className={`${input} font-mono uppercase`}
             />
-            <span className="mt-1 block text-xs text-muted-foreground">{codeTyped || guessOnly || !suggested ? t("places.codeHelp") : t("places.codeSuggested")}</span>
+            <span className="mt-1 block text-xs text-muted-foreground">{!codeTyped && formatted ? t("places.codeFormatted") : !codeTyped && fromName ? t("places.codeFromName") : codeTyped || guessOnly || !suggested || place?.code ? t("places.codeHelp") : t("places.codeSuggested")}</span>
           </label>
+          {isSpace && (
+            <label>
+              <span className={label}>{t("places.number.label")}</span>
+              <input maxLength={20} value={f.number} onChange={(e) => setF({ ...f, number: e.target.value.toUpperCase() })} placeholder={t("places.number.placeholder")} className={`${input} font-mono uppercase`} />
+              <span className="mt-1 block text-xs text-muted-foreground">{t("places.number.help")}</span>
+            </label>
+          )}
+          {guessOnly && (
+            <fieldset className="rounded-md border p-3">
+              <legend className="px-1 text-sm font-medium">{t("places.numbering.title")}</legend>
+              <div className="grid grid-cols-2 gap-3">
+                <label>
+                  <span className={label}>{t("places.numbering.floors")}</span>
+                  <select value={(f.numbering ?? PLACE_NUMBERING_DEFAULT).floor} onChange={(e) => setF({ ...f, numbering: { ...(f.numbering ?? PLACE_NUMBERING_DEFAULT), floor: e.target.value as PlaceNumbering["floor"] } })} className={input}>
+                    {FLOOR_CODE_FORMATS.map((k) => (
+                      <option key={k} value={k}>
+                        {t(`places.numbering.floor.${k}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className={label}>{t("places.numbering.rooms")}</span>
+                  <select value={(f.numbering ?? PLACE_NUMBERING_DEFAULT).room} onChange={(e) => setF({ ...f, numbering: { ...(f.numbering ?? PLACE_NUMBERING_DEFAULT), room: e.target.value as PlaceNumbering["room"] } })} className={input}>
+                    {ROOM_CODE_FORMATS.map((k) => (
+                      <option key={k} value={k}>
+                        {t(`places.numbering.room.${k}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {(() => {
+                const ex = example(f.numbering ?? PLACE_NUMBERING_DEFAULT);
+                return (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {t("places.numbering.example", { floor: ex.floor ?? "—", room: ex.room ?? "—" })}
+                  </p>
+                );
+              })()}
+              <p className="mt-1 text-xs text-muted-foreground">{t("places.numbering.help")}</p>
+            </fieldset>
+          )}
           {PARENT[kind].length > 0 && (
             <label>
               <span className={label}>{t("places.inside")}</span>
@@ -219,7 +296,11 @@ export function PlaceSheet({
                 org={org}
                 value={place?.boundary ?? null}
                 center={num(f.lat) !== null && num(f.lng) !== null ? { lat: num(f.lat)!, lng: num(f.lng)! } : null}
+                within={within}
                 onChange={setBoundary}
+                onPin={(p) => setF((cur) => ({ ...cur, lat: p ? p.lat.toFixed(7) : "", lng: p ? p.lng.toFixed(7) : "" }))}
+                // "My location" on a place without coordinates fills them in
+                onLocate={(p) => setF((cur) => (!cur.lat.trim() && !cur.lng.trim() ? { ...cur, lat: p.lat.toFixed(6), lng: p.lng.toFixed(6) } : cur))}
               />
             </div>
           )}
@@ -242,12 +323,7 @@ export function PlaceSheet({
             </button>
           </div>
         </form>
-        {/* D101: the measurement points in this place (made when a meter is installed) */}
-        {place && (
-          <div className="px-4 pb-6">
-            <PointsIn parentId={place.id} canEdit />
-          </div>
-        )}
+        {/* the measurement points are on the place's page now (PlacesApp PlaceView) */}
       </SheetContent>
     </Sheet>
   );

@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useRef, useState } from "react";
+import { PointsIn } from "@/features/registry/Points";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Building2, CalendarDays, CheckSquare, ChevronRight, Cpu, DoorOpen, Layers, MapPinned, MonitorSmartphone, Pencil, Plus, Rows3, Settings, Trees } from "lucide-react";
+import { Building2, CalendarDays, PackageSearch, CheckSquare, ChevronRight, Cpu, DoorOpen, Layers, MapPinned, MonitorSmartphone, Pencil, Plus, Rows3, Settings, Trees } from "lucide-react";
 import { PLACE_METRICS, band, type PlaceMetric, type PlaceMetricKey } from "@zc8/types";
 import {
   addDays,
@@ -27,12 +28,14 @@ import {
 } from "@/lib/places";
 import type { PlacesTab } from "@/routes/$org/places";
 import { RoomComputers, SoftwareSearch } from "./Software";
+import { ToPlaceTab } from "./ToPlace";
+import { useToPlaceCount } from "./to-place";
 import { RoomAgenda, ScheduleTab } from "./Schedule";
 import { dateInput, parseDate, useNow } from "./helpers";
 import { AccessSheet } from "./AccessSheet";
 import { DevicesSheet, GroupPlaceSheet, PlaceSheet } from "./PlaceSheets";
 import { PlanPanel } from "./PlanPanel";
-import { PlaceName } from "./PlaceName";
+import { PlaceName, type PlaceLabelShow } from "./PlaceName";
 import { History } from "./History";
 import { t, fmtDateTime } from "@/i18n";
 
@@ -54,9 +57,117 @@ const TABS: { key: PlacesTab; icon: typeof Building2 }[] = [
   { key: "places", icon: Building2 },
   { key: "schedule", icon: CalendarDays },
   { key: "software", icon: MonitorSmartphone },
+  { key: "toPlace", icon: PackageSearch },
 ];
 
-export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: string; placeId?: string; metricKey: PlaceMetricKey; tab: PlacesTab; q: string; day?: string }) {
+// No value shown (the chips cleared): nothing in the tree, neutral plans, no history chart.
+const NO_METRIC = { key: "none", types: [], agg: "avg", unit: "", digits: 0 } as unknown as PlaceMetric;
+
+// The place tree's width on large screens: dragged (or arrow keys) on its right edge, double-click = default.
+// Remembered per browser -- a viewer convenience, so storage may fail silently.
+const TREE_W = { min: 224, max: 640, def: 288, key: "zc8.places.treeWidth" };
+function useTreeWidth() {
+  const [w, setW] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem(TREE_W.key));
+      return v >= TREE_W.min && v <= TREE_W.max ? v : TREE_W.def;
+    } catch {
+      return TREE_W.def;
+    }
+  });
+  const set = (v: number) => {
+    const c = Math.round(Math.min(TREE_W.max, Math.max(TREE_W.min, v)));
+    setW(c);
+    try {
+      localStorage.setItem(TREE_W.key, String(c));
+    } catch {
+      /* private window: the width just isn't remembered */
+    }
+  };
+  return [w, set] as const;
+}
+
+// What the tree's rows show: code and name, only the code, or only the name. Per browser (a viewer convenience).
+const LABEL_KEY = "zc8.places.treeLabel";
+const TreeLabel = createContext<PlaceLabelShow>("both");
+function useTreeLabel() {
+  const [v, setV] = useState<PlaceLabelShow>(() => {
+    try {
+      const x = localStorage.getItem(LABEL_KEY);
+      return x === "code" || x === "name" ? x : "both";
+    } catch {
+      return "both";
+    }
+  });
+  const set = (x: PlaceLabelShow) => {
+    setV(x);
+    try {
+      localStorage.setItem(LABEL_KEY, x);
+    } catch {
+      /* not remembered */
+    }
+  };
+  return [v, set] as const;
+}
+
+function LabelChips({ value, onChange }: { value: PlaceLabelShow; onChange: (v: PlaceLabelShow) => void }) {
+  return (
+    <div role="radiogroup" aria-label={t("places.label.title")} className="inline-flex shrink-0 rounded-md border p-0.5 text-[11px]">
+      {(["both", "code", "name"] as const).map((k) => (
+        <button
+          key={k}
+          type="button"
+          role="radio"
+          aria-checked={value === k}
+          onClick={() => onChange(k)}
+          title={t(`places.label.${k}Help`)}
+          className={`rounded px-1.5 py-0.5 ${value === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+        >
+          {t(`places.label.${k}`)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TreeResizer({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const start = useRef<{ x: number; w: number } | null>(null);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("places.resizeTree")}
+      aria-valuemin={TREE_W.min}
+      aria-valuemax={TREE_W.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      title={t("places.resizeTree")}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = { x: e.clientX, w: width };
+      }}
+      onPointerMove={(e) => start.current && onWidth(start.current.w + e.clientX - start.current.x)}
+      onPointerUp={() => (start.current = null)}
+      onPointerCancel={() => (start.current = null)}
+      onDoubleClick={() => onWidth(TREE_W.def)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") onWidth(width - 16);
+        else if (e.key === "ArrowRight") onWidth(width + 16);
+        else return;
+        e.preventDefault();
+      }}
+      className="group absolute top-0 -right-3 z-10 hidden h-full w-3 cursor-col-resize touch-none justify-center lg:flex"
+    >
+      <span className="h-full w-0.5 rounded-full bg-transparent transition-colors group-hover:bg-primary/40 group-focus-visible:bg-primary group-active:bg-primary" />
+    </div>
+  );
+}
+
+export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: string; placeId?: string; metricKey: PlaceMetricKey | "none"; tab: PlacesTab; q: string; day?: string }) {
+  const [treeW, setTreeW] = useTreeWidth();
+  const toPlace = useToPlaceCount();
+  const [treeLabel, setTreeLabel] = useTreeLabel();
   const { data: ov, error } = useQuery(overviewQuery(org));
   const { data: live } = useQuery(liveQuery(org));
   const navigate = useNavigate({ from: "/$org/places" });
@@ -92,9 +203,9 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
       search: (s) => ({ ...s, day: dateInput(d) }),
       replace: true,
     });
-  const metric = metricOf(metricKey);
+  const metric = metricKey === "none" ? NO_METRIC : metricOf(metricKey);
   const go = (place?: string) => void navigate({ search: (s) => ({ ...s, place }) });
-  const setMetric = (m: PlaceMetricKey) => void navigate({ search: (s) => ({ ...s, metric: m }), replace: true });
+  const setMetric = (m: PlaceMetricKey | "none") => void navigate({ search: (s) => ({ ...s, metric: m }), replace: true });
   const refresh = () => void qc.invalidateQueries({ queryKey: ["places", org] });
 
   if (error) return <p className="p-6 text-sm text-destructive">{error.message}</p>;
@@ -150,11 +261,13 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
             className={`-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${tab === key ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             <I className="size-4" /> {t(`places.tabs.${key}`)}
+            {key === "toPlace" && toPlace > 0 && <span className="rounded-full bg-amber-500/20 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-200">{toPlace}</span>}
           </button>
         ))}
       </nav>
 
       {tab === "schedule" && <ScheduleTab org={org} ov={ov} day={dayDate} setDay={setDay} open={openPlace} />}
+      {tab === "toPlace" && <ToPlaceTab />}
       {tab === "software" && <SoftwareSearch org={org} ov={ov} live={live} q={q} setQ={setQ} open={openPlace} />}
 
       {tab === "places" && (
@@ -165,15 +278,22 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
                 key={m.key}
                 role="tab"
                 aria-selected={m.key === metricKey}
-                onClick={() => setMetric(m.key)}
+                onClick={() => setMetric(m.key === metricKey ? "none" : m.key)} // a second click hides it
                 className={`shrink-0 rounded-full border px-3 py-1 text-sm ${m.key === metricKey ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}
               >
                 {t(`places.metrics.${m.key}`)}
               </button>
             ))}
+            {metricKey !== "none" && (
+              <button type="button" onClick={() => setMetric("none")} className="shrink-0 rounded-full px-3 py-1 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                {t("places.clearMetric")}
+              </button>
+            )}
           </div>
 
-          <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[18rem_1fr]">
+          <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[var(--tree-w)_1fr]" style={{ "--tree-w": `${treeW}px` } as import("react").CSSProperties}>
+            <div className="relative min-w-0">
+            <TreeResizer width={treeW} onWidth={setTreeW} />
             <nav aria-label={t("places.tree")} className="rounded-xl border bg-card p-2 shadow-xs lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto">
               <DropTarget
                 rows={false}
@@ -197,6 +317,8 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
                 aria-label={t("places.findPlace")}
                 className="mb-1 h-8 w-full rounded-md border bg-background px-2 text-sm"
               />
+              <div className="mb-1 flex items-start gap-1">
+              <div className="min-w-0 flex-1">
               {ov.places.some((p) => p.canEdit) && (
                 <GroupBar
                   ov={ov}
@@ -209,6 +331,9 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
                   onEdit={() => setSheet({ group: ov.places.filter((p) => picked.has(p.id)) })}
                 />
               )}
+              </div>
+              <LabelChips value={treeLabel} onChange={setTreeLabel} />
+              </div>
               {moveMsg && <p className={`mb-1 rounded px-2 py-1 text-xs ${moveMsg.error ? "bg-destructive/10 text-destructive" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"}`}>{moveMsg.text}</p>}
               {treeQ.trim() ? (
                 <ul className="grid gap-0.5">
@@ -216,7 +341,7 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
                     <li key={p.id}>
                       {picking && p.canEdit && <input type="checkbox" checked={picked.has(p.id)} onChange={() => pick(p.id)} aria-label={t("places.group.pick", { name: p.name })} className="float-left mt-2 ml-1 mr-1" />}
                       <button type="button" onClick={() => (go(p.id), setTreeQ(""))} className={`w-full rounded-md px-2 py-1 text-left text-sm ${placeId === p.id ? "bg-accent" : "hover:bg-muted"}`}>
-                        <PlaceName p={p} />
+                        <PlaceName p={p} show={treeLabel} />
                         <span className="block truncate text-[11px] text-muted-foreground">{pathTo(ov.places, p.id).slice(0, -1).map((x) => x.name).join(" › ")}</span>
                       </button>
                     </li>
@@ -224,11 +349,12 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
                   {!found.length && <li className="px-2 py-1 text-sm text-muted-foreground">{t("places.noMatch")}</li>}
                 </ul>
               ) : roots.length ? (
-                roots.map((b) => <TreeNode key={b.id} s={b} ov={ov} live={live} metric={metric} sel={placeId} go={go} depth={0} onDrop={(d, target, w) => dropPlace(org, ov, d, target, w, qc, setMoveMsg)} pick={picking ? { picked, toggle: pick } : undefined} />)
+                <TreeLabel.Provider value={treeLabel}>{roots.map((b) => <TreeNode key={b.id} s={b} ov={ov} live={live} metric={metric} sel={placeId} go={go} depth={0} onDrop={(d, target, w) => dropPlace(org, ov, d, target, w, qc, setMoveMsg)} pick={picking ? { picked, toggle: pick } : undefined} />)}</TreeLabel.Provider>
               ) : (
                 <p className="p-2 text-sm text-muted-foreground">{t("places.none")}</p>
               )}
             </nav>
+            </div>
 
             <section className="min-w-0">
               {!sel ? (
@@ -389,7 +515,7 @@ function descendants(places: Place[], id: string): Place[] {
 function GroupBar({ ov, sel, picking, picked, onToggle, onClear, onAddInside, onEdit }: { ov: Overview; sel?: Place; picking: boolean; picked: Set<string>; onToggle: () => void; onClear: () => void; onAddInside: (id: string) => void; onEdit: () => void }) {
   if (!picking)
     return (
-      <button type="button" onClick={onToggle} className="mb-1 inline-flex w-full items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" title={t("places.group.selectHelp")}>
+      <button type="button" onClick={onToggle} className="inline-flex w-full items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" title={t("places.group.selectHelp")}>
         <CheckSquare className="size-3.5" /> {t("places.group.select")}
       </button>
     );
@@ -418,6 +544,7 @@ function GroupBar({ ov, sel, picking, picked, onToggle, onClear, onAddInside, on
 }
 
 function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop, pick }: { s: Place; ov: Overview; live: Live | undefined; metric: PlaceMetric; sel?: string; go: (id: string) => void; depth: number; onDrop: (d: Place, target: Place, w: Where) => void; pick?: Pick }) {
+  const labelShow = useContext(TreeLabel);
   const canDrag = ov.canCreate && s.canEdit && !pick;
   const kids = childrenOf(ov.places, s.id);
   const inPath = !!sel && pathTo(ov.places, sel).some((p) => p.id === s.id);
@@ -451,7 +578,7 @@ function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop, pick }: { s: Pl
           className={`flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left ${canDrag ? "cursor-grab active:cursor-grabbing" : ""}`}
         >
           <Icon className="size-4 shrink-0 text-muted-foreground" />
-          <PlaceName p={s} />
+          <PlaceName p={s} show={labelShow} />
         </button>
         <MetricValue m={metric} v={v} className="shrink-0 text-xs" />
       </DropTarget>
@@ -622,6 +749,11 @@ function PlaceView({
 
       <Kpis id={s.id} ov={ov} live={live} />
 
+      {/* D108: what is measured here and what feeds it (the supply tree) -- on the page, not inside Edit */}
+      <div className="rounded-xl border bg-card p-4">
+        <PointsIn parentId={s.id} canEdit={!!s.canEdit} withDevices={false} />
+      </div>
+
       {planHost && (plan || planHost.canEdit) && (
         <PlanPanel key={planHost.id} org={org} ov={ov} live={live} host={planHost} plan={plan} metric={metric} selected={s.id === planHost.id ? null : s.id} go={go} />
       )}
@@ -670,7 +802,7 @@ function PlaceView({
       {isRoom && <RoomComputers org={org} ov={ov} room={s} computers={pcs ?? []} booking={bookingNow(agenda, s.id, now)} live={live} />}
       {isRoom && <RoomAgenda org={org} ov={ov} room={s} list={agenda} />}
 
-      {metric.agg !== "any" && <History org={org} place={s.id} metric={metric} hours={hours} setHours={setHours} ov={ov} />}
+      {metric.agg !== "any" && metric.types.length > 0 && <History org={org} place={s.id} metric={metric} hours={hours} setHours={setHours} ov={ov} />}
 
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">

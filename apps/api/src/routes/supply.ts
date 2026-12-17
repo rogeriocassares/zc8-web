@@ -5,6 +5,8 @@
 //   GET /api/registry/v0.1/supply?utility=energy          the points of that utility (and those without one yet), their
 //                                                          link, the places they serve, the meters measuring them
 //   PUT /api/registry/v0.1/points/:id/supply              { utility?, fedBy?, serves? }  (who may edit the point)
+// D127: a point measures a consumption (null / "consumption": kWh, m³ -- fed by, serves, the balance) or a condition
+// ("condition": a level, a pressure -- listed with its utility, but never fed, never feeding, never served, never summed).
 //   GET /api/registry/v0.1/supply/balance?utility&from&to  per point: own consumption, its children's, the unmetered rest
 //   GET /api/registry/v0.1/supply/live?utility            per point: its meter's live value (kW / m³/h)
 //
@@ -17,12 +19,16 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client";
 import { assets, devices, modbusChannels, pointServes, pointSupply, sensors } from "../db/schema";
 import { isDenied, resolveAccess, type Access } from "../access/guard";
+import { appView } from "../access/app-view";
+import type { AppSlug } from "@zc8/types";
 import { canEditTeamRow, teamRights } from "../access/team-rights";
 import { oneOf } from "../lib/one-of";
 import { dailyCounter, sensorDailyCounter } from "../data/rollups";
 import { lastSensorsFromNats } from "../live/last";
 import { getWaterSettings } from "../water/overview";
 import { liveMeterValues } from "./flows";
+import { PLACE_KINDS } from "../db/schema";
+import { placeFailure, registerEquipment, registerPlace, registerPoint } from "../places/register";
 
 export const UTILITIES = ["energy", "water", "gas"] as const;
 export type Utility = (typeof UTILITIES)[number];
@@ -37,6 +43,17 @@ async function access(request: Request, set: Set): Promise<Extract<Access, { kin
   if (isDenied(a)) return fail(set, a.status, a.error);
   if (a.kind !== "user") return fail(set, 403, "users only");
   return a;
+}
+
+// The app that owns a utility's supply: Energy (electricity, gas) or Water. Its managers -- a team granted the app with
+// role manager (Administration › Teams) -- edit that utility's supply, like the org's owners/admins and the point's leads.
+const appOfUtility = (u: string | null | undefined): AppSlug[] => (u === "water" ? ["water"] : u === "energy" || u === "gas" ? ["energy"] : ["energy", "water"]);
+async function managesUtility(a: Extract<Access, { kind: "user" }>, utility: string | null | undefined) {
+  for (const app of appOfUtility(utility)) {
+    const v = await appView(a, app).catch(() => null);
+    if (v && !("status" in v && "error" in v) && v.can("settings")) return true;
+  }
+  return false;
 }
 
 async function openLinks(orgId: string) {
@@ -65,7 +82,7 @@ async function channelSensorsAt(orgId: string, pointIds: string[], sensorType: s
 
 async function pointsOf(orgId: string, utility?: Utility) {
   const rows = await db
-    .select({ id: assets.id, name: assets.asset_name, code: assets.code, utility: assets.utility, parentId: assets.parent_asset_id, ancestors: assets.ancestors, teamId: assets.team_id })
+    .select({ id: assets.id, name: assets.asset_name, code: assets.code, utility: assets.utility, measure: assets.measure, parentId: assets.parent_asset_id, ancestors: assets.ancestors, teamId: assets.team_id })
     .from(assets)
     .where(and(eq(assets.organization_id, orgId), eq(assets.category, "point")));
   return utility ? rows.filter((p) => p.utility === utility || !p.utility) : rows;
@@ -93,12 +110,17 @@ export const supplyRoutes = new Elysia()
         : [[], []];
       const nameOf = new Map(names.map((n) => [n.id, n]));
       const link = new Map(links.map((l) => [l.point, l]));
+      // the utilities whose supply this person manages through an app grant ("" = a point with no utility yet)
+      const managerOf = new globalThis.Set<string>();
+      if (await managesUtility(a, "energy")) ["energy", "gas", ""].forEach((u) => managerOf.add(u));
+      if (await managesUtility(a, "water")) ["water", ""].forEach((u) => managerOf.add(u));
       return {
         points: points.map((p) => ({
           id: p.id,
           name: p.name,
           code: p.code,
           utility: p.utility,
+          measure: p.measure ?? "consumption",
           path: p.ancestors.map((x) => nameOf.get(x)?.name ?? "?"),
           fedBy: link.get(p.id)?.fedBy ?? null,
           since: link.get(p.id)?.since ?? null,
@@ -106,7 +128,7 @@ export const supplyRoutes = new Elysia()
           meters: meters.filter((m) => m.at === p.id).map((m) => ({ id: m.id, model: m.model, label: m.serial ?? m.devEui ?? m.id.slice(0, 8) })),
           // measured through a controller's channel (a UC100 sensor attributed to this point)
           channels: new globalThis.Set(channels.filter((c) => c.at === p.id).map((c) => c.device)).size,
-          canEdit: canEditTeamRow(rights, p.teamId),
+          canEdit: canEditTeamRow(rights, p.teamId) || managerOf.has(p.utility ?? ""),
         })),
       };
     },
@@ -117,9 +139,11 @@ export const supplyRoutes = new Elysia()
     async ({ request, set, params, body }) => {
       const a = await access(request, set);
       if ("error" in a) return a;
-      const [p] = await db.select({ id: assets.id, category: assets.category, utility: assets.utility, teamId: assets.team_id }).from(assets).where(and(eq(assets.organization_id, a.orgId), eq(assets.id, params.id)));
+      const [p] = await db.select({ id: assets.id, category: assets.category, utility: assets.utility, measure: assets.measure, teamId: assets.team_id }).from(assets).where(and(eq(assets.organization_id, a.orgId), eq(assets.id, params.id)));
       if (!p || p.category !== "point") return fail(set, 404, "measurement point not found");
-      if (!canEditTeamRow(await teamRights(a), p.teamId)) return fail(set, 403, "only org owners/admins and the point's team leads change its supply");
+      const target = body.utility !== undefined ? body.utility : p.utility;
+      const mayEdit = canEditTeamRow(await teamRights(a), p.teamId) || ((await managesUtility(a, p.utility)) && (await managesUtility(a, target)));
+      if (!mayEdit) return fail(set, 403, "only org owners/admins, the point's team leads and the managers of its app (Energy / Water) change its supply");
       const utility = body.utility !== undefined ? body.utility : p.utility;
       const links = await openLinks(a.orgId);
       if (body.utility !== undefined && body.utility !== p.utility) {
@@ -129,10 +153,18 @@ export const supplyRoutes = new Elysia()
       }
       let fedBy = body.fedBy !== undefined ? body.fedBy : (links.find((l) => l.point === p.id)?.fedBy ?? null);
       if (body.utility !== undefined && body.utility !== p.utility && body.fedBy === undefined) fedBy = null; // a new utility starts at the top
+      // D127: a condition point is never fed, never feeds, serves nothing
+      const measure = body.measure !== undefined ? body.measure : (p.measure ?? "consumption");
+      if (measure === "condition") {
+        if (body.fedBy || body.serves?.length) return fail(set, 400, "a condition point (a level, a pressure) isn't part of the supply flow: nothing feeds it and it serves nothing");
+        if (links.some((l) => l.fedBy === p.id)) return fail(set, 409, "points are fed by this one: move them before making it a condition point");
+        fedBy = null;
+      }
       if (fedBy) {
         if (!utility) return fail(set, 400, "give the point a utility (energy, water, gas) before linking it");
-        const [up] = await db.select({ category: assets.category, utility: assets.utility }).from(assets).where(and(eq(assets.organization_id, a.orgId), eq(assets.id, fedBy)));
+        const [up] = await db.select({ category: assets.category, utility: assets.utility, measure: assets.measure }).from(assets).where(and(eq(assets.organization_id, a.orgId), eq(assets.id, fedBy)));
         if (!up || up.category !== "point") return fail(set, 400, "a point is fed by another measurement point");
+        if (up.measure === "condition") return fail(set, 400, "a condition point (a level, a pressure) feeds nothing");
         if (up.utility !== utility) return fail(set, 400, `the upstream point must be ${utility} too`);
         if (fedBy === p.id || makesLoop(links, p.id, fedBy)) return fail(set, 400, "that would make a loop: the upstream point is fed (directly or not) by this one");
       }
@@ -143,6 +175,10 @@ export const supplyRoutes = new Elysia()
       const current = links.find((l) => l.point === p.id) ?? null;
       await db.transaction(async (tx) => {
         if (body.utility !== undefined && body.utility !== p.utility) await tx.update(assets).set({ utility: body.utility, updated_at: new Date() }).where(eq(assets.id, p.id));
+        if (body.measure !== undefined && body.measure !== (p.measure ?? "consumption")) {
+          await tx.update(assets).set({ measure: body.measure === "condition" ? "condition" : null, updated_at: new Date() }).where(eq(assets.id, p.id));
+          if (body.measure === "condition") await tx.delete(pointServes).where(eq(pointServes.point_id, p.id));
+        }
         if ((current?.fedBy ?? null) !== fedBy) {
           const now = new Date();
           if (current) await tx.update(pointSupply).set({ valid_to: now }).where(eq(pointSupply.id, current.id));
@@ -154,7 +190,7 @@ export const supplyRoutes = new Elysia()
           if (uniq.length) await tx.insert(pointServes).values(uniq.map((place) => ({ organization_id: a.orgId, point_id: p.id, place_id: place })));
         }
       });
-      return { ok: true, utility, fedBy };
+      return { ok: true, utility, fedBy, measure };
     },
     {
       params: t.Object({ id: t.String({ format: "uuid" }) }),
@@ -162,8 +198,9 @@ export const supplyRoutes = new Elysia()
         utility: t.Optional(t.Union([oneOf(UTILITIES), t.Null()])),
         fedBy: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])),
         serves: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 500 })),
+        measure: t.Optional(oneOf(["consumption", "condition"])),
       }),
-      detail: { summary: "Set a point's utility, upstream point and served places (D108)", tags: ["registry"] },
+      detail: { summary: "Set a point's utility, upstream point and served places (D108), consumption or condition (D127)", tags: ["registry"] },
     },
   )
   .get(
@@ -172,7 +209,8 @@ export const supplyRoutes = new Elysia()
       const a = await access(request, set);
       if ("error" in a) return a;
       if (query.utility === "gas") return fail(set, 400, "gas meters aren't summed yet");
-      const points = (await pointsOf(a.orgId, query.utility)).filter((p) => p.utility === query.utility);
+      // D127: only what flows adds up
+      const points = (await pointsOf(a.orgId, query.utility)).filter((p) => p.utility === query.utility && p.measure !== "condition");
       const links = await openLinks(a.orgId);
       const ids = points.map((p) => p.id);
       const meters = ids.length ? await db.select({ id: devices.id, at: devices.asset_id }).from(devices).where(and(eq(devices.organization_id, a.orgId), inArray(devices.asset_id, ids))) : [];
@@ -258,4 +296,93 @@ export const supplyRoutes = new Elysia()
       return out;
     },
     { query: t.Object({ utility: oneOf(UTILITIES) }), detail: { summary: "Live value per supply point (D108)", tags: ["registry"] } },
+  )
+  // One place to wire a utility's supply (Energy Center / Aqua Center › Supply › Add point): where (a place or equipment
+  // -- an existing one, or a new place / a new piece of equipment in it), the point (an existing one there, or a new one),
+  // what feeds it and the places it serves, in one transaction. The meter, if any, is installed afterwards through the
+  // one way a device moves (PUT /devices/:id/installation, D100).
+  .post(
+    "/api/registry/v0.1/supply/points",
+    async ({ request, set, body }) => {
+      const a = await access(request, set);
+      if ("error" in a) return a;
+      // where it is
+      const rows = await db.select({ id: assets.id, category: assets.category, teamId: assets.team_id, parent: assets.parent_asset_id, utility: assets.utility, measure: assets.measure }).from(assets).where(eq(assets.organization_id, a.orgId));
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const whereId = body.where.id ?? body.where.newPlace?.parentId ?? body.where.newEquipment?.parentId ?? null;
+      const base = whereId ? byId.get(whereId) : undefined;
+      if (whereId && !base) return fail(set, 400, "place or equipment not found in this organization");
+      if (body.where.id && base && base.category !== "place" && base.category !== "equipment") return fail(set, 400, "a measurement point is in a place or in equipment");
+      if (body.where.newEquipment && (!base || base.category !== "place")) return fail(set, 400, "new equipment stands in a place");
+      if (!body.where.id && !body.where.newPlace && !body.where.newEquipment) return fail(set, 400, "say where the point is");
+      if (!body.point.id && !body.point.name?.trim()) return fail(set, 400, "name the new measurement point (or pick one that exists)");
+      // who: the managers of the utility's app, or whoever edits that place / equipment's team rows
+      const rights = await teamRights(a);
+      if (!(await managesUtility(a, body.utility)) && !canEditTeamRow(rights, base?.teamId ?? null)) return fail(set, 403, "only org owners/admins, the place's team leads and the managers of the utility's app (Energy / Aqua Center) add supply points");
+      // an existing point: in that place / equipment, and its utility is this one (or none yet)
+      if (body.point.id) {
+        const p = byId.get(body.point.id);
+        if (!p || p.category !== "point") return fail(set, 404, "measurement point not found");
+        if (p.utility && p.utility !== body.utility) return fail(set, 409, `that point is already ${p.utility}`);
+      }
+      // upstream and served places, checked before anything is written
+      const links = await openLinks(a.orgId);
+      const condition = body.point.measure === "condition" || (!!body.point.id && byId.get(body.point.id)?.measure === "condition" && body.point.measure !== "consumption");
+      if (condition && (body.fedBy || body.serves?.length)) return fail(set, 400, "a condition point (a level, a pressure) isn't part of the supply flow: nothing feeds it and it serves nothing");
+      if (body.fedBy) {
+        const up = byId.get(body.fedBy);
+        if (!up || up.category !== "point") return fail(set, 400, "a point is fed by another measurement point");
+        if (up.measure === "condition") return fail(set, 400, "a condition point (a level, a pressure) feeds nothing");
+        if (up.utility !== body.utility) return fail(set, 400, `the upstream point must be ${body.utility} too`);
+        if (body.point.id && (body.fedBy === body.point.id || makesLoop(links, body.point.id, body.fedBy))) return fail(set, 400, "that would make a loop");
+      }
+      const serves = [...new globalThis.Set(body.serves ?? [])];
+      if (serves.some((id) => byId.get(id)?.category !== "place")) return fail(set, 400, "a point serves places (sites, buildings, floors, rooms, areas)");
+      try {
+        const out = await db.transaction(async (tx) => {
+          let at = body.where.id ?? null;
+          if (body.where.newPlace) {
+            const np = body.where.newPlace;
+            at = (await registerPlace(tx, { orgId: a.orgId, kind: np.kind, name: np.name, parentId: np.parentId ?? null, teamId: base?.teamId ?? null })).id;
+          }
+          if (body.where.newEquipment) {
+            const ne = body.where.newEquipment;
+            at = (await registerEquipment(tx, { orgId: a.orgId, name: ne.name, type: ne.type ?? null, parentId: ne.parentId, via: "registry", createdBy: a.userId, teamId: base?.teamId ?? null } as never)).id;
+          }
+          const pointId = body.point.id ?? (await registerPoint(tx, { orgId: a.orgId, name: body.point.name!, parentId: at!, teamId: base?.teamId ?? null })).id;
+          await tx.update(assets).set({ utility: body.utility, ...(body.point.measure ? { measure: body.point.measure === "condition" ? ("condition" as const) : null } : {}), updated_at: new Date() }).where(eq(assets.id, pointId));
+          const current = links.find((l) => l.point === pointId) ?? null;
+          if ((current?.fedBy ?? null) !== (body.fedBy ?? null)) {
+            const now = new Date();
+            if (current) await tx.update(pointSupply).set({ valid_to: now }).where(eq(pointSupply.id, current.id));
+            if (body.fedBy) await tx.insert(pointSupply).values({ organization_id: a.orgId, point_id: pointId, fed_by: body.fedBy, valid_from: now, set_by: a.userId });
+          }
+          if (body.serves !== undefined) {
+            await tx.delete(pointServes).where(eq(pointServes.point_id, pointId));
+            if (serves.length) await tx.insert(pointServes).values(serves.map((place) => ({ organization_id: a.orgId, point_id: pointId, place_id: place })));
+          }
+          return { pointId, at };
+        });
+        set.status = 201;
+        return out;
+      } catch (e) {
+        const f = placeFailure(e);
+        if (!f) throw e;
+        return fail(set, f.status, f.error);
+      }
+    },
+    {
+      body: t.Object({
+        utility: oneOf(UTILITIES),
+        where: t.Object({
+          id: t.Optional(t.String({ format: "uuid" })),
+          newPlace: t.Optional(t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), kind: oneOf(PLACE_KINDS), parentId: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])) })),
+          newEquipment: t.Optional(t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), type: t.Optional(t.Union([t.String({ maxLength: 40 }), t.Null()])), parentId: t.String({ format: "uuid" }) })),
+        }),
+        point: t.Object({ id: t.Optional(t.String({ format: "uuid" })), name: t.Optional(t.String({ minLength: 1, maxLength: 120 })), measure: t.Optional(oneOf(["consumption", "condition"])) }),
+        fedBy: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])),
+        serves: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 500 })),
+      }),
+      detail: { summary: "Add (or reuse) a supply point in one step: where, the point, what feeds it, what it serves", tags: ["registry"] },
+    },
   );

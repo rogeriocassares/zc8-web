@@ -124,7 +124,7 @@ describe.skipIf(!url)("site sign-in through the platform", () => {
       await pg`delete from auth.member where user_id = ${u}`;
       await pg`delete from auth.user where id = ${u}`;
       for (const o of [org, siteOrg]) await pg`delete from auth.organization where id = ${o}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

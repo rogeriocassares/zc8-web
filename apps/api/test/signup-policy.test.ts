@@ -13,7 +13,7 @@ describe.skipIf(!url)("sign-up policy", () => {
     const pg = new SQL(url!, { max: 1 });
     const [admin] = await pg`select id from auth.user where role = 'admin' limit 1`;
     const [org] = await pg`select id from auth.organization limit 1`;
-    if (!admin || !org) return void (await pg.close()); // a database without a platform admin is in first-run mode
+    if (!admin || !org) return void (await pg.close({ timeout: 1 })); // a database without a platform admin is in first-run mode
     const tag = Bun.randomUUIDv7().slice(-6);
     const invited = `zz-inv-${tag}@example.com`;
     const invId = Bun.randomUUIDv7();
@@ -31,7 +31,7 @@ describe.skipIf(!url)("sign-up policy", () => {
       expect(await signupRefused(`a@nowhere.example`, "/sign-up/email")).toBeNull();
     } finally {
       await pg`delete from auth.invitation where id = ${invId}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

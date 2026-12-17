@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Pencil, Plug, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plug, Plus, Trash2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { registryFetch } from "./api";
 import { assetTreeQuery } from "./install";
@@ -10,7 +11,7 @@ import { SupplyEditor } from "./Supply";
 // D101: the measurement points inside one place (Places' place view) or one piece of equipment (Inventory's
 // equipment view) -- "Water inlet - Bloco A": what a meter measures, and where. They are made when a meter is installed
 // (the Installation panel); here they are renamed or deleted (a point still measured by a device can't be deleted).
-export function PointsIn({ parentId, canEdit }: { parentId: string; canEdit: boolean }) {
+export function PointsIn({ parentId, canEdit, withDevices = true }: { parentId: string; canEdit: boolean; withDevices?: boolean }) {
   const qc = useQueryClient();
   const tree = useQuery(assetTreeQuery);
   const points = (tree.data ?? []).filter((a) => a.parent_asset_id === parentId && a.category === "point");
@@ -18,6 +19,8 @@ export function PointsIn({ parentId, canEdit }: { parentId: string; canEdit: boo
   const [historyOf, setHistoryOf] = useState<string | null>(null);
   const [supplyOf, setSupplyOf] = useState<string | null>(null); // D108: the point whose supply is being edited
   const [error, setError] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const [newMeasure, setNewMeasure] = useState<"consumption" | "condition">("consumption"); // D127
   const done = async () => {
     setEditing(null);
     await Promise.all([qc.invalidateQueries({ queryKey: ["registry"] }), qc.invalidateQueries({ queryKey: ["places"] }), qc.invalidateQueries({ queryKey: ["inventory"] })]);
@@ -56,8 +59,8 @@ export function PointsIn({ parentId, canEdit }: { parentId: string; canEdit: boo
                 <button type="button" className="flex-1 truncate text-left hover:underline" aria-expanded={historyOf === p.id} title={t("points.history")} onClick={() => setHistoryOf(historyOf === p.id ? null : p.id)}>
                   {p.asset_name}
                 </button>
-                <button type="button" aria-label={t("supply.edit")} title={t("supply.edit")} onClick={() => setSupplyOf(supplyOf === p.id ? null : p.id)} className="text-muted-foreground hover:text-foreground">
-                  <Plug className="size-3.5" />
+                <button type="button" title={t("points.feedsHelp")} onClick={() => setSupplyOf(supplyOf === p.id ? null : p.id)} className="flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground">
+                  <Plug className="size-3.5" /> {t("points.feeds")}
                 </button>
                 {canEdit && (
                   <>
@@ -89,9 +92,42 @@ export function PointsIn({ parentId, canEdit }: { parentId: string; canEdit: boo
           </li>
         ))}
       </ul>
+      {/* A point without a meter yet (a panel, an inlet): its supply can be wired before the meters arrive */}
+      {canEdit && (
+        <form
+          className="mt-2 flex flex-wrap items-center gap-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = newName.trim();
+            if (!name) return;
+            setError(null);
+            registryFetch<{ id?: string }>("/points", { method: "POST", body: JSON.stringify({ name, parent_id: parentId, measure: newMeasure }) })
+              .then(async (r) => {
+                setNewName("");
+                await done();
+                const id = (r as { id?: string } | null)?.id;
+                if (id) setSupplyOf(id); // straight to "what feeds it"
+              })
+              .catch((err: Error) => setError(err.message));
+          }}
+        >
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={120} placeholder={t("points.newPlaceholder")} aria-label={t("points.add")} className="h-7 min-w-48 flex-1 rounded border bg-background px-2 text-sm" />
+          <select value={newMeasure} onChange={(e) => setNewMeasure(e.target.value as "consumption" | "condition")} aria-label={t("supply.measure.label")} title={t(`supply.measure.${newMeasure}Help`)} className="h-7 rounded border bg-background px-1.5 text-xs">
+            <option value="consumption">{t("supply.measure.consumption")}</option>
+            <option value="condition">{t("supply.measure.condition")}</option>
+          </select>
+          <Button type="submit" size="xs" variant="outline" disabled={!newName.trim()}>
+            <Plus /> {t("points.add")}
+          </Button>
+        </form>
+      )}
       {error && <p className="mt-1 text-sm text-destructive">{error}</p>}
-      <h3 className="mt-4 mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("points.devicesHere")}</h3>
-      <AssetInstallations assetId={parentId} />
+      {withDevices && (
+        <>
+          <h3 className="mt-4 mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("points.devicesHere")}</h3>
+          <AssetInstallations assetId={parentId} />
+        </>
+      )}
     </section>
   );
 }

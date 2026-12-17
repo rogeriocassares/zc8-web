@@ -56,7 +56,7 @@ you can't) and the organization's teams.
 - **Workspaces:** related apps appear as one entry with tabs on top:
   - **Alerts & Reports:** Reports, Alerts;
   - **Places:** Places, Facilities;
-  - **Energy & Water:** Energy Center, Water Center;
+  - **Energy & Aqua Center:** Energy Center, Aqua Center;
   - **Vehicle telemetry:** Telemetry, Race Analysis.
 - Each tab is still its own app with its own access: someone with only Facilities sees only that tab.
 
@@ -70,7 +70,7 @@ you can't) and the organization's teams.
 | Alerts | `/{org}/alerts` | **Rules** on live or stored data; e-mail and in-app notifications | In use |
 | Reports | `/{org}/reports` | **PDF or spreadsheet reports**, downloaded, e-mailed or scheduled | In use |
 | Energy Center | `/{org}/energy` | Consumption, demand, power quality and cost from the electrical meters | In use |
-| Water Center | `/{org}/water` | Consumption, tank levels and hydrometers | In use |
+| Aqua Center | `/{org}/water` | Consumption, tank levels and hydrometers | In use |
 | Places | `/{org}/places` | Buildings, floors and rooms on floor plans; room bookings; software on lab PCs | In use |
 | Facilities | `/{org}/facilities` | Report a problem; work orders until it's fixed | In use |
 | Inventory | `/{org}/inventory` | The asset register: items with their inventory numbers (barcode, QR, RFID), where they are, the devices they are | In use |

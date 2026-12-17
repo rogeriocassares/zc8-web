@@ -37,7 +37,8 @@ export const publicOrgPageQuery = (org: string) =>
       page: PublicPage;
       teams: { slug: string; name: string; modules: string[] }[];
     }> => {
-      const res = await fetch(`${API_URL}/api/public/pages/${org}`);
+      // credentials: the teams come only to a signed-in viewer (also when the API is another origin, local dev)
+      const res = await fetch(`${API_URL}/api/public/pages/${org}`, { credentials: "include" });
       // Unknown org -> the route's notFound, not an error screen. This replaced the hardcoded
       // KNOWN_ORGS allowlist: whether an org exists is now just whether its row exists.
       if (res.status === 404) throw notFound();
@@ -55,7 +56,7 @@ export const publicTeamPageQuery = (org: string, team: string) =>
       team: { slug: string; name: string; modules: string[] };
       page: PublicPage;
     }> => {
-      const res = await fetch(`${API_URL}/api/public/pages/${org}/${team}`);
+      const res = await fetch(`${API_URL}/api/public/pages/${org}/${team}`, { credentials: "include" });
       if (res.status === 404) throw notFound();
       if (!res.ok) throw new Error(`/api/public/pages/${org}/${team} responded ${res.status}`);
       return res.json();

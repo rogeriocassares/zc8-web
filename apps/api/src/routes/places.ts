@@ -27,7 +27,7 @@ import { hiddenTypes } from "../links/links";
 import { createHash } from "node:crypto";
 import { Elysia, t } from "elysia";
 import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
-import { PLACE_METRICS, PLACE_SENSOR_TYPES, deviceMetric, rollup } from "@zc8/types";
+import { FLOOR_CODE_FORMATS, PLACE_METRICS, PLACE_SENSOR_TYPES, ROOM_CODE_FORMATS, deviceMetric, placeNumber, rollup } from "@zc8/types";
 import { db, ownerDb } from "../db/client";
 import { team } from "../db/auth/schema";
 import { projects } from "../db/projects/schema";
@@ -39,6 +39,8 @@ import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-righ
 import { chain, managerRows, manages, managesAny, type Mgr } from "../places/access";
 import { latestValues } from "../energy/overview";
 import { readSeries } from "../data/series";
+import { interiorPoint } from "../maps/registry-assets";
+import { codeTree, followCodes } from "../places/numbering";
 import { sniffImage } from "./site";
 import { oneOf } from "../lib/one-of";
 
@@ -173,6 +175,8 @@ async function snapshot(ctx: Ctx) {
       // D94: a place people use (room, zone, area): use, capacity, booking, access
       space: (SPACE_KINDS as readonly string[]).includes(s.asset_type ?? ""),
       level: x?.level ?? null,
+      number: x?.number ?? null,
+      numbering: x?.numbering ?? null,
       areaM2: x?.areaM2 ?? null,
       capacity: x?.capacity ?? null,
       use: x?.use ?? null,
@@ -222,6 +226,9 @@ const placeFields = {
   areaM2: t.Optional(t.Union([t.Number({ minimum: 0, maximum: 1e7 }), t.Null()])),
   capacity: t.Optional(t.Union([t.Integer({ minimum: 0, maximum: 100000 }), t.Null()])),
   use: t.Optional(t.Union([oneOf([...SPACE_USES]), t.Null()])),
+  // D125: a room / zone / area's number as written on the door; a building's or site's code formats
+  number: t.Optional(t.Union([t.String({ maxLength: 20 }), t.Null()])),
+  numbering: t.Optional(t.Union([t.Object({ floor: oneOf([...FLOOR_CODE_FORMATS]), room: oneOf([...ROOM_CODE_FORMATS]) }), t.Null()])),
   coords: t.Optional(t.Union([coords, t.Null()])),
   // D94: the outline of a site, building or area (GeoJSON Polygon, [lng, lat])
   boundary: t.Optional(t.Union([t.Object({ type: t.Literal("Polygon"), coordinates: t.Array(t.Array(t.Array(t.Number(), { minItems: 2, maxItems: 3 }), { maxItems: 501 }), { minItems: 1, maxItems: 1 }) }), t.Null()])),
@@ -286,6 +293,8 @@ async function preparePlacePatch(ctx: Ctx, id: string, body: PlacePatch): Promis
   if ((body.use !== undefined || body.capacity !== undefined || body.booking !== undefined) && !(SPACE_KINDS as readonly string[]).includes(kind))
     return { error: `a ${kind} has no use, capacity or booking`, status: 400, name };
   if (body.level !== undefined && kind !== "floor") return { error: `a ${kind} has no level`, status: 400, name };
+  if (body.number !== undefined && !(SPACE_KINDS as readonly string[]).includes(kind)) return { error: `a ${kind} has no number`, status: 400, name };
+  if (body.numbering !== undefined && kind !== "building" && kind !== "site") return { error: `a ${kind} has no numbering`, status: 400, name };
   const ap: Partial<typeof assets.$inferInsert> = { updated_at: new Date() };
   if (body.name !== undefined) ap.asset_name = body.name.trim();
   try {
@@ -300,6 +309,8 @@ async function preparePlacePatch(ctx: Ctx, id: string, body: PlacePatch): Promis
   if (body.coords !== undefined) ap.asset_coords = body.coords;
   const sp: Partial<typeof placeDetails.$inferInsert> = { updatedAt: new Date() };
   if (body.level !== undefined) sp.level = body.level;
+  if (body.number !== undefined) sp.number = placeNumber(body.number);
+  if (body.numbering !== undefined) sp.numbering = body.numbering;
   if (body.areaM2 !== undefined) sp.areaM2 = body.areaM2;
   if (body.capacity !== undefined) sp.capacity = body.capacity;
   if (body.use !== undefined) sp.use = body.use;
@@ -354,7 +365,11 @@ export const placesRoutes = new Elysia()
       if (!devRows.length) return [];
       const hours = Math.min(Math.max(Number(query.hours ?? 24), 1), 24 * 31);
       const end = new Date();
-      const series = await readSeries(ctx.a.orgSlug, { deviceId: devRows.map((d) => d.id), sensorType: [query.type] }, new Date(end.getTime() - hours * 3_600_000), end, 50_000).catch(() => []);
+      // a failed read is logged (an empty chart alone says nothing about why)
+      const series = await readSeries(ctx.a.orgSlug, { deviceId: devRows.map((d) => d.id), sensorType: [query.type] }, new Date(end.getTime() - hours * 3_600_000), end, 50_000).catch((e) => {
+        console.warn(`[places] history of ${query.type} for ${devRows.length} devices: ${(e as Error).message}`);
+        return [];
+      });
       const norm = (s?: string) => (s ?? "").replaceAll("-", "").toLowerCase();
       return series.map((s) => ({ deviceId: devRows.find((d) => norm(d.id) === norm(s.deviceId))?.id ?? s.deviceId, points: s.points }));
     },
@@ -394,6 +409,8 @@ export const placesRoutes = new Elysia()
         set.status = 403;
         return { error: "only org owners/admins, the leads of the owning team or the building's managers can add places" };
       }
+      if (body.number != null && !(SPACE_KINDS as readonly string[]).includes(body.kind)) return (set.status = 400), { error: `a ${body.kind} has no number` };
+      if (body.numbering != null && body.kind !== "building" && body.kind !== "site") return (set.status = 400), { error: `a ${body.kind} has no numbering` };
       const bad = await checkParent(a.orgId, body.kind, body.parentId);
       if (bad) {
         set.status = 400;
@@ -405,7 +422,7 @@ export const placesRoutes = new Elysia()
         row = await db.transaction(async (tx) => {
         const asset = await registerPlace(tx, { orgId: a.orgId, kind: body.kind, name: body.name, code: body.code ?? null, parentId: body.parentId ?? null, teamId, coords: body.coords ?? null, boundary: body.boundary ?? null });
         const siblings = await tx.select({ id: assets.id }).from(assets).where(and(eq(assets.organization_id, a.orgId), body.parentId ? eq(assets.parent_asset_id, body.parentId) : eq(assets.asset_type, body.kind)));
-        await tx.insert(placeDetails).values({ assetId: asset!.id, organizationId: a.orgId, level: body.level ?? null, areaM2: body.areaM2 ?? null, capacity: body.capacity ?? null, use: body.use ?? null, sort: siblings.length, booking: BOOKABLE_USES.has(body.use ?? "") ? "approval" : "off" });
+        await tx.insert(placeDetails).values({ assetId: asset!.id, organizationId: a.orgId, level: body.level ?? null, number: placeNumber(body.number), numbering: body.numbering ?? null, areaM2: body.areaM2 ?? null, capacity: body.capacity ?? null, use: body.use ?? null, sort: siblings.length, booking: BOOKABLE_USES.has(body.use ?? "") ? "approval" : "off" });
         return asset!;
         });
       } catch (e) {
@@ -425,14 +442,21 @@ export const placesRoutes = new Elysia()
       if ("error" in ctx) return ctx;
       const plan = await preparePlacePatch(ctx, params.id, body);
       if ("error" in plan) return (set.status = plan.status), { error: plan.error };
+      // D125: what changes how codes below are formatted (a building's numbering or code, a floor's level)
+      const reformats = body.numbering !== undefined || body.code !== undefined || body.level !== undefined;
+      let followed = 0;
       try {
-        await db.transaction((tx) => writePlacePatch(tx, ctx.a.orgId, plan));
+        await db.transaction(async (tx) => {
+          const before = reformats ? await codeTree(tx, ctx.a.orgId) : null;
+          await writePlacePatch(tx, ctx.a.orgId, plan);
+          if (before) followed = await followCodes(tx, ctx.a.orgId, before, params.id);
+        });
       } catch (e) {
         const f = placeFailure(e);
         if (!f) throw e;
         return (set.status = f.status), { error: f.error };
       }
-      return { ok: true };
+      return { ok: true, followed };
     },
     { params, body: placePatch },
   )
@@ -743,12 +767,20 @@ export const placesRoutes = new Elysia()
       }
       return out;
     };
+    // a building's pin: its coordinates, else the middle of its outline
+    const pinOf = (b: typeof assets.$inferSelect) => {
+      if (b.asset_coords) return b.asset_coords as { latitude: number; longitude: number };
+      const ring = (b.boundary as GeoPolygon | null)?.coordinates?.[0];
+      if (!ring || ring.length < 4) return null;
+      const [lng, lat] = interiorPoint(ring);
+      return { latitude: lat, longitude: lng };
+    };
     return rows
-      .filter((r) => r.asset.asset_type === "building" && r.asset.asset_coords)
+      .filter((r) => r.asset.asset_type === "building" && pinOf(r.asset))
       .map(({ asset: b }) => ({
         id: b.id,
         name: b.asset_name,
-        coords: b.asset_coords as { latitude: number; longitude: number },
+        coords: pinOf(b)!,
         floors: rows.filter((r) => r.asset.asset_type === "floor" && r.asset.parent_asset_id === b.id).length,
         rooms: rows.filter((r) => (r.asset.asset_type === "room" || r.asset.asset_type === "zone") && buildingOf(r.asset.id) === b.id).length,
         devices: devRows.filter((d) => d.asset && buildingOf(d.asset) === b.id).length,

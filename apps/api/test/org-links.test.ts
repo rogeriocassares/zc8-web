@@ -56,7 +56,7 @@ describe.skipIf(!url)("organization links", () => {
       await pg`delete from auth.member where organization_id in (${A}, ${B})`;
       for (const id of [adminA, adminB, reader]) await pg`delete from auth.user where id = ${id}`;
       await pg`delete from auth.organization where id in (${A}, ${B})`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

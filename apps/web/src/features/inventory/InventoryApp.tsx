@@ -10,7 +10,9 @@ import { DocumentsTab } from "./Documents";
 import { ItemForm, input } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
 import { ReceiveDevice } from "./ReceiveDevice";
-import { EquipmentTab } from "./Equipment";
+import { EquipmentActions, EquipmentTab, NewEquipment } from "./Equipment";
+import { typeLabel } from "./type-label";
+import { EQUIPMENT_TYPES } from "@zc8/types";
 import { TasksTab } from "./Tasks";
 import { PrintSheet } from "./Labels";
 import { Locations, Settings } from "./Locations";
@@ -20,6 +22,9 @@ import { STATUS_TONE, cameraScanSupported } from "./ui";
 
 export type InventoryTab = "items" | "equipment" | "locations" | "costs" | "documents" | "tasks" | "settings";
 
+// D126: one Items list -- devices, equipment and other things -- with Kind / Type / Supply filters; equipment rows show
+// their measurement points and what measures them, and their actions (points, move). ?tab=equipment opens it on
+// Equipment grouped by place (the old Equipment tab).
 // Inventory (DECISIONS.md D39, renamed D81): items with search/scan, status filters, item detail with actions and
 // history, labels, storage, costs and documents (D98), the org's OpenProject tasks (D63, moved here by D110) and the
 // org's numbering.
@@ -30,6 +35,12 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
   const [applied, setApplied] = useState("");
   const [status, setStatus] = useState<string>("");
   const [teamFilter, setTeamFilter] = useState("");
+  const [kind, setKind] = useState<"" | "device" | "equipment" | "other">(tab === "equipment" ? "equipment" : "");
+  const [grouped, setGrouped] = useState(tab === "equipment");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [utilFilter, setUtilFilter] = useState("");
+  const [newEquipment, setNewEquipment] = useState(false);
+  const [eqMsg, setEqMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
   const [form, setForm] = useState<{ item: Item | null } | null>(null);
@@ -37,8 +48,9 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [printing, setPrinting] = useState<Item[] | null>(null);
 
-  const filter: ItemFilter = { q: applied || undefined, status: status === "overdue" ? undefined : status || undefined, overdue: status === "overdue", team: teamFilter || undefined };
-  const items = useQuery({ ...itemsQuery(org, team, filter), enabled: tab === "items" });
+  const listTab = tab === "items" || tab === "equipment"; // the old Equipment tab is the list on Equipment
+  const filter: ItemFilter = { q: applied || undefined, status: status === "overdue" ? undefined : status || undefined, overdue: status === "overdue", team: teamFilter || undefined, kind: kind || undefined };
+  const items = useQuery({ ...itemsQuery(org, team, filter), enabled: listTab });
   const locs = useMemo(() => new Map((ov.data?.locations ?? []).map((l) => [l.id, l])), [ov.data]);
   const categories = useMemo(() => [...new Set((items.data?.items ?? []).map((i) => i.category).filter((c): c is string => !!c))].sort(), [items.data]);
 
@@ -85,7 +97,9 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
   const canCreate = o.orgAdmin || o.editTeams.length > 0;
   const total = ITEM_STATUSES.reduce((n, s) => n + o.counts[s], 0);
   const sliceName = o.slice ? o.teams.find((tm) => tm.id === o.slice)?.name : null;
-  const list = items.data?.items ?? [];
+  // type and supply filter what was loaded (at most 500 rows, already narrowed by kind / status / search)
+  const list = (items.data?.items ?? []).filter((i) => (!typeFilter || (typeFilter === "_none" ? !i.type : i.type === typeFilter)) && (!utilFilter || i.utility === utilFilter));
+  const typesHere = [...new Set((items.data?.items ?? []).map((i) => i.type).filter((x): x is string => !!x))];
   const allSelected = list.length > 0 && list.every((i) => selected.has(i.id));
 
   return (
@@ -96,23 +110,45 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
           <p className="text-sm text-muted-foreground">{sliceName ? t("inventory.sliceOf", { team: sliceName }) : t("inventory.lead")}</p>
         </div>
         <nav className="flex rounded-lg border bg-card p-0.5 text-sm" aria-label={t("apps.inventory")}>
-          {(["items", "equipment", "locations", "costs", "documents", "tasks", ...(o.orgAdmin ? (["settings"] as const) : [])] as InventoryTab[]).map((k) => (
-            <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setSearch({ tab: k })} className="rounded-md px-3 py-1.5 font-medium text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground">
+          {(["items", "locations", "costs", "documents", "tasks", ...(o.orgAdmin ? (["settings"] as const) : [])] as InventoryTab[]).map((k) => (
+            <button key={k} type="button" aria-current={tab === k || (k === "items" && tab === "equipment") ? "page" : undefined} onClick={() => setSearch({ tab: k })} className="rounded-md px-3 py-1.5 font-medium text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground">
               {t(`inventory.tabs.${k}`)}
             </button>
           ))}
         </nav>
       </header>
 
-      {tab === "equipment" && <EquipmentTab org={org} ov={o} />}
       {tab === "locations" && <Locations org={org} ov={o} />}
       {tab === "settings" && o.orgAdmin && <Settings org={org} ov={o} />}
       {tab === "costs" && <CostsTab org={org} ov={o} team={team} onOpenItem={(id) => openItem(id)} />}
       {tab === "documents" && <DocumentsTab org={org} canUpload={o.orgAdmin || o.editTeams.length > 0} onOpenItem={(id) => openItem(id)} />}
       {tab === "tasks" && <TasksTab org={org} onOpenItem={(id) => openItem(id)} />}
 
-      {tab === "items" && (
+      {listTab && (
         <>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("inventory.kind.all")}>
+            {(["", "device", "equipment", "other"] as const).map((k) => (
+              <button
+                key={k || "all"}
+                type="button"
+                aria-pressed={kind === k}
+                title={k ? t(`inventory.kindHelp.${k}`) : undefined}
+                onClick={() => (setKind(k), k !== "equipment" && setGrouped(false))}
+                className={`rounded-md border px-3 py-1 text-sm font-medium ${kind === k ? "border-primary bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+              >
+                {t(`inventory.kind.${k || "all"}`)}
+              </button>
+            ))}
+            {kind === "equipment" && (
+              <label className="ml-2 flex items-center gap-1.5 text-sm text-muted-foreground">
+                <input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /> {t("inventory.groupByPlace")}
+              </label>
+            )}
+          </div>
+          {kind === "equipment" && grouped ? (
+            <EquipmentTab org={org} ov={o} />
+          ) : (
+          <>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("inventory.f.status")}>
             <Chip active={status === ""} onClick={() => setStatus("")} label={t("inventory.all")} n={total} />
             {ITEM_STATUSES.map((s) => (
@@ -153,6 +189,23 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                 ))}
               </select>
             )}
+            <select className="h-10 rounded-lg border bg-background px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/40" aria-label={t("inventory.anyType")} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+              <option value="">{t("inventory.anyType")}</option>
+              <option value="_none">{t("inventory.typeNone")}</option>
+              {[...EQUIPMENT_TYPES.map((x) => x.code as string).filter((c) => typesHere.includes(c)), ...typesHere.filter((c) => !EQUIPMENT_TYPES.some((x) => x.code === c))].map((c) => (
+                <option key={c} value={c}>
+                  {typeLabel(c)}
+                </option>
+              ))}
+            </select>
+            <select className="h-10 rounded-lg border bg-background px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/40" aria-label={t("inventory.anyUtility")} value={utilFilter} onChange={(e) => setUtilFilter(e.target.value)}>
+              <option value="">{t("inventory.anyUtility")}</option>
+              {(["energy", "water", "gas"] as const).map((u) => (
+                <option key={u} value={u}>
+                  {t(`inventory.utility.${u}`)}
+                </option>
+              ))}
+            </select>
             {cameraScanSupported && (
               <Button variant="outline" className="h-10" onClick={() => setScanning(true)}>
                 <ScanLine /> {t("inventory.scan.button")}
@@ -169,12 +222,18 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
               </Button>
             )}
             {canCreate && (
+              <Button variant="outline" className="h-10" onClick={() => setNewEquipment(true)}>
+                <Plus /> {t("inventory.newEquipment")}
+              </Button>
+            )}
+            {canCreate && (
               <Button className="h-10" onClick={() => setForm({ item: null })}>
                 <Plus /> {t("inventory.newItem")}
               </Button>
             )}
           </div>
           {scanMsg && <p className="text-sm text-muted-foreground">{scanMsg}</p>}
+          {eqMsg && <p className="text-sm text-muted-foreground">{eqMsg}</p>}
 
           <div className="overflow-hidden rounded-2xl border bg-card shadow-xs">
             <div className="overflow-x-auto">
@@ -219,8 +278,26 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                       <td className="px-3 py-2">
                         <div className="line-clamp-1 min-w-[12rem] font-medium">{it.name}</div>
                         <div className="line-clamp-1 text-xs text-muted-foreground">
-                          {[it.category, [it.manufacturer, it.model].filter(Boolean).join(" "), it.serialNumber && `S/N ${it.serialNumber}`, it.device && `⚡ ${it.device.label}`].filter(Boolean).join(" · ")}
+                          {[typeLabel(it.type) || it.category, it.utility && t(`inventory.utility.${it.utility}`), [it.manufacturer, it.model].filter(Boolean).join(" "), it.serialNumber && `S/N ${it.serialNumber}`, it.device && `⚡ ${it.device.label}`].filter(Boolean).join(" · ")}
                         </div>
+                        {it.kind === "equipment" && (
+                          <div className="mt-1 space-y-0.5 text-xs">
+                            {it.points.map((p) => (
+                              <div key={p.id} className="line-clamp-1">
+                                <span className="text-muted-foreground">◦ {p.name}</span>{" "}
+                                <span className={p.meters.length ? "" : "text-amber-700 dark:text-amber-300"}>
+                                  {p.meters.length ? t("inventory.measuredBy", { meters: p.meters.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ") }) : t("inventory.notMeasured")}
+                                </span>
+                              </div>
+                            ))}
+                            {it.onIt.length > 0 && <div className="line-clamp-1 text-muted-foreground">{t("inventory.onIt", { devices: it.onIt.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ") })}</div>}
+                            {it.equipmentId && (
+                              <div className="pt-0.5">
+                                <EquipmentActions org={org} ov={o} equipmentId={it.equipmentId} onDone={setEqMsg} />
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="hidden px-3 py-2 whitespace-nowrap text-muted-foreground md:table-cell">{it.teamId ? (o.teams.find((tm) => tm.id === it.teamId)?.name ?? "—") : t("inventory.orgStock")}</td>
                       <td className="hidden px-3 py-2 text-muted-foreground lg:table-cell">
@@ -243,12 +320,15 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                 </tbody>
               </table>
             </div>
-            {items.isSuccess && list.length === 0 && <p className="p-8 text-center text-sm text-muted-foreground">{applied || status || teamFilter ? t("inventory.noMatch") : t("inventory.empty")}</p>}
+            {items.isSuccess && list.length === 0 && <p className="p-8 text-center text-sm text-muted-foreground">{applied || status || teamFilter || kind || typeFilter || utilFilter ? t("inventory.noMatch") : t("inventory.empty")}</p>}
             {items.isPending && <p className="p-8 text-center text-sm text-muted-foreground">{t("inventory.loading")}</p>}
             {list.length >= 500 && <p className="border-t p-2 text-center text-xs text-muted-foreground">{t("inventory.capped")}</p>}
           </div>
+          </>
+          )}
         </>
       )}
+      {newEquipment && <NewEquipment org={org} ov={o} onClose={() => setNewEquipment(false)} onDone={(m) => (setNewEquipment(false), setEqMsg(m), void items.refetch())} />}
 
       {itemId && (
         <ItemSheet

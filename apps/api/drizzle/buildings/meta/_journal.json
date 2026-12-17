@@ -43,6 +43,13 @@
       "when": 1796500000170,
       "tag": "0005_computers_equipment",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796500000180,
+      "tag": "0006_place_numbering",
+      "breakpoints": true
     }
   ]
 }

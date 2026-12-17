@@ -91,7 +91,7 @@ describe.skipIf(!url)("platform admin second factor", () => {
       expect(locked.status).toBe(429);
     } finally {
       await pg`delete from auth.user where id = ${u}`; // sessions, accounts, two_factor, admin_devices cascade
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });
@@ -140,7 +140,7 @@ describe.skipIf(!url)("platform admins list", () => {
       expect((await call(ca, "GET", "/api/platform/admins")).status).toBe(404);
     } finally {
       for (const id of [a, b, c]) await pg`delete from auth.user where id = ${id}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });
@@ -184,7 +184,7 @@ describe.skipIf(!url)("platform: an owner for an org", () => {
     } finally {
       await pg`delete from auth.organization where id = ${org}`;
       for (const id of [a, b]) await pg`delete from auth.user where id = ${id}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

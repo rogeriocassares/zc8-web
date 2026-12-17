@@ -39,7 +39,7 @@ describe.skipIf(!url)("organization email domains", () => {
       expect((await onboarding(r.user.id)).canCreateWorkspace).toBe(true);
       await pg`update access.org_email_domains set personal_workspaces = false where organization_id = ${org}`;
       expect((await onboarding(r.user.id)).canCreateWorkspace).toBe(false);
-      expect((await createWorkspaceFor({ id: r.user.id, name: "Ana", email: `ana@${dom}` })).error).toContain("doesn't allow");
+      expect(((await createWorkspaceFor({ id: r.user.id, name: "Ana", email: `ana@${dom}` })) as { error?: string }).error).toContain("doesn't allow");
       await pg`update access.org_email_domains set personal_workspaces = true where organization_id = ${org}`;
       expect("slug" in (await createWorkspaceFor({ id: r.user.id, name: "Ana", email: `ana@${dom}` }))).toBe(true);
       const { createOrgForCheckout } = await import("../src/login/onboarding");
@@ -72,7 +72,7 @@ describe.skipIf(!url)("organization email domains", () => {
         await pg`delete from auth.user where id = ${id}`;
       }
       for (const id of [org, other]) await pg`delete from auth.organization where id = ${id}`;
-      await pg.close();
+      await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
   });
 });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Monitor, MoveRight, Plus, Truck, Wrench } from "lucide-react";
+import { Monitor, MoveRight, Plus, Truck, Wrench, Gauge } from "lucide-react";
 import { ComputerSheet } from "@/features/places/Software";
 import { computersQuery } from "@/lib/places";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,11 @@ import { whCall, type Overview, type PlaceNode } from "@/lib/inventory";
 import { fmtDateTime, t } from "@/i18n";
 import { input } from "./ItemForm";
 import { PointsIn } from "@/features/registry/Points";
+import { EquipmentSupply } from "./EquipmentSupply";
+import { TypeSelect } from "./TypeSelect";
+import { typeLabel } from "./type-label";
+import { emptySupply, proposedPoints, saveEquipmentSupply, utilityOfType, type SupplyDraft } from "./equipment-supply";
+import { roleOfEquipmentType } from "@zc8/types";
 
 // D93/D94: equipment -- a hydrometer, a tank, a pump, a vehicle: a thing you own that doesn't send data itself. Created
 // here (registerEquipment; the database gives each its inventory item and placement history); it stands in a place
@@ -29,6 +34,7 @@ function whereOptions(ov: Overview, except?: string) {
 export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
   const [adding, setAdding] = useState(false);
   const [moving, setMoving] = useState<PlaceNode | null>(null);
+  const [pointsOf, setPointsOf] = useState<PlaceNode | null>(null); // D108: its measurement points and their supply
   const [msg, setMsg] = useState<string | null>(null);
   const canAdd = ov.orgAdmin || ov.editTeams.length > 0;
   // D107: a lab PC is equipment of type "computer"; its PC details (software, agent) open from here too
@@ -58,7 +64,7 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
             <li key={a.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
               {a.mobile ? <Truck className="size-4 text-muted-foreground" /> : <Wrench className="size-4 text-muted-foreground" />}
               <span className="font-medium">{a.name}</span>
-              {a.kind && <span className="text-xs text-muted-foreground">{a.kind}</span>}
+              {a.kind && <span className="text-xs text-muted-foreground">{typeLabel(a.kind)}</span>}
               {a.mobile && <span className="rounded-full bg-accent px-2 text-xs">{t("inventory.equipment.mobileBadge")}</span>}
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{a.parentId ? labels.get(a.parentId) : t("inventory.equipment.nowhere")}</span>
               {a.kind === "computer" && pcs.data?.some((c) => c.assetId === a.id) && (
@@ -66,6 +72,9 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
                   <Monitor className="size-3.5" /> {t("inventory.equipment.computer")}
                 </Button>
               )}
+              <Button size="xs" variant="outline" onClick={() => setPointsOf(a)}>
+                <Gauge className="size-3.5" /> {t("points.title")}
+              </Button>
               {canAdd && (
                 <Button size="xs" variant="outline" onClick={() => setMoving(a)}>
                   <MoveRight className="size-3.5" /> {t("inventory.equipment.move")}
@@ -77,24 +86,92 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
       )}
       {adding && <NewEquipment org={org} ov={ov} onClose={() => setAdding(false)} onDone={(m) => (setAdding(false), setMsg(m))} />}
       {pc && <ComputerSheet org={org} roomName={pc.spaceId ? (labels.get(pc.spaceId) ?? null) : null} id={pc.id} others={[]} onClose={() => setPcOf(null)} />}
+      {pointsOf && (
+        <Sheet open onOpenChange={(o) => !o && setPointsOf(null)}>
+          <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+            <SheetHeader>
+              <SheetTitle>{pointsOf.name}</SheetTitle>
+              <SheetDescription>{t("points.sheetHelp")}</SheetDescription>
+            </SheetHeader>
+            <div className="px-4 pb-6">
+              <PointsIn parentId={pointsOf.id} canEdit={canAdd} />
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
       {moving && <MoveEquipment org={org} ov={ov} equipment={moving} onClose={() => setMoving(null)} onDone={(m) => (setMoving(null), setMsg(m))} />}
     </section>
   );
 }
 
-function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Overview; onClose: () => void; onDone: (msg: string) => void }) {
+// D126: one equipment's actions where it is listed (Inventory's Items list): its measurement points (and their supply),
+// moving it, and a lab PC's details.
+export function EquipmentActions({ org, ov, equipmentId, onDone }: { org: string; ov: Overview; equipmentId: string; onDone: (msg: string) => void }) {
+  const [moving, setMoving] = useState(false);
+  const [points, setPoints] = useState(false);
+  const [pcOpen, setPcOpen] = useState(false);
+  const a = ov.equipment.find((x) => x.id === equipmentId);
+  const canAdd = ov.orgAdmin || ov.editTeams.length > 0;
+  const pcs = useQuery({ ...computersQuery(org), enabled: a?.kind === "computer" });
+  const pc = pcs.data?.find((c) => c.assetId === equipmentId);
+  if (!a) return null;
+  return (
+    <span className="inline-flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
+      {pc && (
+        <Button size="xs" variant="outline" onClick={() => setPcOpen(true)}>
+          <Monitor className="size-3.5" /> {t("inventory.equipment.computer")}
+        </Button>
+      )}
+      <Button size="xs" variant="outline" onClick={() => setPoints(true)}>
+        <Gauge className="size-3.5" /> {t("points.title")}
+      </Button>
+      {canAdd && (
+        <Button size="xs" variant="outline" onClick={() => setMoving(true)}>
+          <MoveRight className="size-3.5" /> {t("inventory.equipment.move")}
+        </Button>
+      )}
+      {pc && pcOpen && <ComputerSheet org={org} roomName={null} id={pc.id} others={[]} onClose={() => setPcOpen(false)} />}
+      {points && (
+        <Sheet open onOpenChange={(o) => !o && setPoints(false)}>
+          <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+            <SheetHeader>
+              <SheetTitle>{a.name}</SheetTitle>
+              <SheetDescription>{t("points.sheetHelp")}</SheetDescription>
+            </SheetHeader>
+            <div className="px-4 pb-6">
+              <PointsIn parentId={a.id} canEdit={canAdd} />
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
+      {moving && <MoveEquipment org={org} ov={ov} equipment={a} onClose={() => setMoving(false)} onDone={(m) => (setMoving(false), onDone(m))} />}
+    </span>
+  );
+}
+
+export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Overview; onClose: () => void; onDone: (msg: string) => void }) {
   const qc = useQueryClient();
   const teams = ov.teams.filter((tm) => ov.orgAdmin || ov.editTeams.includes(tm.id));
   const [f, setF] = useState({ name: "", type: "", parentId: "", mobile: false, teamId: ov.slice ?? (ov.orgAdmin ? "" : (teams[0]?.id ?? "")), serialNumber: "", manufacturer: "", model: "", code: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // D108: part of a supply -- its point, what feeds it, its meter; the utility follows the type until chosen by hand
+  const [supply, setSupply] = useState<SupplyDraft>(emptySupply);
+  const [utilityPicked, setUtilityPicked] = useState(false);
+  const [pointsEdited, setPointsEdited] = useState(false);
+  // D127: until edited, the points follow the type (a structure's usual points) and the name; the supply follows the type
+  const supplyDraft: SupplyDraft = {
+    ...supply,
+    utility: utilityPicked ? supply.utility : utilityOfType(f.type),
+    points: pointsEdited ? supply.points : roleOfEquipmentType(f.type) === "structure" ? proposedPoints(f.type, f.name) : [],
+  };
   const where = whereOptions(ov);
   const set = (k: keyof typeof f, v: string | boolean) => setF({ ...f, [k]: v });
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      await whCall(org, "POST", "/equipment", {
+      const made = await whCall<{ equipment: { id: string; asset_name: string } }>(org, "POST", "/equipment", {
         name: f.name,
         type: f.type || null,
         parentId: f.parentId || null,
@@ -105,8 +182,11 @@ function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Overview;
         model: f.model || null,
         code: f.code || null,
       });
+      const supplyError = await saveEquipmentSupply(supplyDraft, { id: made.equipment.id, name: made.equipment.asset_name }, f.parentId || null);
       await qc.invalidateQueries({ queryKey: ["inventory", org] });
-      onDone(t("inventory.equipment.created"));
+      await qc.invalidateQueries({ queryKey: ["registry"] });
+      // the equipment exists either way: close (saving again would add it twice) and say what didn't go through
+      onDone(supplyError ?? t("inventory.equipment.created"));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -134,7 +214,10 @@ function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Overview;
           }}
         >
           {field("name", t("inventory.equipment.name"), { required: true, maxLength: 120, autoFocus: true })}
-          {field("type", t("inventory.equipment.type"), { placeholder: t("inventory.equipment.typePlaceholder"), maxLength: 60 })}
+          <label className="grid gap-1 text-sm">
+            <span className="text-xs text-muted-foreground">{t("inventory.equipment.type")}</span>
+            <TypeSelect className={input} value={f.type} onChange={(v) => set("type", v)} />
+          </label>
           <label className="grid gap-1 text-sm">
             <span className="text-xs text-muted-foreground">{t("inventory.equipment.where")}</span>
             <select className={input} value={f.parentId} onChange={(e) => set("parentId", e.target.value)}>
@@ -168,6 +251,15 @@ function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Overview;
             {field("model", t("inventory.f.model"), { maxLength: 120 })}
             {field("serialNumber", t("inventory.f.serial"), { maxLength: 120 })}
           </div>
+          <EquipmentSupply
+            value={supplyDraft}
+            onChange={(v, edited) => {
+              if (edited.utility) setUtilityPicked(true);
+              if (edited.points) setPointsEdited(true);
+              setSupply(v);
+            }}
+            parentId={f.parentId || null}
+          />
           {ov.settings.numbering === "external" && field("code", t("inventory.f.code"), { required: true, maxLength: 60 })}
           {error && <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">{error}</p>}
           <div className="flex justify-end gap-2">
@@ -230,10 +322,6 @@ function MoveEquipment({ org, ov, equipment, onClose, onDone }: { org: string; o
             <Button type="submit">{t("inventory.equipment.move")}</Button>
           </div>
         </form>
-        <div className="px-4 pt-4">
-          {/* D101: the measurement points on this equipment (a panel's circuits...) */}
-          <PointsIn parentId={equipment.id} canEdit />
-        </div>
         <div className="px-4 pt-4 pb-6">
           <h3 className="mb-1 text-sm font-semibold">{t("inventory.equipment.history")}</h3>
           <ul className="divide-y text-sm">

@@ -211,6 +211,20 @@
       "when": 1796500000190,
       "tag": "0029_modbus_meter_channels",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796500000200,
+      "tag": "0030_model_equipment_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796500000210,
+      "tag": "0031_point_measure",
+      "breakpoints": true
     }
   ]
 }

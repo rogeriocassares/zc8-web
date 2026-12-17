@@ -139,6 +139,9 @@ export const assets = pgTable(
     code: text("code"),
     // D108: a measurement point's utility (energy, water, gas) -- its supply tree (point_supply)
     utility: text("utility").$type<"energy" | "water" | "gas">(),
+    // D127: a point's kind of measurement -- consumption (flows: the supply tree and balance) or condition (a level, a
+    // pressure: never summed, never fed); null = consumption
+    measure: text("measure").$type<"consumption" | "condition">(),
     // Owning team (DECISIONS.md D35): who may edit the asset -- org owners/admins always, plus that
     // team's leads; team members only view. Null = org-owned (owners/admins only).
     team_id: uuid("team_id").references(() => team.id, { onDelete: "set null" }),
