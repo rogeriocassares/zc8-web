@@ -1,17 +1,18 @@
 import { useMemo, useState } from "react";
-import { Building, Car, Cctv, ChevronDown, ChevronUp, Droplets, Layers, Loader2, MapPin, Radio, RotateCw, Wrench, Zap } from "lucide-react";
+import { Building, Car, Cctv, ChevronDown, ChevronUp, Droplets, Flame, Layers, Loader2, MapPin, Radio, RotateCw, Wrench, Zap } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { PLACE_METRICS } from "@zc8/types";
 import { t } from "@/i18n";
 import type { LiveStatus } from "./use-live-map";
 
 // Layer switcher of the sensor map (DECISIONS.md D28): sensors (filterable by sensor_type), energy
 // and water flows, cameras, live vehicles, Places, Facilities service requests (D44) -- plus
 // the live-feed status.
-export type LayerKey = "sensors" | "energy" | "water" | "cameras" | "vehicles" | "buildings" | "requests";
+export type LayerKey = "sensors" | "energy" | "water" | "cameras" | "vehicles" | "buildings" | "requests" | "heat";
 export type Layers = Record<LayerKey, boolean>;
 
-const ICON: Record<LayerKey, LucideIcon> = { sensors: MapPin, energy: Zap, water: Droplets, cameras: Cctv, vehicles: Car, buildings: Building, requests: Wrench };
-const COLOR: Record<LayerKey, string> = { sensors: "#818cf8", energy: "#facc15", water: "#38bdf8", cameras: "#f472b6", vehicles: "#34d399", buildings: "#a78bfa", requests: "#ef4444" };
+const ICON: Record<LayerKey, LucideIcon> = { sensors: MapPin, energy: Zap, water: Droplets, cameras: Cctv, vehicles: Car, buildings: Building, requests: Wrench, heat: Flame };
+const COLOR: Record<LayerKey, string> = { sensors: "#818cf8", energy: "#facc15", water: "#38bdf8", cameras: "#f472b6", vehicles: "#34d399", buildings: "#a78bfa", requests: "#ef4444", heat: "#fb923c" };
 
 export function LayerPanel({
   layers,
@@ -26,6 +27,9 @@ export function LayerPanel({
   onGroupFilter,
   live,
   status = {},
+  heatMetric,
+  onHeatMetric,
+  heatNote,
 }: {
   layers: Layers;
   onLayers: (l: Layers) => void;
@@ -42,6 +46,10 @@ export function LayerPanel({
   // Per layer: still loading, or failed (with a reload of just that layer -- its queries also
   // retry themselves every 30 s; the page and the other layers are never reloaded).
   status?: Partial<Record<LayerKey, { loading?: boolean; failed?: boolean; busy?: boolean; retry?: () => void }>>;
+  // the Heat layer's metric (PLACE_METRICS key) and a note (e.g. "2D only")
+  heatMetric?: string;
+  onHeatMetric?: (key: string) => void;
+  heatNote?: string | null;
 }) {
   const [open, setOpen] = useState(true);
   const [typesOpen, setTypesOpen] = useState(false);
@@ -116,6 +124,18 @@ export function LayerPanel({
                         </option>
                       ))}
                     </select>
+                  </div>
+                )}
+                {k === "heat" && layers.heat && onHeatMetric && (
+                  <div className="mt-1 ml-6 grid gap-1">
+                    <select value={heatMetric} onChange={(e) => onHeatMetric(e.target.value)} aria-label={t("map.heatMetric")} className="h-7 rounded border border-white/20 bg-slate-900 px-1.5 text-xs text-white">
+                      {PLACE_METRICS.map((m) => (
+                        <option key={m.key} value={m.key}>
+                          {t(`places.metrics.${m.key}`)}
+                        </option>
+                      ))}
+                    </select>
+                    {heatNote && <span className="text-[11px] text-white/60">{heatNote}</span>}
                   </div>
                 )}
                 {k === "sensors" && typesOpen && (

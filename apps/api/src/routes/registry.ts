@@ -676,7 +676,14 @@ export const registry = new Elysia()
       try {
         await db.transaction(async (tx) => {
           let assetId = body.asset_id ?? null;
-          if (body.point && target) assetId = (await registerPoint(tx, { orgId: access.orgId, name: body.point.name, type: body.point.type ?? null, parentId: target.id, teamId: target.team_id })).id;
+          if (body.point && target) {
+            // D127: the point it measures there -- reused when one of that name is already in the target (a second meter, a
+            // swap), else made with what it measures (consumption / condition) and its supply
+            const name = body.point.name.trim();
+            const [same] = await tx.select({ id: assets.id }).from(assets).where(and(eq(assets.organization_id, access.orgId), eq(assets.parent_asset_id, target.id), eq(assets.category, "point"), sql`lower(${assets.asset_name}) = lower(${name})`));
+            assetId = same?.id ?? (await registerPoint(tx, { orgId: access.orgId, name, type: body.point.type ?? null, parentId: target.id, teamId: target.team_id, measure: body.point.measure === "condition" ? "condition" : null })).id;
+            if (!same && body.point.utility) await tx.update(assets).set({ utility: body.point.utility }).where(eq(assets.id, assetId));
+          }
           await tx.execute(sql`select set_config('zc8.install_by', ${access.userId}, true), set_config('zc8.install_note', ${body.note?.trim() || ""}, true)`);
           await tx.update(devices).set({ asset_id: assetId, updated_at: new Date() }).where(eq(devices.id, d.id));
           // its pin on a floor plan stays only while it is still on that plan (the plan's place or inside it)
@@ -702,7 +709,7 @@ export const registry = new Elysia()
       body: t.Object({
         asset_id: t.Nullable(t.String({ format: "uuid" })),
         note: t.Optional(t.String({ maxLength: 500 })),
-        point: t.Optional(t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), type: t.Optional(t.Nullable(t.String({ maxLength: 40 }))) })),
+        point: t.Optional(t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), type: t.Optional(t.Nullable(t.String({ maxLength: 40 }))), measure: t.Optional(oneOf(["consumption", "condition"])), utility: t.Optional(t.Nullable(oneOf(["energy", "water", "gas"]))) })),
       }),
       detail: { summary: "Install, move or remove a device (D86)", tags: ["registry"] },
     },

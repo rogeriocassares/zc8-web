@@ -54,6 +54,8 @@ export type Item = {
   utility: "energy" | "water" | "gas" | null;
   points: { id: string; name: string; utility: "energy" | "water" | "gas" | null; meters: { id: string; label: string; model: string }[] }[];
   onIt: { id: string; label: string; model: string }[];
+  // a device installed at a measurement point (D127)
+  measuresAt: { id: string; name: string; utility: "energy" | "water" | "gas" | null; measure: "consumption" | "condition" } | null;
   assetId: string | null;
   assetName: string | null;
   acquiredAt: string | null;

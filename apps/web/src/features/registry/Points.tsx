@@ -4,7 +4,8 @@ import { Check, Pencil, Plug, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { registryFetch } from "./api";
-import { assetTreeQuery } from "./install";
+import { assetTreeQuery, installDevice } from "./install";
+import type { Device } from "./types";
 import { AssetInstallations } from "./Installations";
 import { SupplyEditor } from "./Supply";
 
@@ -15,6 +16,9 @@ export function PointsIn({ parentId, canEdit, withDevices = true }: { parentId: 
   const qc = useQueryClient();
   const tree = useQuery(assetTreeQuery);
   const points = (tree.data ?? []).filter((a) => a.parent_asset_id === parentId && a.category === "point");
+  // each point's meters (the devices installed at it), uninstalled from here
+  const devices = useQuery({ queryKey: ["registry", "devices"], queryFn: () => registryFetch<Device[]>("/devices") });
+  const metersAt = (id: string) => (devices.data ?? []).filter((d) => d.asset_id === id);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [historyOf, setHistoryOf] = useState<string | null>(null);
   const [supplyOf, setSupplyOf] = useState<string | null>(null); // D108: the point whose supply is being edited
@@ -59,6 +63,17 @@ export function PointsIn({ parentId, canEdit, withDevices = true }: { parentId: 
                 <button type="button" className="flex-1 truncate text-left hover:underline" aria-expanded={historyOf === p.id} title={t("points.history")} onClick={() => setHistoryOf(historyOf === p.id ? null : p.id)}>
                   {p.asset_name}
                 </button>
+                {metersAt(p.id).map((d) => (
+                  <span key={d.id} className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                    ◄ {d.device_model.toUpperCase()} · {d.serial_number ?? d.dev_eui ?? d.id.slice(0, 8)}
+                    {canEdit && (
+                      <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground" title={t("places.here.uninstall")} onClick={() => act(() => installDevice(d.id, null, { note: t("places.here.note") }))}>
+                        <X className="size-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+                {devices.isSuccess && metersAt(p.id).length === 0 && <span className="text-xs text-amber-700 dark:text-amber-300">{t("places.here.noMeter")}</span>}
                 <button type="button" title={t("points.feedsHelp")} onClick={() => setSupplyOf(supplyOf === p.id ? null : p.id)} className="flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground">
                   <Plug className="size-3.5" /> {t("points.feeds")}
                 </button>

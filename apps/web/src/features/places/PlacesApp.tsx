@@ -1,8 +1,7 @@
 import { createContext, useContext, useMemo, useRef, useState } from "react";
-import { PointsIn } from "@/features/registry/Points";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Building2, CalendarDays, PackageSearch, CheckSquare, ChevronRight, Cpu, DoorOpen, Layers, MapPinned, MonitorSmartphone, Pencil, Plus, Rows3, Settings, Trees } from "lucide-react";
+import { Building2, CalendarDays, CheckSquare, ChevronRight, Cpu, DoorOpen, Layers, MapPinned, MonitorSmartphone, Pencil, Plus, Rows3, Settings, Trees } from "lucide-react";
 import { PLACE_METRICS, band, type PlaceMetric, type PlaceMetricKey } from "@zc8/types";
 import {
   addDays,
@@ -28,8 +27,7 @@ import {
 } from "@/lib/places";
 import type { PlacesTab } from "@/routes/$org/places";
 import { RoomComputers, SoftwareSearch } from "./Software";
-import { ToPlaceTab } from "./ToPlace";
-import { useToPlaceCount } from "./to-place";
+import { WhatsHere } from "./WhatsHere";
 import { RoomAgenda, ScheduleTab } from "./Schedule";
 import { dateInput, parseDate, useNow } from "./helpers";
 import { AccessSheet } from "./AccessSheet";
@@ -57,7 +55,6 @@ const TABS: { key: PlacesTab; icon: typeof Building2 }[] = [
   { key: "places", icon: Building2 },
   { key: "schedule", icon: CalendarDays },
   { key: "software", icon: MonitorSmartphone },
-  { key: "toPlace", icon: PackageSearch },
 ];
 
 // No value shown (the chips cleared): nothing in the tree, neutral plans, no history chart.
@@ -166,7 +163,6 @@ function TreeResizer({ width, onWidth }: { width: number; onWidth: (w: number) =
 
 export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: string; placeId?: string; metricKey: PlaceMetricKey | "none"; tab: PlacesTab; q: string; day?: string }) {
   const [treeW, setTreeW] = useTreeWidth();
-  const toPlace = useToPlaceCount();
   const [treeLabel, setTreeLabel] = useTreeLabel();
   const { data: ov, error } = useQuery(overviewQuery(org));
   const { data: live } = useQuery(liveQuery(org));
@@ -261,13 +257,11 @@ export function PlacesApp({ org, placeId, metricKey, tab, q, day }: { org: strin
             className={`-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${tab === key ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             <I className="size-4" /> {t(`places.tabs.${key}`)}
-            {key === "toPlace" && toPlace > 0 && <span className="rounded-full bg-amber-500/20 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-200">{toPlace}</span>}
           </button>
         ))}
       </nav>
 
       {tab === "schedule" && <ScheduleTab org={org} ov={ov} day={dayDate} setDay={setDay} open={openPlace} />}
-      {tab === "toPlace" && <ToPlaceTab />}
       {tab === "software" && <SoftwareSearch org={org} ov={ov} live={live} q={q} setQ={setQ} open={openPlace} />}
 
       {tab === "places" && (
@@ -749,9 +743,9 @@ function PlaceView({
 
       <Kpis id={s.id} ov={ov} live={live} />
 
-      {/* D108: what is measured here and what feeds it (the supply tree) -- on the page, not inside Edit */}
+      {/* What's here: equipment, devices and measurement points in this place -- add, remove, uninstall */}
       <div className="rounded-xl border bg-card p-4">
-        <PointsIn parentId={s.id} canEdit={!!s.canEdit} withDevices={false} />
+        <WhatsHere hostId={s.id} canEdit={!!s.canEdit} />
       </div>
 
       {planHost && (plan || planHost.canEdit) && (

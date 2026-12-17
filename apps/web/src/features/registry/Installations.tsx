@@ -8,6 +8,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { fmtDateTime, t } from "@/i18n";
 import { registryFetch } from "./api";
+import { MeasuresPicker } from "./MeasuresPicker";
+import { initialMeasures, installArgs, type Measures } from "./measures";
 import { assetTreeQuery, installDevice, type TreeNode } from "./install";
 
 export type Installation = {
@@ -76,10 +78,11 @@ export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged
   const open = q.data?.find((r) => !r.removed_at);
   const [assetId, setAssetId] = useState("");
   const [note, setNote] = useState("");
-  const [pointName, setPointName] = useState(""); // non-empty = create a measurement point inside assetId
+  const [measures, setMeasures] = useState<Measures>({ kind: "here" }); // D127: directly in it, a point, or a new one
   const groups = useTargets(assets);
   const chosen = assets?.find((a) => a.id === assetId);
   const canHoldPoint = chosen?.category === "place" || chosen?.category === "equipment";
+  const pointsIn = (assets ?? []).filter((a) => a.parent_asset_id === assetId && a.category === "point");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,11 +90,11 @@ export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged
     setBusy(true);
     setError(null);
     try {
-      const point = target && canHoldPoint && pointName.trim() ? { name: pointName.trim() } : undefined;
-      await installDevice(deviceId, target, { note, point });
+      const args = target && chosen && canHoldPoint ? installArgs(chosen, measures) : null;
+      await installDevice(deviceId, args ? args.assetId : target, { note, point: args?.point });
       setAssetId("");
       setNote("");
-      setPointName("");
+      setMeasures({ kind: "here" });
       await Promise.all([qc.invalidateQueries({ queryKey: ["installations"] }), qc.invalidateQueries({ queryKey: ["registry"] }), qc.invalidateQueries({ queryKey: ["inventory"] }), qc.invalidateQueries({ queryKey: ["places"] })]);
       onChanged?.();
     } catch (err) {
@@ -115,7 +118,15 @@ export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged
       </p>
       {canEdit && assets && (
         <div className="mb-3 flex flex-wrap items-end gap-2">
-          <select value={assetId} onChange={(e) => setAssetId(e.target.value)} aria-label={t("install.asset")} className="max-w-sm rounded border px-2 py-1.5 text-sm">
+          <select
+            value={assetId}
+            onChange={(e) => {
+              const id = e.target.value;
+              setAssetId(id);
+              const node = assets?.find((a) => a.id === id);
+              setMeasures(initialMeasures(node, (assets ?? []).filter((a) => a.parent_asset_id === id && a.category === "point")));
+            }}
+            aria-label={t("install.asset")} className="max-w-sm rounded border px-2 py-1.5 text-sm">
             <option value="">{t("install.pickAsset")}</option>
             {groups.map((g) => (
               <optgroup key={g.group ?? "none"} label={t(`install.group.${g.group ?? "none"}`)}>
@@ -125,9 +136,7 @@ export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged
               </optgroup>
             ))}
           </select>
-          {canHoldPoint && (
-            <input value={pointName} onChange={(e) => setPointName(e.target.value)} maxLength={120} placeholder={t("install.newPoint")} aria-label={t("install.newPoint")} title={t("install.newPointHelp")} className="w-56 rounded border px-2 py-1.5 text-sm" />
-          )}
+          {canHoldPoint && chosen && <MeasuresPicker target={chosen} points={pointsIn} value={measures} onChange={setMeasures} className="rounded border px-2 py-1.5 text-sm" />}
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder={t("install.note")} aria-label={t("install.note")} className="w-64 rounded border px-2 py-1.5 text-sm" />
           <Button type="button" size="sm" disabled={busy || !assetId} onClick={() => go(assetId)}>
             {open ? t("install.move") : t("install.install")}

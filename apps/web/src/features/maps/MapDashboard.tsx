@@ -22,6 +22,9 @@ import { SeriesKpis } from "./SeriesKpis";
 import { DeviceCommandsSection } from "@/features/devices/DeviceCommands";
 import { AssetMap } from "./AssetMap";
 import { LayerPanel, type LayerKey, type Layers } from "./LayerPanel";
+import { heatSpots } from "./heat";
+import { PLACE_METRICS, type PlaceMetric } from "@zc8/types";
+import { liveQuery as placesLiveQuery, overviewQuery as placesOverviewQuery } from "@/lib/places";
 import { useLiveMap } from "./use-live-map";
 import { groupsQuery } from "@/lib/groups";
 
@@ -32,7 +35,7 @@ import { groupsQuery } from "@/lib/groups";
 // (D44: red = waiting, yellow = being worked on, green = resolved lately; "Report a problem here").
 
 const LAYER_STORE = "zc8.map.layers";
-const ALL_ON: Layers = { sensors: true, energy: true, water: true, cameras: true, vehicles: true, buildings: true, requests: true };
+const ALL_ON: Layers = { sensors: true, energy: true, water: true, cameras: true, vehicles: true, buildings: true, requests: true, heat: false };
 
 function loadLayers(): Layers {
   try {
@@ -90,6 +93,21 @@ export function MapDashboard({
   const flowValues = useMemo(() => flowValuesQ.data ?? {}, [flowValuesQ.data]);
 
   const [layers, setLayers] = useState<Layers>(loadLayers);
+  // the Heat layer: places colored by a metric (Places' overview + latest values; read only while it is on)
+  const [heatMetric, setHeatMetric] = useState<string>(() => {
+    try {
+      return localStorage.getItem("zc8.map.heatMetric") || "temperature";
+    } catch {
+      return "temperature";
+    }
+  });
+  const heatOv = useQuery({ ...placesOverviewQuery(org), enabled: mapReady && layers.heat, ...PART_RETRY });
+  const heatLive = useQuery({ ...placesLiveQuery(org), enabled: mapReady && layers.heat });
+  const heat = useMemo(() => {
+    if (!layers.heat || !heatOv.data) return null;
+    const metric = PLACE_METRICS.find((m) => m.key === heatMetric) ?? PLACE_METRICS[0]!;
+    return { metric: metric as PlaceMetric, spots: heatSpots(metric as PlaceMetric, heatOv.data.places, heatOv.data.devices, heatLive.data) };
+  }, [layers.heat, heatOv.data, heatLive.data, heatMetric]);
   const [typeFilter, setTypeFilter] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -167,6 +185,7 @@ export function MapDashboard({
     ...(cameras.length || orgAdmin || camerasQ.isError ? (["cameras"] as const) : []),
     ...(hasFacilities ? (["requests"] as const) : []),
     "vehicles",
+    "heat",
   ];
 
   type Q = { isPending: boolean; isError: boolean; isFetching: boolean; data: unknown; refetch: () => unknown; fetchStatus: string };
@@ -183,6 +202,7 @@ export function MapDashboard({
     requests: state(requestsQ),
     energy: state(flowsQ, flowValuesQ),
     water: state(flowsQ, flowValuesQ),
+    heat: state(heatOv),
   };
 
   const saveDesign = useMutation({
@@ -251,6 +271,7 @@ export function MapDashboard({
           }}
           flows={flows}
           vehicles={layers.vehicles ? live.vehicles : []}
+          heat={heat}
           editing={editing}
           selectedNodeId={selectedNode}
           onSelectNode={setSelectedNode}
@@ -310,6 +331,16 @@ export function MapDashboard({
           onGroupFilter={setGroupFilter}
           live={live.status}
           status={layerStatus}
+          heatMetric={heatMetric}
+          onHeatMetric={(k) => {
+            setHeatMetric(k);
+            try {
+              localStorage.setItem("zc8.map.heatMetric", k);
+            } catch {
+              /* not remembered */
+            }
+          }}
+          heatNote={heat ? (heat.spots.length ? t("map.heatNote", { n: heat.spots.length }) : t("map.heatNone")) : null}
         />
         {!editing && (orgAdmin || hasFacilities || cameras.some((c) => c.canManage)) && (
           <div className="pointer-events-auto flex flex-wrap gap-1.5">

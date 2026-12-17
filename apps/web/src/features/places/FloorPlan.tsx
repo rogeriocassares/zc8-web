@@ -17,6 +17,9 @@ export type Layout = {
 const TONE = ["fill-emerald-500/35 stroke-emerald-600", "fill-amber-400/40 stroke-amber-600", "fill-red-500/40 stroke-red-600"] as const;
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
+// A device's own band (good / warning / bad), as hex for SVG fills.
+const DEVICE_TONE = ["#22c55e", "#f59e0b", "#ef4444"] as const;
+
 export function FloorPlan(props: {
   plan: PlanInfo;
   rooms: Place[];
@@ -278,9 +281,18 @@ export function FloorPlan(props: {
                 const online = deviceOnline(live, d.id);
                 const sel = props.selected === d.id;
                 const R = Math.max(10, Math.min(W, H) / 70);
+                // its own value, in the room's bands: several sensors in one room read as a heat field (a halo each)
+                const db = v === undefined || metric.agg === "any" ? null : band(metric, v);
+                const tone = !online || v === undefined ? null : db !== null ? DEVICE_TONE[db] : "#0ea5e9";
                 return (
                   <g key={d.id} className={editing ? "cursor-move" : "cursor-pointer"} onPointerDown={(e) => down(e, { kind: "device", id: d.id })}>
-                    <circle cx={p.x * W} cy={p.y * H} r={R * (sel ? 1.5 : 1)} className={online ? "fill-primary stroke-background" : "fill-muted-foreground stroke-background"} strokeWidth={R / 3} />
+                    {tone && <circle cx={p.x * W} cy={p.y * H} r={R * 4} fill={tone} fillOpacity={0.22} className="pointer-events-none" />}
+                    <circle cx={p.x * W} cy={p.y * H} r={R * (sel ? 1.5 : 1)} style={tone ? { fill: tone } : undefined} className={tone ? "stroke-background" : online ? "fill-primary stroke-background" : "fill-muted-foreground stroke-background"} strokeWidth={R / 3} />
+                    {tone && v !== undefined && (
+                      <text x={p.x * W + R * 1.6} y={p.y * H + R * 0.45} fontSize={R * 1.25} className="pointer-events-none fill-foreground font-semibold" style={{ paintOrder: "stroke", stroke: "var(--background)", strokeWidth: R / 3 }}>
+                        {fmtMetric(metric, v, "●", "○")}
+                      </text>
+                    )}
                     <title>{`${d.model} ${d.label}${v !== undefined ? ` · ${fmtMetric(metric, v, t("places.occupied"), t("places.vacant"))}` : ""}`}</title>
                   </g>
                 );

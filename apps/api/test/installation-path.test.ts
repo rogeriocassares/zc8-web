@@ -74,9 +74,20 @@ describe.skipIf(!url)("installing a device", () => {
       expect((await put({ asset_id: bldg.id, point: { name: "Block A · Energy" } })).status).toBe(200);
       const [at] = await pg`select a.asset_name, a.parent_asset_id from devices d join assets a on a.id = d.asset_id where d.id = ${dev.id}`;
       expect(at).toMatchObject({ asset_name: "Block A · Energy", parent_asset_id: bldg.id });
+      // D127: a preset point in a tank -- made with what it measures and its supply, then reused by name (no duplicate)
+      const { registerEquipment } = await import("../src/places/register");
+      const tank = (await ownerDb.transaction((tx) => registerEquipment(tx as never, { orgId: org, name: "Tank 1", type: "water_tank", parentId: bldg.id, via: "registry" } as never))) as { id: string };
+      expect((await put({ asset_id: tank.id, point: { name: "Level", measure: "condition", utility: "water" } })).status).toBe(200);
+      const [lvl] = await pg`select a.id, a.measure, a.utility from devices d join assets a on a.id = d.asset_id where d.id = ${dev.id}`;
+      expect(lvl).toMatchObject({ measure: "condition", utility: "water" });
+      expect((await put({ asset_id: null })).status).toBe(200);
+      expect((await put({ asset_id: tank.id, point: { name: "level", measure: "condition" } })).status).toBe(200);
+      expect((await pg`select asset_id from devices where id = ${dev.id}`)[0].asset_id).toBe(lvl.id);
+      expect((await pg`select count(*)::int n from assets where parent_asset_id = ${tank.id} and category = 'point'`)[0].n).toBe(1);
     } finally {
       // devices first: their delete trigger logs an inventory movement, which needs the org
       await pg`delete from devices where organization_id = ${org}`;
+      await pg`delete from inventory.items where organization_id = ${org}`;
       await pg`delete from auth.organization where id = ${org}`;
       await pg`delete from auth.user where id = ${owner}`;
       await pg.close({ timeout: 1 });

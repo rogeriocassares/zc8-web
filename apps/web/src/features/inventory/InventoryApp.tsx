@@ -250,6 +250,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                     </th>
                     <th className="px-3 py-2 font-medium">{t("inventory.f.code")}</th>
                     <th className="px-3 py-2 font-medium">{t("inventory.f.name")}</th>
+                    <th className="hidden px-3 py-2 font-medium md:table-cell">{t("inventory.measurement")}</th>
                     <th className="hidden px-3 py-2 font-medium md:table-cell">{t("inventory.f.team")}</th>
                     <th className="hidden px-3 py-2 font-medium lg:table-cell">{t("inventory.f.location")}</th>
                     <th className="hidden px-3 py-2 text-right font-medium xl:table-cell">{t("inventory.f.value")}</th>
@@ -280,17 +281,20 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                         <div className="line-clamp-1 text-xs text-muted-foreground">
                           {[typeLabel(it.type) || it.category, it.utility && t(`inventory.utility.${it.utility}`), [it.manufacturer, it.model].filter(Boolean).join(" "), it.serialNumber && `S/N ${it.serialNumber}`, it.device && `⚡ ${it.device.label}`].filter(Boolean).join(" · ")}
                         </div>
+                      </td>
+                      <td className="hidden px-3 py-2 align-top text-xs md:table-cell">
                         {it.kind === "equipment" && (
-                          <div className="mt-1 space-y-0.5 text-xs">
+                          <div className="min-w-[14rem] space-y-0.5">
                             {it.points.map((p) => (
                               <div key={p.id} className="line-clamp-1">
-                                <span className="text-muted-foreground">◦ {p.name}</span>{" "}
+                                <span className="text-muted-foreground">● {p.name}</span>{" "}
                                 <span className={p.meters.length ? "" : "text-amber-700 dark:text-amber-300"}>
-                                  {p.meters.length ? t("inventory.measuredBy", { meters: p.meters.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ") }) : t("inventory.notMeasured")}
+                                  {p.meters.length ? `◄ ${p.meters.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ")}` : t("inventory.notMeasured")}
                                 </span>
                               </div>
                             ))}
                             {it.onIt.length > 0 && <div className="line-clamp-1 text-muted-foreground">{t("inventory.onIt", { devices: it.onIt.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ") })}</div>}
+                            {it.points.length === 0 && it.onIt.length === 0 && <span className="text-muted-foreground">{t("inventory.noPoints")}</span>}
                             {it.equipmentId && (
                               <div className="pt-0.5">
                                 <EquipmentActions org={org} ov={o} equipmentId={it.equipmentId} onDone={setEqMsg} />
@@ -298,6 +302,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                             )}
                           </div>
                         )}
+                        {it.kind === "device" && (it.measuresAt ? <span className="line-clamp-1">● {it.measuresAt.name}{it.measuresAt.measure === "condition" ? ` · ${t("inventory.condition")}` : ""}</span> : <span className="text-muted-foreground">—</span>)}
                       </td>
                       <td className="hidden px-3 py-2 whitespace-nowrap text-muted-foreground md:table-cell">{it.teamId ? (o.teams.find((tm) => tm.id === it.teamId)?.name ?? "—") : t("inventory.orgStock")}</td>
                       <td className="hidden px-3 py-2 text-muted-foreground lg:table-cell">

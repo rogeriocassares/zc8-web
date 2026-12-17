@@ -10,6 +10,9 @@ import {
   useApiLoadingStatus,
   useMapsLibrary,
 } from "@vis.gl/react-google-maps";
+import type { HeatSpot } from "./heat";
+import type { PlaceMetric } from "@zc8/types";
+import { fmtMetric } from "@/lib/places";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Building, Cctv, Navigation, Wrench } from "lucide-react";
 import type { AssetPlace } from "@zc8/assets/types";
@@ -54,6 +57,8 @@ export interface AssetMapProps {
   onSelectRequest: (id: string | null) => void;
   flows: { nodes: FlowNode[]; edges: FlowEdge[]; values: FlowValues } | null;
   vehicles: LiveVehicle[];
+  // the Heat layer: places colored by a metric (heat.ts); 2D only
+  heat?: { spots: HeatSpot[]; metric: PlaceMetric } | null;
   // "report" = picking the spot of a new service request (a map click reports it).
   editing: "flows" | "cameras" | "report" | null;
   selectedNodeId: string | null;
@@ -470,6 +475,7 @@ function Layers2D(p: LayerProps) {
   return (
     <>
       <Outlines2D outlines={p.outlines} />
+      {p.heat && <Heat2D spots={p.heat.spots} metric={p.heat.metric} />}
       {p.flows?.edges.map((e) => {
         const a = nodes.get(e.from);
         const b = nodes.get(e.to);
@@ -584,6 +590,35 @@ function RequestPin2D({ color, selected, urgent }: { color: string; selected: bo
 }
 
 const OUTLINE_COLOR: Record<string, string> = { site: "#e2e8f0", building: "#818cf8", area: "#f59e0b" };
+// The Heat layer: each spot's outline filled (or a circle at its pin) in its band's color -- green / amber / red, or a
+// blue scale for metrics without bands -- with its value as a label.
+const HEAT_TONE = ["#22c55e", "#f59e0b", "#ef4444"] as const;
+const heatColor = (s: HeatSpot) => (s.tone !== null ? HEAT_TONE[s.tone] : `hsl(${220 - s.scale * 200} 85% 55%)`);
+function Heat2D({ spots, metric }: { spots: HeatSpot[]; metric: PlaceMetric }) {
+  const map = useMap();
+  const maps = useMapsLibrary("maps");
+  useEffect(() => {
+    if (!map || !maps || !spots.length) return;
+    const shapes = spots.map((s) =>
+      s.ring
+        ? new maps.Polygon({ map, paths: s.ring, strokeColor: heatColor(s), strokeWeight: 1, fillColor: heatColor(s), fillOpacity: 0.45, clickable: false, zIndex: 2 })
+        : new maps.Circle({ map, center: s, radius: 18, strokeColor: heatColor(s), strokeWeight: 1, fillColor: heatColor(s), fillOpacity: 0.5, clickable: false, zIndex: 2 }),
+    );
+    return () => shapes.forEach((x) => x.setMap(null));
+  }, [map, maps, spots]);
+  return (
+    <>
+      {spots.map((s) => (
+        <AdvancedMarker key={s.id} position={s} title={s.name} zIndex={30}>
+          <div className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-white shadow" style={{ background: heatColor(s) }}>
+            {fmtMetric(metric, s.value, "●", "○")}
+          </div>
+        </AdvancedMarker>
+      ))}
+    </>
+  );
+}
+
 function Outlines2D({ outlines }: { outlines: MapOutline[] }) {
   const map = useMap();
   const maps = useMapsLibrary("maps");

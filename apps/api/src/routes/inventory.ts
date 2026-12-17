@@ -159,7 +159,7 @@ async function decorate(ctx: Ctx, rows: Row[]) {
     : [];
   // the points devices are installed at (a pulse counter's utility)
   const devPoints = devs.map((d) => d.assetId).filter((x): x is string => !!x);
-  const devAt = devPoints.length ? await db.select({ id: assets.id, category: assets.category, utility: assets.utility }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, devPoints))) : [];
+  const devAt = devPoints.length ? await db.select({ id: assets.id, name: assets.asset_name, category: assets.category, utility: assets.utility, measure: assets.measure }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, devPoints))) : [];
   const mountIds = [...pts.map((p) => p.id), ...eqIds];
   const mounted = mountIds.length
     ? await db.select({ id: devices.id, at: devices.asset_id, devEui: devices.dev_eui, serial: devices.serial_number, model: devices.device_model }).from(devices).where(and(eq(devices.organization_id, ctx.orgId), inArray(devices.asset_id, mountIds)))
@@ -192,6 +192,8 @@ async function decorate(ctx: Ctx, rows: Row[]) {
       utility: pointUtility ?? points.find((p) => p.utility)?.utility ?? utilityOfEquipmentType(type),
       points,
       onIt: r.equipmentId ? mounted.filter((m) => m.at === r.equipmentId).map(meter) : [],
+      // a device installed at a measurement point: what it measures there
+      measuresAt: at?.category === "point" ? { id: at.id, name: at.name, utility: (at.utility as Utility | null) ?? null, measure: at.measure ?? "consumption" } : null,
     };
   });
 }

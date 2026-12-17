@@ -72,3 +72,54 @@ export function defaultPointsOf(type: string | null | undefined): { name: "inlet
       return [{ name: "inlet", measure: "consumption" }];
   }
 }
+
+// Point presets (D127): what is measured, picked instead of typed. Each knows whether it flows (consumption) or is a
+// state (condition); "circuit" is numbered (Circuit 1, 2...). The names are translated by the web (pointNames.*).
+export const POINT_PRESETS = {
+  inlet: "consumption",
+  outlet: "consumption",
+  consumption: "consumption",
+  circuit: "consumption",
+  flow: "consumption",
+  level: "condition",
+  pressure: "condition",
+  temperature: "condition",
+} as const satisfies Record<string, PointMeasure>;
+export type PointPreset = keyof typeof POINT_PRESETS;
+
+// The presets offered for points in equipment of this type (first = the usual one).
+export function pointPresetsOf(equipmentType: string | null | undefined): PointPreset[] {
+  switch (equipmentType) {
+    case "electrical_panel":
+    case "transformer":
+    case "generator":
+    case "ups":
+      return ["inlet", "circuit", "outlet"];
+    case "water_tank":
+    case "cistern":
+      return ["outlet", "level", "inlet"];
+    case "silo":
+      return ["level", "temperature"];
+    case "pump":
+    case "valve":
+    case "solenoid_valve":
+      return ["flow", "pressure"];
+    case "gas_regulator":
+      return ["inlet", "pressure"];
+    case "hydrometer":
+    case "gas_meter":
+    case "energy_meter":
+    case "current_meter":
+    case "flow_meter":
+      return ["consumption"];
+    default:
+      return ["consumption", "level", "pressure", "temperature"];
+  }
+}
+
+// What a device of this type usually measures (pre-selects the preset when it is installed on equipment).
+export function presetForDevice(deviceType: string | null | undefined, offered: PointPreset[]): PointPreset {
+  const want: PointPreset[] =
+    deviceType === "level_sensor" ? ["level"] : deviceType === "pressure_sensor" ? ["pressure"] : deviceType === "energy_meter" || deviceType === "current_meter" ? ["inlet", "circuit", "consumption"] : deviceType === "hydrometer" || deviceType === "pulse_counter" || deviceType === "flow_meter" || deviceType === "gas_meter" ? ["outlet", "consumption", "flow", "inlet"] : [];
+  return want.find((p) => offered.includes(p)) ?? offered[0] ?? "consumption";
+}
