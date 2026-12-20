@@ -3137,6 +3137,12 @@ export const ptBR: Messages = {
     interface: { rs485: "RS-485 (Modbus)", pulse: "Saída de pulso", analog: "Analógico (4-20 mA / V)", mbus: "M-Bus" },
   },
   tpDefaults: {
+    clear: "Limpar",
+    genericAll: "{total} perfis genéricos na conta (classe {c} primeiro). Filtre por versão, região e texto:",
+    allVersions: "Todas as versões",
+    region: "Região (au915…)",
+    filter: "Filtro (nome ou id)",
+    noMatch: "Nenhum perfil genérico corresponde: limpe a região ou o filtro.",
     generic: "Um perfil genérico:",
     genericClass: "Classe {c}",
     loading: "Lendo o catálogo da conta…",

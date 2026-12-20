@@ -3136,6 +3136,12 @@ export const en = {
     interface: { rs485: "RS-485 (Modbus)", pulse: "Pulse output", analog: "Analog (4-20 mA / V)", mbus: "M-Bus" },
   },
   tpDefaults: {
+    clear: "Clear",
+    genericAll: "{total} generic profiles in the account (class {c} first). Filter by version, region and text:",
+    allVersions: "All versions",
+    region: "Region (au915…)",
+    filter: "Filter (name or id)",
+    noMatch: "No generic profile matches: clear the region or the filter.",
     generic: "A generic profile:",
     genericClass: "Class {c}",
     loading: "Reading the account catalog…",

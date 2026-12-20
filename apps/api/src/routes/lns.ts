@@ -158,6 +158,17 @@ const reg = alias(devices, "reg");
 const orgP = t.Object({ org: t.String() });
 const idP = t.Object({ org: t.String(), id: t.String({ format: "uuid" }) });
 
+// default profiles merged with a change: a null entry removes that "version:activation"
+type DefaultProfile = { id: string; name: string };
+function mergeDefaults(cur: Record<string, DefaultProfile> | null | undefined, change: Record<string, DefaultProfile | null>) {
+  const out: Record<string, DefaultProfile> = { ...(cur ?? {}) };
+  for (const [k, v] of Object.entries(change)) {
+    if (v) out[k] = v;
+    else delete out[k];
+  }
+  return out;
+}
+
 export const lnsRoutes = new Elysia()
   .get(
     "/api/orgs/:org/lns",
@@ -252,7 +263,7 @@ export const lnsRoutes = new Elysia()
             // the defaults for devices created from zc8 (null clears)
             ...(body.tpDefaultProfileId !== undefined ? { tpDefaultProfileId: body.tpDefaultProfileId, tpDefaultProfileName: body.tpDefaultProfileName ?? null } : {}),
             ...(body.tpDefaultConnectionId !== undefined ? { tpDefaultConnectionId: body.tpDefaultConnectionId, tpDefaultConnectionName: body.tpDefaultConnectionName ?? null } : {}),
-            ...(body.defaultProfiles !== undefined ? { defaultProfiles: { ...(s.defaultProfiles ?? {}), ...body.defaultProfiles } } : {}),
+            ...(body.defaultProfiles !== undefined ? { defaultProfiles: mergeDefaults(s.defaultProfiles, body.defaultProfiles) } : {}),
           })
           .where(eq(lnsServers.id, s.id))
           .returning();
@@ -269,7 +280,7 @@ export const lnsRoutes = new Elysia()
       }
       const [row] = await db
         .update(lnsServers)
-        .set({ ...rest, ...(apiKey ? { apiKeyEnc: encryptSecret(apiKey) } : {}), ...(defaultProfiles !== undefined ? { defaultProfiles: { ...(s.defaultProfiles ?? {}), ...defaultProfiles } } : {}) })
+        .set({ ...rest, ...(apiKey ? { apiKeyEnc: encryptSecret(apiKey) } : {}), ...(defaultProfiles !== undefined ? { defaultProfiles: mergeDefaults(s.defaultProfiles, defaultProfiles) } : {}) })
         .where(eq(lnsServers.id, s.id))
         .returning();
       // Another tenant: re-mirror now, so the create forms only offer that tenant's applications
@@ -290,7 +301,8 @@ export const lnsRoutes = new Elysia()
         tpDefaultConnectionId: t.Optional(t.Union([t.String({ minLength: 1, maxLength: 200 }), t.Null()])),
         tpDefaultConnectionName: t.Optional(t.Union([t.String({ maxLength: 200 }), t.Null()])),
         // the default device profile per "version:activation" ("1.0.3:otaa"...): {id: external id, name}
-        defaultProfiles: t.Optional(t.Record(t.String({ pattern: "^1\\.0\\.[34]:(otaa|abp)$" }), t.Object({ id: t.String({ minLength: 1, maxLength: 200 }), name: t.String({ maxLength: 200 }) }))),
+        // null clears that one
+        defaultProfiles: t.Optional(t.Record(t.String({ pattern: "^1\\.0\\.[34]:(otaa|abp)$" }), t.Nullable(t.Object({ id: t.String({ minLength: 1, maxLength: 200 }), name: t.String({ maxLength: 200 }) })))),
       }),
       detail: { summary: "Update a network-server connection", tags: ["lns"] },
     },
@@ -646,8 +658,9 @@ export const lnsRoutes = new Elysia()
         const t = `${p.id} ${p.name}`.toLowerCase();
         return (region && t.includes(region) ? 4 : 0) + (versions.some((v) => t.includes(v)) ? 2 : 0) + (new RegExp(`generic${cls.toLowerCase()}|class ?${cls.toLowerCase()}\\b|_${cls.toLowerCase()}\\b`).test(t) ? 1 : 0);
       };
-      const ranked = generic.map((p) => ({ ...p, score: score(p) })).filter((p) => !region || p.score >= 4).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-      return { region: region || null, versions, class: cls, profiles: ranked.slice(0, 30), genericTotal: generic.length };
+      // every generic profile, the account's region / versions / class first (the web filters by version, region, text)
+      const ranked = generic.map((p) => ({ ...p, score: score(p) })).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+      return { region: region || null, versions, class: cls, profiles: ranked.slice(0, 400), genericTotal: generic.length };
     },
     {
       params: idP,
