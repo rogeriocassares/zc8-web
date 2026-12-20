@@ -15,6 +15,9 @@ export interface Asset {
   sensors: AssetSensor[];
   /** outros nomes que a planilha dá ao mesmo asset */
   aliases?: string[];
+  /** D136: the nearest place at or above it (a room, a floor, a building...) and the building it is in */
+  placeId?: string;
+  buildingId?: string;
 }
 
 export interface AssetLocation {

@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { AssetMarker } from "./AssetMarker";
 import { AssetMarkerGlyph } from "./AssetMarkerGlyph";
 import { t } from "@/i18n";
+import type { MapFocus } from "./place-focus";
 
 // The sensor map's scene (DECISIONS.md D28): sensor places (clustered by zoom, shining on live
 // readings), cameras, water/energy flows and live vehicles, in 2D and in 3D. 3D markers float
@@ -66,6 +67,10 @@ export interface AssetMapProps {
   onMoveNode: (id: string, lat: number, lng: number) => void;
   onMoveCamera: (id: string, lat: number, lng: number) => void;
   onMapClick: (lat: number, lng: number) => void;
+  // D136: fly the camera there (a place picked in the navigator); a new key = a new flight
+  focus?: MapFocus | null;
+  // D136: devices grouped into each building's pin (shown as a count on it)
+  buildingCounts?: Map<string, number>;
 }
 
 type ViewMode = "2d" | "3d";
@@ -147,6 +152,30 @@ function saveStoredView(mode: ViewMode, view: View3D | View2D) {
   }
 }
 
+const BASE_STORAGE_KEY = "zc8:mapBase";
+
+// D139: the Google-Maps-style base switch -- a square tile in the bottom-left corner showing the OTHER base (click = switch)
+function BaseToggle({ base, mode, onSwitch }: { base: "satellite" | "roadmap"; mode: ViewMode; onSwitch: () => void }) {
+  const toRoad = base === "satellite";
+  const label = mode === "3d" ? (toRoad ? t("maps.base.labels") : t("maps.base.noLabels")) : toRoad ? t("maps.base.map") : t("maps.base.satellite");
+  return (
+    <button
+      type="button"
+      onClick={onSwitch}
+      title={label}
+      aria-label={label}
+      className="absolute bottom-8 left-3 z-10 flex size-16 flex-col justify-end overflow-hidden rounded-lg border-2 border-white shadow-lg ring-1 ring-black/10 transition hover:scale-105"
+      style={{
+        background: toRoad
+          ? "linear-gradient(135deg,#f1f3f4 0 40%,#fde293 40% 46%,#e8eaed 46% 70%,#aadaff 70%)"
+          : "radial-gradient(circle at 30% 30%,#5b7f3a,#2d4a22 60%,#1d3a52)",
+      }}
+    >
+      <span className={`w-full px-1 pb-0.5 text-center text-[10px] font-semibold ${toRoad ? "bg-white/80 text-gray-800" : "bg-black/40 text-white"}`}>{label}</span>
+    </button>
+  );
+}
+
 // Mantém o ângulo de inclinação do Map3D sincronizado com o slider de tilt
 function TiltSync3D({ tilt }: { tilt: number }) {
   const map3d = useMap3D();
@@ -175,7 +204,8 @@ function ViewControls({
   saved: boolean;
 }) {
   return (
-    <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
+    // D137: bottom-right corner (left of Google's zoom buttons), out of the way of the layer chips across the top
+    <div className="absolute bottom-6 right-16 z-10 flex flex-col-reverse items-end gap-2">
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -294,6 +324,23 @@ export function AssetMap(props: AssetMapProps) {
   const [initialView3D] = useState(() => loadStoredView("3d", DEFAULT_VIEW_3D));
   const [initialView2D] = useState(() => loadStoredView("2d", DEFAULT_VIEW_2D));
   const [tilt, setTilt] = useState(initialView3D.tilt);
+  // D139: Map | Satellite in the bottom-left corner, as Google Maps does (3D has no road map: labels on/off), per browser
+  const [base, setBase] = useState<"satellite" | "roadmap">(() => {
+    try {
+      return localStorage.getItem(BASE_STORAGE_KEY) === "roadmap" ? "roadmap" : "satellite";
+    } catch {
+      return "satellite";
+    }
+  });
+  const switchBase = () => {
+    const next = base === "satellite" ? "roadmap" : "satellite";
+    setBase(next);
+    try {
+      localStorage.setItem(BASE_STORAGE_KEY, next);
+    } catch {
+      // not remembered
+    }
+  };
   const [saved, setSaved] = useState(false);
   const [zoom, setZoom] = useState(initialView2D.zoom);
   const [zoom3d, setZoom3d] = useState(() => zoomFromRange(initialView3D.range));
@@ -332,7 +379,7 @@ export function AssetMap(props: AssetMapProps) {
       <LoaderWatch onFail={() => setLoadError(true)} />
       <div className="relative h-full w-full">
         {fellBack && !loadError && (
-          <div role="status" className="absolute left-3 top-3 z-20 flex items-center gap-2 rounded-full bg-white/90 px-3 py-1.5 text-xs text-gray-700 shadow-md backdrop-blur">
+          <div role="status" className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/90 px-3 py-1.5 text-xs text-gray-700 shadow-md backdrop-blur">
             {t("maps.fellBack2d")}
             <button
               type="button"
@@ -367,11 +414,12 @@ export function AssetMap(props: AssetMapProps) {
             </div>
           </div>
         )}
+        <BaseToggle base={base} mode={mode} onSwitch={switchBase} />
         <ViewControls mode={mode} onModeChange={(m) => (m === "3d" && no3d ? undefined : setMode(m))} tilt={tilt} onTiltChange={setTilt} onSaveView={handleSaveView} saved={saved} />
 
         {mode === "3d" ? (
           <Map3D
-            mode="SATELLITE"
+            mode={base === "roadmap" ? "HYBRID" : "SATELLITE"}
             defaultCenter={{ lat: initialView3D.lat, lng: initialView3D.lng, altitude: initialView3D.altitude }}
             defaultRange={initialView3D.range}
             defaultTilt={tilt}
@@ -406,7 +454,8 @@ export function AssetMap(props: AssetMapProps) {
           </Map3D>
         ) : (
           <Map
-            mapTypeId="satellite"
+            mapTypeId={base}
+            mapTypeControl={false}
             // AdvancedMarker needs a mapId; Google's "satellite + mapId" warning is harmless.
             mapId={mapId}
             defaultCenter={{ lat: initialView2D.lat, lng: initialView2D.lng }}
@@ -472,6 +521,27 @@ function Layers2D(p: LayerProps) {
     } else map.fitBounds({ north: Math.max(...lats), south: Math.min(...lats), east: Math.max(...lngs), west: Math.min(...lngs) }, 80);
   };
 
+  // D136: a place picked in the navigator -- the camera moves there (its outline's bounds, else its position). The focus
+  // the map mounted with (switching 2D/3D) isn't replayed.
+  const skipKey2d = useRef(p.focus?.key);
+  useEffect(() => {
+    const f = p.focus;
+    if (!map || !f || f.key === skipKey2d.current) return;
+    // D141: one move -- the zoom that fits its outline (never closer than the place's own), worked out first, then pan and
+    // zoom in once (fitBounds + a correction zoomed in and back out)
+    const div = map.getDiv();
+    const target = f.bounds ? Math.min(f.zoom, zoomToFit(f.bounds, div.clientWidth, div.clientHeight, 160)) : f.zoom;
+    map.panTo({ lat: f.lat, lng: f.lng });
+    const zoomIn = () => {
+      once.remove();
+      clearTimeout(timer);
+      if (map.getZoom() !== target) map.setZoom(target);
+    };
+    const once = map.addListener("idle", zoomIn);
+    const timer = setTimeout(zoomIn, 900); // already centred: no "idle" comes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, p.focus?.key]);
+
   return (
     <>
       <Outlines2D outlines={p.outlines} />
@@ -491,7 +561,12 @@ function Layers2D(p: LayerProps) {
           onDragEnd={(e) => e.latLng && p.onMoveNode(n.id, e.latLng.lat(), e.latLng.lng())}
           onClick={() => p.onSelectNode(n.id)}
         >
-          <div className={`rounded-full border-2 bg-slate-900/85 px-2 py-0.5 text-[11px] font-semibold text-white shadow ${p.selectedNodeId === n.id ? "border-sky-400" : "border-white/60"}`}>{n.label}</div>
+          {/* D138: names only when zoomed in (or editing / selected) -- zoomed out they hid the flows */}
+          {p.zoom >= LABEL_ZOOM || p.editing === "flows" || p.selectedNodeId === n.id ? (
+            <div className={`rounded-full border-2 bg-slate-900/85 px-2 py-0.5 text-[11px] font-semibold text-white shadow ${p.selectedNodeId === n.id ? "border-sky-400" : "border-white/60"}`}>{n.label}</div>
+          ) : (
+            <div className="size-3 rounded-full border-2 border-white bg-slate-900 shadow" />
+          )}
         </AdvancedMarker>
       ))}
       {p.flows?.edges
@@ -505,6 +580,7 @@ function Layers2D(p: LayerProps) {
             <AdvancedMarker key={`v-${e.id}`} position={{ lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }} zIndex={15}>
               <div className="rounded px-1.5 py-0.5 text-[11px] font-bold text-slate-900 shadow" style={{ background: LAYER_COLOR[e.layer] }}>
                 {num(v.value, v.value < 10 ? 2 : 0)} {v.unit}
+                {v.extra && ` @ ${num(v.extra.value, 0)} ${v.extra.unit}`}
               </div>
             </AdvancedMarker>
           );
@@ -558,6 +634,8 @@ function Layers2D(p: LayerProps) {
           <div className={`flex items-center gap-1 rounded-lg border-2 bg-violet-600 px-1.5 py-1 text-[11px] font-semibold text-white shadow-lg ${b.id === p.selectedBuildingId ? "scale-110 border-white" : "border-white/70"}`}>
             <Building className="size-4" />
             {b.values.temperature !== undefined && <span className="tabular-nums">{num(b.values.temperature, 1)}°</span>}
+            {/* D136: the devices grouped into this building */}
+            {!!p.buildingCounts?.get(b.id) && <span className="rounded-full bg-white px-1.5 text-[10px] font-bold tabular-nums text-violet-700">{p.buildingCounts.get(b.id)}</span>}
           </div>
         </AdvancedMarker>
       ))}
@@ -687,15 +765,86 @@ function CircleGlyph({ color, text, ring }: { color: string; text: string; ring?
 const COARSE_POINTER = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
 const MODE_STORAGE_KEY = "zc8:mapMode";
 
+// D141: the 2D zoom that fits these bounds in a w x h map with this padding (Web Mercator, 256 px tiles)
+function zoomToFit(b: { north: number; south: number; east: number; west: number }, w: number, h: number, pad: number) {
+  const latRad = (lat: number) => {
+    const sin = Math.sin((lat * Math.PI) / 180);
+    return Math.max(Math.min(Math.log((1 + sin) / (1 - sin)) / 2, Math.PI), -Math.PI) / 2;
+  };
+  const latFrac = Math.max(1e-9, (latRad(b.north) - latRad(b.south)) / Math.PI);
+  const lngFrac = Math.max(1e-9, (((b.east - b.west) % 360) + 360) % 360 / 360);
+  const z = (px: number, frac: number) => Math.log2(Math.max(64, px - 2 * pad) / 256 / frac);
+  return Math.max(3, Math.min(21, Math.floor(Math.min(z(h, latFrac), z(w, lngFrac)))));
+}
+
+// D138: supply point names on the flow map show from this zoom on (2D zoom; 3D: from its camera range)
+const LABEL_ZOOM = 18;
+
+// D138: the 3D flows move too -- dots travel along each edge in its direction (2D animates the line's arrows); a live edge
+// runs faster and carries more dots. One timer for all edges; skipped on touch devices (3D markers are heavy there).
+function FlowPulses3D({ edges, nodes, values }: { edges: FlowEdge[]; nodes: globalThis.Map<string, FlowNode>; values: FlowValues }) {
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setTick(Date.now()), 120);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <>
+      {edges.flatMap((e) => {
+        const a = nodes.get(e.from);
+        const b = nodes.get(e.to);
+        if (!a || !b) return [];
+        const v = values[e.id];
+        const live = !!v && v.value > 0;
+        const period = live ? 2500 : 5000;
+        const dots = live ? 3 : 1;
+        return Array.from({ length: dots }, (_, i) => {
+          const f = ((tick / period + i / dots) % 1 + 1) % 1;
+          return (
+            <Marker3D key={`${e.id}-p${i}`} position={{ lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f, altitude: 15 }} {...M3D} extruded={false}>
+              <svg width="14" height="14" viewBox="0 0 14 14" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="7" cy="7" r="5" fill={LAYER_COLOR[e.layer]} stroke="white" strokeWidth="2" opacity={live ? 1 : 0.7} />
+              </svg>
+            </Marker3D>
+          );
+        });
+      })}
+    </>
+  );
+}
+
+// D136: the 3D camera flies to a picked place, keeping its tilt and heading (range from the 2D zoom it would use)
+// D141: the 3D center's altitude is absolute (metres above sea level): flying to altitude 0 put the camera under a campus
+// ~750 m up -- somewhere else, at ground level. Keep the current ground altitude, a moderate tilt, the current heading; the
+// focus the map mounted with (switching 2D/3D) isn't replayed.
+function Focus3D({ focus }: { focus?: MapFocus | null }) {
+  const map3d = useMap3D();
+  const skip = useRef(focus?.key);
+  useEffect(() => {
+    if (!map3d || !focus || focus.key === skip.current) return;
+    const range = (5e7 / 2 ** focus.zoom) * 2.2; // a building (zoom 17): ~840 m away
+    const fly = (map3d as unknown as { flyCameraTo?: (o: unknown) => void }).flyCameraTo;
+    const here = map3d.center as { altitude?: number } | null | undefined;
+    const tilt = Math.min(60, Math.max(40, map3d.tilt ?? 55));
+    const camera = { center: { lat: focus.lat, lng: focus.lng, altitude: here?.altitude ?? 0 }, range, tilt, heading: map3d.heading ?? 0 };
+    if (fly) fly.call(map3d, { endCamera: camera, durationMillis: 1500 });
+    else Object.assign(map3d, camera);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map3d, focus?.key]);
+  return null;
+}
+
 function Layers3D(p: LayerProps) {
   const placeClusters = useMemo(() => clusterPoints(p.places, (x) => x, p.zoom), [p.places, p.zoom]);
   const placed = p.cameras.filter((c) => c.lat !== null && c.lng !== null);
   const nodes = useMemo(() => new globalThis.Map((p.flows?.nodes ?? []).map((n) => [n.id, n])), [p.flows]);
   return (
     <>
+      <Focus3D focus={p.focus} />
       {p.flows && <FlowLines3D edges={p.flows.edges} nodes={nodes} values={p.flows.values} />}
+      {p.flows && !COARSE_POINTER && <FlowPulses3D edges={p.flows.edges} nodes={nodes} values={p.flows.values} />}
       {p.flows?.nodes.map((n) => (
-        <Marker3D key={n.id} position={{ lat: n.lat, lng: n.lng, altitude: 15 }} label={n.label} {...M3D}>
+        <Marker3D key={n.id} position={{ lat: n.lat, lng: n.lng, altitude: 15 }} label={p.zoom >= LABEL_ZOOM ? n.label : undefined} {...M3D}>
           <CircleGlyph color="#0f172a" text="◆" />
         </Marker3D>
       ))}
@@ -749,7 +898,7 @@ function Layers3D(p: LayerProps) {
             p.onSelectBuilding(b.id);
           }}
         >
-          <CircleGlyph color="#7c3aed" text="▦" />
+          <CircleGlyph color="#7c3aed" text={p.buildingCounts?.get(b.id) ? String(p.buildingCounts.get(b.id)) : "▦"} />
         </Marker3D>
       ))}
       {p.requests.map((r) => (

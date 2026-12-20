@@ -44,6 +44,14 @@ var ks3000IDMap = map[byte]string{
 	0x30: record.ST.EnergyAMinus,
 	0x31: record.ST.EnergyQMinus,
 	0x3A: record.ST.EnergySTotal,
+	// Pulse inputs and the relay (manual rev 1.6 §3 table): EDP1/EDP2 = the counters of digital pulse inputs 1 and 2,
+	// EDPS1/EDPS2 their state, SDS1 = digital output (relay) 1. EDP-3 and output 2 are the Konect's only (MQTT manual
+	// rev 3.2 §4: "*Exclusivo para o Konect"), so not read here.
+	0x24: record.ST.C1Count,
+	0x25: record.ST.C2Count,
+	0x27: record.ST.C1State,
+	0x28: record.ST.C2State,
+	0x2A: record.ST.DigitalOutput,
 	0x47: record.ST.AirTemp,
 	0x58: record.ST.Horimetre,
 	0xFF: record.ST.ErrorCode,
@@ -93,7 +101,7 @@ func decodeKS3000LORA(payload []byte, deviceID, provider string, ts time.Time) [
 		sensorType, ok := ks3000IDMap[id]
 		val := decodeKS3000Float(payload[i+1], payload[i+2], payload[i+3])
 		if ok {
-			out = append(out, record.NewFloat(sensorType, dm, deviceID, provider, val, ts))
+			out = append(out, ks3000Record(sensorType, dm, deviceID, provider, val, ts))
 		} else {
 			log.Printf("[kron] DecodeKS3000LORA[%s]: unknown ID 0x%02X (val=%.4f) - skipped", deviceID, id, val)
 		}

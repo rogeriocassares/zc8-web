@@ -9,7 +9,8 @@ import { t } from "@/i18n";
 // in 2D (google.maps.Polyline with travelling arrows) and 3D (Polyline3DElement floating above
 // the ground), plus the editor panel owners/admins use to draw them.
 
-const weightOf = (value?: FlowValues[string]) => (value && value.value > 0 ? Math.min(10, 3 + Math.log10(1 + value.value) * 2.5) : 3);
+// line weight follows what flows (kW, A, m³/h); a voltage is a level, not a flow: one steady weight (D135)
+const weightOf = (value?: FlowValues[string]) => (value?.unit === "V" ? 4 : value && value.value > 0 ? Math.min(10, 3 + Math.log10(1 + value.value) * 2.5) : 3);
 
 // A directed edge: polyline with arrows travelling from -> to; faster and thicker with more flow.
 export function FlowLine2D({ edge, from, to, value }: { edge: FlowEdge; from: FlowNode; to: FlowNode; value?: FlowValues[string] }) {
@@ -34,7 +35,7 @@ export function FlowLine2D({ edge, from, to, value }: { edge: FlowEdge; from: Fl
       clickable: false,
     });
     let offset = 0;
-    const speed = live ? 0.6 + Math.min(3, Math.log10(1 + value!.value)) : 0.25;
+    const speed = !live ? 0.25 : value!.unit === "V" ? 0.6 : 0.6 + Math.min(3, Math.log10(1 + value!.value));
     const timer = setInterval(() => {
       offset = (offset + speed) % 100;
       line.set("icons", [{ icon: arrow, offset: `${offset}%`, repeat: "60px" }]);

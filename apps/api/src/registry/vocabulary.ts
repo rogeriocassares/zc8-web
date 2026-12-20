@@ -1,13 +1,13 @@
 // D86: public.sensor_types follows the decoders' vocabulary (packages/go-parse record.ST + record.Units),
 // generated into sensor-vocabulary.json (`go run ./packages/go-parse/cmd/vocabulary`, kept current by that
 // package's TestAPIVocabularyIsCurrent). Run on every migrate (scripts/migrate.ts): new codes are added, each
-// code's unit / kind / value type / personal (D89) set from the vocabulary (it is the definition, not an admin setting), codes
+// code's unit / kind / value type / personal (D89) / supply (D128) set from the vocabulary (it is the definition, not an admin setting), codes
 // no decoder emits anymore marked in_decoders=false -- never deleted (history keeps referencing them).
 import { notInArray, sql } from "drizzle-orm";
 import { sensorTypes } from "../db/schema";
 import vocabulary from "./sensor-vocabulary.json";
 
-export type UnitInfo = { unit?: string; kind: string; value_type?: string; verified: boolean; note?: string; personal?: boolean };
+export type UnitInfo = { unit?: string; kind: string; value_type?: string; verified: boolean; note?: string; personal?: boolean; supply_utility?: string; supply_role?: string };
 export const VOCABULARY = vocabulary as Record<string, UnitInfo>;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -16,7 +16,7 @@ export async function syncVocabulary(db: any) {
   let changed = 0;
   for (const code of codes) {
     const v = VOCABULARY[code]!;
-    const row = { unit: v.unit ?? null, kind: v.kind, value_type: v.value_type ?? null, unit_verified: v.verified, unit_note: v.note ?? null, personal: v.personal ?? false, in_decoders: true };
+    const row = { unit: v.unit ?? null, kind: v.kind, value_type: v.value_type ?? null, unit_verified: v.verified, unit_note: v.note ?? null, personal: v.personal ?? false, supply_utility: v.supply_utility ?? null, supply_role: v.supply_role ?? null, in_decoders: true };
     const r = await db
       .insert(sensorTypes)
       .values({ code, ...row })
@@ -24,8 +24,8 @@ export async function syncVocabulary(db: any) {
         target: sensorTypes.code,
         set: { ...row, updated_at: sql`now()` },
         // only touch rows that differ (keeps updated_at meaningful)
-        setWhere: sql`(${sensorTypes.unit}, ${sensorTypes.kind}, ${sensorTypes.value_type}, ${sensorTypes.unit_verified}, ${sensorTypes.unit_note}, ${sensorTypes.personal}, ${sensorTypes.in_decoders})
-          IS DISTINCT FROM (${row.unit}, ${row.kind}, ${row.value_type}, ${row.unit_verified}, ${row.unit_note}, ${row.personal}, true)`,
+        setWhere: sql`(${sensorTypes.unit}, ${sensorTypes.kind}, ${sensorTypes.value_type}, ${sensorTypes.unit_verified}, ${sensorTypes.unit_note}, ${sensorTypes.personal}, ${sensorTypes.supply_utility}, ${sensorTypes.supply_role}, ${sensorTypes.in_decoders})
+          IS DISTINCT FROM (${row.unit}, ${row.kind}, ${row.value_type}, ${row.unit_verified}, ${row.unit_note}, ${row.personal}, ${row.supply_utility}, ${row.supply_role}, true)`,
       })
       .returning({ code: sensorTypes.code });
     changed += r.length;

@@ -144,23 +144,34 @@ function LinkStrip({ d }: { d: DC }) {
   );
 }
 
-// D116: the LoRaWAN port this device takes commands on -- its own, else its model's (Platform › LoRaWAN models).
+// D116/D133: the LoRaWAN port this device takes commands on -- its own, else its model's (Platform › LoRaWAN models),
+// else its last uplink's, else the vendor's.
 function DownlinkPort({ org, deviceId, d, busy, run }: Ctx) {
   const [port, setPort] = useState(d.downlink?.own?.toString() ?? "");
   const own = d.downlink?.own ?? null;
   const model = d.downlink?.model ?? null;
+  const uplink = d.downlink?.lastUplink ?? null;
+  const fallback = model ?? uplink ?? d.downlink?.codec ?? null;
   const n = port.trim() === "" ? null : Number(port);
   const valid = n === null || (Number.isInteger(n) && n >= 1 && n <= 223);
   return (
     <div className="flex flex-wrap items-end gap-2 text-xs">
       <label className="flex flex-col gap-0.5 text-muted-foreground">
         {t("lns.panel.downlinkPort")}
-        <input className={`${input} w-24`} inputMode="numeric" value={port} placeholder={model !== null ? String(model) : "—"} onChange={(e) => setPort(e.target.value)} disabled={!d.canSend || busy} />
+        <input className={`${input} w-24`} inputMode="numeric" value={port} placeholder={fallback !== null ? String(fallback) : "—"} onChange={(e) => setPort(e.target.value)} disabled={!d.canSend || busy} />
       </label>
       <Button size="sm" variant="outline" disabled={!d.canSend || busy || !valid || n === own} onClick={() => run(() => setDownlinkPort(org, deviceId, n), t("lns.panel.saved"))}>
         {t("common.save")}
       </Button>
-      <span className="text-muted-foreground">{own !== null ? t("lns.panel.downlinkOwn") : model !== null ? t("lns.panel.downlinkModel", { port: model }) : t("lns.panel.downlinkNone")}</span>
+      <span className="text-muted-foreground">{own !== null
+          ? t("lns.panel.downlinkOwn")
+          : model !== null
+            ? t("lns.panel.downlinkModel", { port: model })
+            : uplink !== null
+              ? t("lns.panel.downlinkUplink", { port: uplink })
+              : fallback !== null
+                ? t("lns.panel.downlinkCodec", { port: fallback })
+                : t("lns.panel.downlinkNone")}</span>
     </div>
   );
 }

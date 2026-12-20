@@ -40,6 +40,11 @@ type UnitInfo struct {
 	// lake keeps them raw for at most 1 year (retention class "personal"), then only summaries with no link to a
 	// person. Set from personalTypes below, never per entry.
 	Personal bool `json:"personal,omitempty"`
+	// Supply (D128): whether this type's readings can join a supply tree, and how. Utility energy / water / gas, or
+	// "any" (a pulse counter or an analog input: its meter's utility decides); role "total" (a cumulative counter: the
+	// balance), "rate" or "condition" (a state: never summed). Empty = not supply. Set from supplyTypes, never per entry.
+	SupplyUtility string `json:"supply_utility,omitempty"`
+	SupplyRole    string `json:"supply_role,omitempty"`
 }
 
 func q(unit string) UnitInfo {
@@ -131,11 +136,12 @@ var Units = map[string]UnitInfo{
 	"engine_speed":     q("r/min"),
 
 	// pulses / water meters (EM300-DI, UC511, IMT SVC)
-	"pulse_state": boolean,
-	"pulse_count": count,
-	"water_flow":  q("m³"),
-	"water_conv":  q("m³"), // m³ per pulse
-	"pulse_conv":  ratio,   // pulses per conversion unit
+	"pulse_state":  boolean,
+	"pulse_count":  count,
+	"water_flow":   q("m³"),
+	"water_volume": q("m³"),
+	"water_conv":   q("m³"), // m³ per pulse
+	"pulse_conv":   ratio,   // pulses per conversion unit
 	"water_level": {Unit: "m", Kind: KindQuantity, ValueType: "float", Verified: false,
 		Note: "EM500-SWL: m (x/100). DTL200: depends on the probe mode and range (khomp/dtl200.go); check it against Khomp's manual"},
 
@@ -153,6 +159,7 @@ var Units = map[string]UnitInfo{
 	"current_loop":     q("mA"),
 	"voltage_input":    q("V"),
 	"digital_input":    boolean,
+	"digital_output":   boolean,
 	"interrupt_level":  boolean,
 	"interrupt_status": boolean,
 
@@ -267,7 +274,37 @@ var personalTypes = []string{
 	"people_count", "people_count_max",
 }
 
+// supplyTypes (D128): the sensor types that can join a supply tree, by name (the unit alone can't decide: m³ is water
+// or gas, a count is anything). Reviewed with the user 2026-12-17; every type not here is no supply.
+var supplyTypes = map[string][2]string{
+	// energy: active energy is the balance; reactive / apparent totals are shown, not in the kW·h balance
+	"energy_a_plus": {"energy", "total"}, "energy_a_minus": {"energy", "total"},
+	"energy_q_plus": {"energy", "total"}, "energy_q_minus": {"energy", "total"}, "energy_s_total": {"energy", "total"},
+	"power_p_total": {"energy", "rate"}, "power_p1": {"energy", "rate"}, "power_p2": {"energy", "rate"}, "power_p3": {"energy", "rate"},
+	"power_q_total": {"energy", "rate"}, "power_q1": {"energy", "rate"}, "power_q2": {"energy", "rate"}, "power_q3": {"energy", "rate"},
+	"power_s_total": {"energy", "rate"}, "power_s1": {"energy", "rate"}, "power_s2": {"energy", "rate"}, "power_s3": {"energy", "rate"},
+	"voltage_u_ll_avg": {"energy", "condition"}, "voltage_u_ln_avg": {"energy", "condition"},
+	"voltage_u1": {"energy", "condition"}, "voltage_u2": {"energy", "condition"}, "voltage_u3": {"energy", "condition"},
+	"voltage_u12": {"energy", "condition"}, "voltage_u23": {"energy", "condition"}, "voltage_u31": {"energy", "condition"},
+	"current_i_avg": {"energy", "condition"}, "current_in": {"energy", "condition"},
+	"current_i1": {"energy", "condition"}, "current_i2": {"energy", "condition"}, "current_i3": {"energy", "condition"},
+	"frequency": {"energy", "condition"}, "frequency_bus": {"energy", "condition"}, // the generator busbar (DSE8660)
+	"power_factor": {"energy", "condition"}, "power_factor1": {"energy", "condition"},
+	"power_factor2": {"energy", "condition"}, "power_factor3": {"energy", "condition"},
+	// water: water_flow is a cumulative volume (EM300-DI: pulses x conversion), not a flow rate
+	"water_flow": {"water", "total"}, "water_volume": {"water", "total"}, "water_level": {"water", "condition"}, "water_pressure": {"water", "condition"},
+	// counters and analog inputs: the meter wired to them decides the utility (no meter = no supply)
+	"pulse_count": {"any", "total"}, "c1_count": {"any", "total"}, "c2_count": {"any", "total"},
+	"current_loop": {"any", "condition"}, "voltage_input": {"any", "condition"},
+}
+
 func init() {
+	for c, v := range supplyTypes {
+		if u, ok := Units[c]; ok {
+			u.SupplyUtility, u.SupplyRole = v[0], v[1]
+			Units[c] = u
+		}
+	}
 	for _, c := range personalTypes {
 		if u, ok := Units[c]; ok {
 			u.Personal = true
@@ -278,6 +315,12 @@ func init() {
 
 // IsPersonal: the sensor type's readings describe people (D89).
 func IsPersonal(code string) bool { return Units[code].Personal }
+
+// Supply: the utility (energy / water / gas / any) and role (total / rate / condition) of a sensor type; "" = not supply (D128).
+func Supply(code string) (utility, role string) {
+	u := Units[code]
+	return u.SupplyUtility, u.SupplyRole
+}
 
 // Codes: every sensor_type code in ST, in field order.
 func Codes() []string {

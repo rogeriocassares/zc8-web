@@ -73,7 +73,8 @@ import { siteLocalRoutes } from "./routes/site-local";
 import { pmRoutes } from "./routes/pm";
 import "./pm/sync";
 import { deviceCommandRoutes } from "./routes/device-commands";
-import { modbusMeterRoutes } from "./routes/modbus-meters";
+import { meterReaderRoutes, modbusMeterRoutes } from "./routes/modbus-meters";
+import { meterRoutes } from "./routes/meters";
 import { apiV1Routes } from "./routes/api-v1";
 import { lakeRoutes } from "./routes/lake";
 import { lakeExportRoutes } from "./routes/lake-exports";
@@ -276,6 +277,8 @@ const app = new Elysia()
   .use(pmRoutes)
   .use(deviceCommandRoutes)
   .use(modbusMeterRoutes)
+  .use(meterReaderRoutes)
+  .use(meterRoutes)
   .use(apiV1Routes)
   .use(lakeRoutes)
   .use(lakeExportRoutes)

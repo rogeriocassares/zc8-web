@@ -76,7 +76,7 @@ export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string
       <h1 className="text-xl font-bold">{t("nav.admin")} · {data.org.name}</h1>
       <p className="mb-5 text-sm text-muted-foreground">
         {t("admin.plan")} <strong>{data.plan.code}</strong> · {t("admin.summary", { members: data.usage.members, teams: data.usage.teams })} ·{" "}
-        <Link to="/$org/devices" params={{ org }} search={{ tab: "devices" }} className="text-primary hover:underline">
+        <Link to="/$org/inventory" params={{ org }} search={{ tab: "devices" }} className="text-primary hover:underline">
           {t("admin.devicesCount", { devices: data.usage.devices })}
         </Link>
       </p>

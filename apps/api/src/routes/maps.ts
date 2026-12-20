@@ -46,7 +46,7 @@ export const maps = new Elysia()
     async ({ request, query, set }) => {
       const org = await mapsOrg(request, set, query.team);
       if ("error" in org) return org;
-      const out = await listMapAssets(org.orgId, org);
+      const out = await listMapAssets(org.orgId, org, org.orgSlug);
       // D119: through an organization link, personal sensor types only when the owner included them
       const access = await resolveAccess(request, ["maps"]);
       const personal = !isDenied(access) && access.kind === "user" ? hiddenTypes(access.link) : null;

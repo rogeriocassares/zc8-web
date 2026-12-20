@@ -5,7 +5,9 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { AccordionItem } from "@/components/ui/accordion";
 import { useNow } from "@/features/can2/use-now";
-import { lnsCall, lnsCertsQuery, lnsMqttQuery, lnsServersQuery, lnsTenantsQuery, saveServerEvents, type LnsProvider, type LnsServer, type NatsMqtt, type ThingParkProbe } from "@/lib/lns";
+import { ThingParkDefaults } from "./ThingParkDefaults";
+import { ChirpStackProfiles } from "./ChirpStackProfiles";
+import { createThingParkConnection, lnsCall, lnsCertsQuery, lnsMqttQuery, lnsServersQuery, lnsTenantsQuery, saveServerEvents, type LnsProvider, type LnsServer, type NatsMqtt, type ThingParkProbe } from "@/lib/lns";
 import { fmtDateTime, t } from "@/i18n";
 
 // Network servers (Administration > Integrations; DECISIONS.md D30, D31, D53): the org's LoRaWAN
@@ -24,7 +26,7 @@ export function NetworkServers({ org }: { org: string }) {
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         {t("lnsAdmin.help")}{" "}
-        <Link to="/$org/devices" params={{ org }} search={{ tab: "devices" }} className="text-primary hover:underline">
+        <Link to="/$org/inventory" params={{ org }} search={{ tab: "devices" }} className="text-primary hover:underline">
           {t("lnsAdmin.newDeviceLink")}
         </Link>
       </p>
@@ -217,6 +219,8 @@ function ServerCard({ org, server }: { org: string; server: LnsServer }) {
       </form>
 
       {tp && <NatsMqttPanel org={org} server={server} />}
+      {tp && <ThingParkDefaults org={org} server={server} />}
+      {!tp && server.tenantId && <ChirpStackProfiles org={org} server={server} />}
       <EventsForm org={org} server={server} onSaved={refresh} />
       <details className="rounded-md border">
         <summary className="cursor-pointer px-3 py-2 text-sm font-medium">{t("lnsAdmin.mirror", { n: server.devices, r: server.registered })}</summary>
@@ -266,6 +270,20 @@ function NatsMqttPanel({ org, server }: { org: string; server: LnsServer }) {
         <span className="text-xs text-muted-foreground">{has ? (q.data?.issuedAt ? t("lnsAdmin.nats.issuedAt", { when: fmtDateTime(q.data.issuedAt) }) : t("lnsAdmin.nats.issued")) : t("lnsAdmin.nats.notIssued")}</span>
       </div>
       <p className="text-xs text-muted-foreground">{t("lnsAdmin.nats.help")}</p>
+      <div className="grid gap-1 rounded-md border bg-background p-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => (!has || window.confirm(t("lnsAdmin.nats.createConfirm"))) && void act(async () => void (await createThingParkConnection(org, server.id)))}
+          >
+            {t("lnsAdmin.nats.create")}
+          </Button>
+          {server.tpConnectionCreatedAt && <span className="text-xs text-muted-foreground">{t("lnsAdmin.nats.createdAt", { when: fmtDateTime(server.tpConnectionCreatedAt) })}</span>}
+        </div>
+        <p className="text-xs text-muted-foreground">{t("lnsAdmin.nats.createHelp")}</p>
+      </div>
+      <p className="text-xs text-muted-foreground">{t("lnsAdmin.nats.manual")}</p>
       <dl className="grid gap-1.5 text-xs sm:grid-cols-[9rem_1fr]">
         <CopyRow label={t("lnsAdmin.nats.url")} value={d.url} />
         <CopyRow label={t("lnsAdmin.nats.username")} value={d.username} />

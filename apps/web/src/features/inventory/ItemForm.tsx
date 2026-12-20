@@ -75,7 +75,7 @@ export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org:
     }
   }
   async function remove() {
-    if (!item || !window.confirm(t("inventory.form.deleteConfirm", { code: item.code ?? item.name }))) return;
+    if (!item || !window.confirm(t(item.deviceId ? "inventory.form.deleteDeviceConfirm" : "inventory.form.deleteConfirm", { code: item.code ?? item.name }))) return; // D143: a device's item is the device
     setBusy(true);
     try {
       await whCall(org, "DELETE", `/items/${item.id}`);

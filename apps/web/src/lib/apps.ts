@@ -15,11 +15,11 @@ export const ORG_APP_UI = {
   water: { to: "/$org/water", icon: Droplets, label: t("apps.water") },
   reports: { to: "/$org/reports", icon: FileText, label: t("apps.reports") },
   safety: { to: "/$org/safety", icon: HardHat, label: t("apps.safety") },
-  devices: { to: "/$org/devices", icon: Cpu, label: t("apps.devices") },
   query: { to: "/$org/analysis", icon: Database, label: t("apps.analysis") },
   kiosks: { to: "/$org/kiosks", icon: MonitorPlay, label: t("apps.kiosks") },
   alerts: { to: "/$org/alerts", icon: BellRing, label: t("apps.alerts") },
   inventory: { to: "/$org/inventory", icon: Package, label: t("apps.inventory") },
+  devices: { to: "/$org/inventory", icon: Cpu, label: t("apps.devices") }, // D133: Inventory › Devices (after inventory: with both, the menu shows Inventory)
   places: { to: "/$org/places", icon: Building, label: t("apps.places") },
   facilities: { to: "/$org/facilities", icon: Wrench, label: t("apps.facilities") },
   // Org apps since D43 (one of each per org; teams are granted access, not copies).

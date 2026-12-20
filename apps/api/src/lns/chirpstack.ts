@@ -129,6 +129,20 @@ export class ChirpStack {
     return (await this.call("api.DeviceProfileService", "Create", w(new dp.CreateDeviceProfileRequest(), (r) => r.setDeviceProfile(prof)), dp.CreateDeviceProfileResponse)).getId();
   }
 
+  // Change a device profile (read it, set the given fields, write it back: ChirpStack updates the whole profile).
+  async updateDeviceProfile(id: string, p: { name?: string; region?: string; macVersion?: string; regParamsRevision?: string; supportsOtaa?: boolean; supportsClassC?: boolean; uplinkInterval?: number }) {
+    const cur = (await this.call("api.DeviceProfileService", "Get", w(new dp.GetDeviceProfileRequest(), (r) => r.setId(id)), dp.GetDeviceProfileResponse)).getDeviceProfile();
+    if (!cur) throw new ChirpStackError("device profile not found", 5);
+    if (p.name !== undefined) cur.setName(p.name);
+    if (p.region !== undefined) cur.setRegion(enumValue(common.Region, p.region));
+    if (p.macVersion !== undefined) cur.setMacVersion(enumValue(common.MacVersion, p.macVersion));
+    if (p.regParamsRevision !== undefined) cur.setRegParamsRevision(enumValue(common.RegParamsRevision, p.regParamsRevision));
+    if (p.supportsOtaa !== undefined) cur.setSupportsOtaa(p.supportsOtaa);
+    if (p.supportsClassC !== undefined) cur.setSupportsClassC(p.supportsClassC);
+    if (p.uplinkInterval !== undefined) cur.setUplinkInterval(p.uplinkInterval);
+    await this.call("api.DeviceProfileService", "Update", w(new dp.UpdateDeviceProfileRequest(), (r) => r.setDeviceProfile(cur)), emptyDecoder);
+  }
+
   // ---- devices ----
   async listDevices(applicationId: string) {
     const out: { devEui: string; name: string; description: string; deviceProfileId: string; lastSeenAt: Date | null; isDisabled: boolean }[] = [];
@@ -202,8 +216,29 @@ export class ChirpStack {
     return { rx: metric(r.getRxPackets()), tx: metric(r.getTxPackets()), rxPerDr: metric(r.getRxPacketsPerDr()), rxPerFreq: metric(r.getRxPacketsPerFreq()) };
   }
 
-  async createDevice(d: { devEui: string; name: string; description: string; applicationId: string; deviceProfileId: string; appKey?: string }) {
-    const device = w(new dev.Device(), (x) => (x.setDevEui(d.devEui), x.setName(d.name), x.setDescription(d.description), x.setApplicationId(d.applicationId), x.setDeviceProfileId(d.deviceProfileId)));
+  // D143: delete a gateway. Gone already = done.
+  async deleteGateway(gatewayId: string) {
+    try {
+      await this.call("api.GatewayService", "Delete", w(new gw.DeleteGatewayRequest(), (r) => r.setGatewayId(gatewayId)), emptyDecoder);
+    } catch (err) {
+      if (err instanceof ChirpStackError && err.code === 5) return;
+      throw err;
+    }
+  }
+
+  // D143: delete a device (its keys and queue go with it in ChirpStack). Gone already = done.
+  async deleteDevice(devEui: string) {
+    try {
+      await this.call("api.DeviceService", "Delete", w(new dev.DeleteDeviceRequest(), (r) => r.setDevEui(devEui)), emptyDecoder);
+    } catch (err) {
+      if (err instanceof ChirpStackError && err.code === 5) return; // NOT_FOUND
+      throw err;
+    }
+  }
+
+  // D143: joinEui = the device's JoinEUI / AppEUI (it was never sent: ChirpStack stored all zeros)
+  async createDevice(d: { devEui: string; name: string; description: string; applicationId: string; deviceProfileId: string; appKey?: string; joinEui?: string | null }) {
+    const device = w(new dev.Device(), (x) => (x.setDevEui(d.devEui), x.setName(d.name), x.setDescription(d.description), x.setApplicationId(d.applicationId), x.setDeviceProfileId(d.deviceProfileId), d.joinEui && x.setJoinEui(d.joinEui.toLowerCase())));
     await this.call("api.DeviceService", "Create", w(new dev.CreateDeviceRequest(), (r) => r.setDevice(device)), emptyDecoder);
     if (d.appKey) {
       // LoRaWAN 1.0.x OTAA: the AppKey goes in the nwk_key field (ChirpStack convention).
@@ -212,6 +247,23 @@ export class ChirpStack {
       await this.call("api.DeviceService", "CreateKeys", w(new dev.CreateDeviceKeysRequest(), (r) => r.setDeviceKeys(keys)), emptyDecoder);
     }
   }
+  // ABP (LoRaWAN 1.0.x): the device's session -- DevAddr, AppSKey and the NwkSKey, which 1.0.x uses for all three
+  // network session keys of ChirpStack's model (NwkSEncKey = SNwkSIntKey = FNwkSIntKey).
+  async activateDevice(a: { devEui: string; devAddr: string; nwkSKey: string; appSKey: string }) {
+    const act = w(new dev.DeviceActivation(), (x) => {
+      x.setDevEui(a.devEui);
+      x.setDevAddr(a.devAddr);
+      x.setAppSKey(a.appSKey);
+      x.setNwkSEncKey(a.nwkSKey);
+      x.setSNwkSIntKey(a.nwkSKey);
+      x.setFNwkSIntKey(a.nwkSKey);
+      x.setFCntUp(0);
+      x.setNFCntDown(0);
+      x.setAFCntDown(0);
+    });
+    await this.call("api.DeviceService", "Activate", w(new dev.ActivateDeviceRequest(), (r) => r.setDeviceActivation(act)), emptyDecoder);
+  }
+
   async enqueue(devEui: string, fPort: number, payload: Uint8Array, confirmed: boolean) {
     const item = w(new dev.DeviceQueueItem(), (x) => (x.setDevEui(devEui), x.setFPort(fPort), x.setData(payload), x.setConfirmed(confirmed)));
     return (await this.call("api.DeviceService", "Enqueue", w(new dev.EnqueueDeviceQueueItemRequest(), (r) => r.setQueueItem(item)), dev.EnqueueDeviceQueueItemResponse)).getId();

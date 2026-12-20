@@ -1,8 +1,8 @@
 // D109: the meters a UC100 reads on its RS-485 bus. "Add meter" picks a meter profile (Kron Mult-K, Schneider PM5500 /
-// PM810, DSE generators: apps/api src/modbus/profiles), its slave id, the measurement point it measures and the
+// PM810, DSE generators: apps/api src/modbus/profiles), its slave id, the supply point it measures and the
 // quantities wanted (the profile's default channels, or chosen registers); the API writes the sensors, the channel rows
 // and the UC100's desired settings. Nothing is sent until the settings are applied in the device's Commands panel.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Gauge, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { apiFetch } from "@/lib/api";
 import { API_URL } from "@/lib/host";
 import { t } from "@/i18n";
 import type { Asset } from "./types";
+import { meterModelsQuery, metersQuery } from "./meters-api";
 
 type Register = { key: string; label: string; group: string; unit: string; address: number; registerType: number; status: string; note: string; sensorType?: string; exponent?: string; conversion?: string };
 type Profile = { code: string; vendor: string; model: string; equipmentType: string; serial: { baudRate: number; dataBits: number; stopBits: number; parity: number; note: string }; unmapped: number; registers: Register[]; defaults: { name: string; sensorType?: string }[] };
@@ -17,7 +18,7 @@ type PlannedChannel = { channel: number; name: string; slaveId: number; address:
 type Meters = {
   canSend: boolean;
   serial: { baudRate: number | null; dataBits: number | null; stopBits: number | null; parity: number | null };
-  meters: { slaveId: number; profile: string | null; meter: { id: string; name: string } | null; channels: { channel_id: number; name?: string }[]; values: { channel: number; offset: number; registerKey: string | null; sensorType: string; point: { id: string; name: string } | null }[] }[];
+  meters: { slaveId: number; profile: string | null; meter: { id: string; name: string } | null; channels: { channel_id: number; name?: string }[]; values: { channel: number; offset: number; registerKey: string | null; sensorType: string; supplyPoint: { id: string; name: string } | null }[] }[];
 };
 
 async function call<T>(path: string, init: RequestInit & { readOnly?: boolean } = {}): Promise<T> {
@@ -30,12 +31,13 @@ const PARITY = ["N", "O", "E"];
 const serialText = (s: { baudRate: number | null; dataBits: number | null; stopBits: number | null; parity: number | null }) =>
   s.baudRate ? `${s.baudRate} ${s.dataBits}${PARITY[s.parity ?? 0]}${s.stopBits}` : "—";
 
-export function ModbusMeters({ org, deviceId, assets, homeId }: { org: string; deviceId: string; assets: Asset[]; homeId: string | null }) {
+// D137: presetMeter = open Add meter with that meter chosen (the supply editor: "who reads this meter")
+export function ModbusMeters({ org, deviceId, assets, homeId, presetMeter }: { org: string; deviceId: string; assets: Asset[]; homeId: string | null; presetMeter?: string }) {
   const qc = useQueryClient();
   const base = `/api/orgs/${org}/devices/${deviceId}/modbus-meters`;
   const profiles = useQuery({ queryKey: ["modbus-profiles"], queryFn: () => call<Profile[]>("/api/modbus-profiles"), staleTime: Infinity });
   const meters = useQuery({ queryKey: ["registry", "modbus-meters", deviceId], queryFn: () => call<Meters>(base) });
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!presetMeter);
   const [error, setError] = useState<string | null>(null);
   const byCode = new Map((profiles.data ?? []).map((p) => [p.code, p]));
   const refresh = () => qc.invalidateQueries({ queryKey: ["registry"] });
@@ -82,9 +84,11 @@ export function ModbusMeters({ org, deviceId, assets, homeId }: { org: string; d
                   </button>
                 )}
               </div>
+              {/* D140: channels read (or only typed into the settings) with no meter: associate them with the meter on that slave */}
+              {!x.meter && m.canSend && <Associate org={org} deviceId={deviceId} slaveId={x.slaveId} onDone={(text) => (setError(text), void refresh())} />}
               <div className="mt-1 flex flex-wrap gap-1">
                 {x.values.map((v) => (
-                  <span key={`${v.channel}:${v.offset}`} className="rounded border bg-background px-1.5 py-0.5 text-[11px]" title={`${t("meters.channel")} ${v.channel}${v.offset ? ` (+${v.offset})` : ""} · ${v.registerKey ?? ""}${v.point ? ` · ${v.point.name}` : ""}`}>
+                  <span key={`${v.channel}:${v.offset}`} className="rounded border bg-background px-1.5 py-0.5 text-[11px]" title={`${t("meters.channel")} ${v.channel}${v.offset ? ` (+${v.offset})` : ""} · ${v.registerKey ?? ""}${v.supplyPoint ? ` · ${v.supplyPoint.name}` : ""}`}>
                     {v.sensorType}
                   </span>
                 ))}
@@ -102,6 +106,7 @@ export function ModbusMeters({ org, deviceId, assets, homeId }: { org: string; d
           homeId={homeId}
           busSerial={m?.meters.length ? m.serial : undefined}
           usedSlaves={new Set(m?.meters.map((x) => x.slaveId))}
+          presetMeter={presetMeter}
           onDone={async (ok) => {
             setAdding(false);
             if (ok) await refresh();
@@ -112,7 +117,7 @@ export function ModbusMeters({ org, deviceId, assets, homeId }: { org: string; d
   );
 }
 
-function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, onDone }: { base: string; profiles: Profile[]; assets: Asset[]; homeId: string | null; busSerial?: Meters["serial"]; usedSlaves: Set<number>; onDone: (ok: boolean) => void }) {
+function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, presetMeter, onDone }: { base: string; profiles: Profile[]; assets: Asset[]; homeId: string | null; busSerial?: Meters["serial"]; usedSlaves: Set<number>; presetMeter?: string; onDone: (ok: boolean) => void }) {
   const [code, setCode] = useState(profiles[0]!.code);
   const p = profiles.find((x) => x.code === code)!;
   const [slave, setSlave] = useState(() => {
@@ -121,36 +126,65 @@ function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, onDon
     return n;
   });
   const [name, setName] = useState("");
-  const [pointId, setPointId] = useState("");
+  const [supplyId, setSupplyId] = useState("");
+  // D130: connect a meter that already exists (its Inventory item) -- its model picks the profile, its slave id and supply point
+  const meters = useQuery(metersQuery);
+  const models = useQuery(meterModelsQuery);
+  const [meterId, setMeterId] = useState("");
+  const chosen = meters.data?.find((m) => m.id === meterId);
+  const chosenModel = models.data?.find((x) => x.code === chosen?.model);
+  const pickMeter = (id: string) => {
+    setMeterId(id);
+    const m = meters.data?.find((x) => x.id === id);
+    const mm = models.data?.find((x) => x.code === m?.model);
+    if (mm?.modbusProfile && profiles.some((x) => x.code === mm.modbusProfile)) {
+      setCode(mm.modbusProfile);
+      setPicked([]);
+    }
+    if (m?.slaveId && !usedSlaves.has(m.slaveId)) setSlave(m.slaveId);
+    if (m?.parent && assets.some((a) => a.id === m.parent && a.category === "supply")) setSupplyId(m.parent);
+  };
+  const rs485Meters = (meters.data ?? []).filter((m) => {
+    const mm = models.data?.find((x) => x.code === m.model);
+    return !mm || mm.interface === "rs485";
+  });
   const [custom, setCustom] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // points in the UC100's own place/equipment (the panel) first
-  const points = useMemo(
-    () => assets.filter((a) => a.category === "point").sort((a, b) => Number(b.parent_asset_id === homeId) - Number(a.parent_asset_id === homeId) || a.asset_name.localeCompare(b.asset_name, undefined, { numeric: true })),
+  // D137: the meter the supply editor asked for, once the meters and models are loaded
+  const presetDone = useRef(false);
+  useEffect(() => {
+    if (!presetMeter || presetDone.current || !meters.data || !models.data) return;
+    presetDone.current = true;
+    pickMeter(presetMeter);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetMeter, meters.data, models.data]);
+  // supply supplyPoints: the UC100's own (its panel) and the ones in it (its circuits) first
+  const supplyPoints = useMemo(
+    () => assets.filter((a) => a.category === "supply").sort((a, b) => Number(b.parent_asset_id === homeId || b.id === homeId) - Number(a.parent_asset_id === homeId || a.id === homeId) || a.asset_name.localeCompare(b.asset_name, undefined, { numeric: true })),
     [assets, homeId],
   );
-  const body = { profile: code, slaveId: slave, registers: custom ? picked : undefined };
+  const body = { profile: code, slaveId: slave, registers: custom ? picked : undefined, ...(meterId ? { meterId } : {}) };
   const plan = useQuery({
-    queryKey: ["registry", "modbus-plan", base, code, slave, custom ? picked.join(",") : "defaults"],
+    queryKey: ["registry", "modbus-plan", base, code, slave, custom ? picked.join(",") : "defaults", meterId],
     queryFn: () => call<{ channels: PlannedChannel[] }>(`${base}/plan`, { method: "POST", body: JSON.stringify(body), readOnly: true }),
     enabled: !custom || picked.length > 0,
     retry: false,
   });
-  const busMismatch = busSerial?.baudRate && (busSerial.baudRate !== p.serial.baudRate || busSerial.dataBits !== p.serial.dataBits || busSerial.stopBits !== p.serial.stopBits || busSerial.parity !== p.serial.parity);
-  const groups = useMemo(() => {
-    const g = new Map<string, Register[]>();
-    for (const r of p.registers) if (r.sensorType || showAll) g.set(r.group, [...(g.get(r.group) ?? []), r]);
-    return [...g];
-  }, [p, showAll]);
+  // the meter's own serial settings (its config, else its model's), else the profile's
+  const ser = chosen?.serial ?? chosenModel?.serial ?? p.serial;
+  const busMismatch = busSerial?.baudRate && (busSerial.baudRate !== ser.baudRate || busSerial.dataBits !== ser.dataBits || busSerial.stopBits !== ser.stopBits || busSerial.parity !== ser.parity);
+  const groupMap = new Map<string, Register[]>();
+  for (const r of p.registers) if (r.sensorType || showAll) groupMap.set(r.group, [...(groupMap.get(r.group) ?? []), r]);
+  const groups = [...groupMap];
 
   async function add() {
     setBusy(true);
     setError(null);
     try {
-      await call(base, { method: "POST", body: JSON.stringify({ ...body, meterName: name.trim() || `${p.model} #${slave}`, pointId: pointId || undefined }) });
+      await call(base, { method: "POST", body: JSON.stringify({ ...body, ...(meterId ? { meterId } : { meterName: name.trim() || `${p.model} #${slave}` }), supplyId: supplyId || undefined }) });
       onDone(true);
     } catch (e) {
       setError((e as Error).message);
@@ -161,6 +195,21 @@ function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, onDon
 
   return (
     <div className="mt-3 grid gap-3 rounded-md border bg-background p-3 text-sm">
+      <label className="grid gap-0.5">
+        <span className="text-xs text-muted-foreground">{t("meters.which")}</span>
+        <select className="h-8 rounded border bg-background px-2" value={meterId} onChange={(e) => pickMeter(e.target.value)}>
+          <option value="">{t("meters.newMeter")}</option>
+          {rs485Meters.map((m) => {
+            const mm = models.data?.find((x) => x.code === m.model);
+            return (
+              <option key={m.id} value={m.id}>
+                {[m.itemCode, m.name, mm ? `${mm.vendor} ${mm.model}` : null, m.slaveId ? `#${m.slaveId}` : null, m.readBy.length ? t("meters.alreadyRead") : null].filter(Boolean).join(" · ")}
+              </option>
+            );
+          })}
+        </select>
+        <span className="text-xs text-muted-foreground">{t("meters.whichHelp")}</span>
+      </label>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="grid gap-0.5">
           <span className="text-xs text-muted-foreground">{t("meters.profile")}</span>
@@ -176,24 +225,26 @@ function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, onDon
           <span className="text-xs text-muted-foreground">{t("meters.slave")}</span>
           <input type="number" min={1} max={247} className="h-8 rounded border bg-background px-2" value={slave} onChange={(e) => setSlave(Number(e.target.value))} />
         </label>
-        <label className="grid gap-0.5">
-          <span className="text-xs text-muted-foreground">{t("meters.meterName")}</span>
-          <input className="h-8 rounded border bg-background px-2" maxLength={120} placeholder={`${p.model} #${slave}`} value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
+        {!meterId && (
+          <label className="grid gap-0.5">
+            <span className="text-xs text-muted-foreground">{t("meters.meterName")}</span>
+            <input className="h-8 rounded border bg-background px-2" maxLength={120} placeholder={`${p.model} #${slave}`} value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+        )}
         <label className="grid gap-0.5">
           <span className="text-xs text-muted-foreground">{t("meters.point")}</span>
-          <select className="h-8 rounded border bg-background px-2" value={pointId} onChange={(e) => setPointId(e.target.value)}>
+          <select className="h-8 rounded border bg-background px-2" value={supplyId} onChange={(e) => setSupplyId(e.target.value)}>
             <option value="">{t("meters.noPoint")}</option>
-            {points.map((a) => (
+            {supplyPoints.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.asset_name}
+                {a.code ? `${a.code} · ` : ""}{a.asset_name}
               </option>
             ))}
           </select>
         </label>
       </div>
       <p className={`text-xs ${busMismatch ? "font-medium text-destructive" : "text-muted-foreground"}`}>
-        {t("meters.serial", { s: serialText(p.serial) })}
+        {t("meters.serial", { s: serialText(ser) })}
         {busMismatch ? ` · ${t("meters.serialMismatch")}` : ""}
         {p.serial.note ? ` · ${p.serial.note}` : ""}
       </p>
@@ -264,12 +315,52 @@ function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, onDon
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
         <Button size="xs" variant="ghost" onClick={() => onDone(false)}>
-          {t("points.cancel")}
+          {t("supplyPoint.cancel")}
         </Button>
         <Button size="xs" disabled={busy || !plan.data || !!busMismatch} onClick={() => void add()}>
           {t("meters.addConfirm")}
         </Button>
       </div>
     </div>
+  );
+}
+
+// D140: a slave on this UC100 without a meter -- pick the Inventory meter it is: the meter takes this slave id (its settings),
+// then is attached from its side (adopts the channels, or replaces channels only typed into the settings) and the
+// settings go out by downlink.
+function Associate({ org, deviceId, slaveId, onDone }: { org: string; deviceId: string; slaveId: number; onDone: (msg: string | null) => void }) {
+  const meters = useQuery(metersQuery);
+  const models = useQuery(meterModelsQuery);
+  const [busy, setBusy] = useState(false);
+  const rs485 = (meters.data ?? []).filter((mt) => models.data?.find((x) => x.code === mt.model)?.interface === "rs485" && !mt.readBy.some((r) => r.deviceId === deviceId));
+  async function pick(meterId: string) {
+    if (!meterId) return;
+    const mt = rs485.find((x) => x.id === meterId);
+    setBusy(true);
+    try {
+      if (mt && mt.slaveId !== slaveId) await call(`/api/registry/v0.1/meters/${meterId}/config`, { method: "PUT", body: JSON.stringify({ slaveId }) });
+      const r = await call<{ job: { label: string } | null; warning: string | null }>(`/api/orgs/${org}/meters/${meterId}/reader`, { method: "POST", body: JSON.stringify({ deviceId }) });
+      onDone(r.warning ? t("meterReaders.notSent", { why: r.warning }) : null);
+    } catch (e) {
+      onDone((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <label className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-amber-700 dark:text-amber-400">{t("meters.noMeterHere")}</span>
+      <select className="h-7 rounded border bg-background px-1.5" disabled={busy} value="" onChange={(e) => void pick(e.target.value)}>
+        <option value="">{t("meters.associate")}</option>
+        {rs485.map((mt) => {
+          const mm = models.data?.find((x) => x.code === mt.model);
+          return (
+            <option key={mt.id} value={mt.id}>
+              {[mt.itemCode, mt.name, mm ? `${mm.vendor} ${mm.model}` : null, mt.slaveId ? `#${mt.slaveId}` : null].filter(Boolean).join(" · ")}
+            </option>
+          );
+        })}
+      </select>
+    </label>
   );
 }

@@ -187,11 +187,12 @@ type SensorTypes struct {
 	EngineSpeed   string // engine_speed      rpm  generator engine
 
 	// ── Digital input / pulse (EM300-DI) ─────────────────────────────────
-	PulseState string // pulse_state
-	PulseCount string // pulse_count
-	WaterFlow  string // water_flow         m³  (EM300-DI water mode)
-	WaterConv  string // water_conv         m³/pulse conversion factor (v1.3+)
-	PulseConv  string // pulse_conv         pulse conversion factor (v1.3+)
+	PulseState  string // pulse_state
+	PulseCount  string // pulse_count
+	WaterFlow   string // water_flow         m³  (EM300-DI water mode)
+	WaterVolume string // water_volume      m³  a meter's own totalizer (an ultrasonic hydrometer over RS-485); same meaning as water_flow, named right (D130)
+	WaterConv   string // water_conv         m³/pulse conversion factor (v1.3+)
+	PulseConv   string // pulse_conv         pulse conversion factor (v1.3+)
 
 	// ── Water / soil (EM500-SWL, EM500-SMTC, DTL200-SWL) ─────────────────
 	WaterLevel             string // water_level  m (EM500-SWL) | cm (DTL200 probe 0x00)
@@ -211,6 +212,7 @@ type SensorTypes struct {
 	CurrentLoop     string // current_loop      mA   4-20 mA current-loop input
 	VoltageInput    string // voltage_input      V   0-30 V analog voltage input
 	DigitalInput    string // digital_input          pin state (bool); DeviceIndex disambiguates multiple pins on one device
+	DigitalOutput   string // digital_output         an output's (relay's) state (bool); DeviceIndex = the output number when a device has several
 	InterruptLevel  string // interrupt_level        Exti pin level (bool)
 	InterruptStatus string // interrupt_status       Exti trigger active (bool)
 
@@ -387,7 +389,7 @@ var ST = SensorTypes{
 	EnergySTotal: "energy_s_total", Horimetre: "horimetre",
 	VoltageULNAvg: "voltage_u_ln_avg", FrequencyBus: "frequency_bus", FuelLevel: "fuel_level", EngineSpeed: "engine_speed",
 	// digital input
-	PulseState: "pulse_state", PulseCount: "pulse_count", WaterFlow: "water_flow",
+	PulseState: "pulse_state", PulseCount: "pulse_count", WaterFlow: "water_flow", WaterVolume: "water_volume",
 	WaterConv: "water_conv", PulseConv: "pulse_conv",
 	// water / soil
 	WaterLevel: "water_level", ElectricalConductivity: "electrical_conductivity",
@@ -399,6 +401,7 @@ var ST = SensorTypes{
 	// DTL200 I/O
 	CurrentLoop: "current_loop", VoltageInput: "voltage_input",
 	DigitalInput:   "digital_input",
+	DigitalOutput:  "digital_output",
 	InterruptLevel: "interrupt_level", InterruptStatus: "interrupt_status",
 	// VS373 bed / room presence & vital signs
 	DetectionStatus: "detection_status", TargetStatus: "target_status",

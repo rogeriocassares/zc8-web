@@ -1,6 +1,6 @@
 ---
-title: "Dispositivos, equipamentos, locais e pontos"
-description: "Cinco coisas diferentes -- o item do inventário, o dispositivo, o local, o ponto de medição e o equipamento -- e o histórico de instalação que as liga; tipos de sensor e suas unidades SI."
+title: "Dispositivos, equipamentos, locais e pontos de abastecimento"
+description: "Seis coisas diferentes -- o item do inventário, o dispositivo, o local, o ponto de abastecimento, o medidor e o equipamento -- e o histórico de instalação que as liga; tipos de sensor e suas unidades SI."
 ---
 import BlockDiagram from "../../../../components/BlockDiagram.tsx";
 
@@ -12,22 +12,23 @@ Onde as coisas estão é uma só árvore, e cada tipo de coisa tem um app que a 
 - **Item do inventário** (Inventário): uma caixa física que você possui -- número, série, com quem está, onde fica guardada, situação. Todo dispositivo e todo equipamento tem exatamente um; nada mais tem.
 - **Dispositivo** (Dispositivos): a caixa que **envia dados**. Seu modelo (qual decodificador), como se conecta (chaves LoRaWAN, credenciais NATS), seus sensores e comandos.
 - **Local** (Locais, criado só pelos seus gestores): uma parte fixa do mundo -- campus › prédio › andar › sala / área comum, e áreas externas (um campo de futebol, uma lavoura, um estacionamento). Campi, prédios e áreas podem ter um **contorno** desenhado no mapa. Um **espaço** é um local que as pessoas usam -- uma sala, uma área comum ou uma área externa com um uso: tem capacidade e pode ser reservado.
-- **Ponto de medição** (criado ao instalar um medidor, em Dispositivos): *o que é medido, e onde* -- "Entrada de água – Bloco A", "Quadro geral – circuito 3". Fica num local ou num equipamento (um quadro). As Centrais de Água e Energia e os totais dos medidores seguem o ponto, então trocar o medidor não quebra o histórico. Um ponto não é algo que você possui: não tem item.
-- **Equipamento** (Inventário, ou os apps que o modelam: Agro, Indústria, Bancadas de teste): algo que você possui e que **não envia dados sozinho** -- um hidrômetro mecânico, um quadro elétrico, um reservatório, uma bomba, um veículo, um motor. Fica num local, num ponto ou em outro equipamento. Um equipamento **móvel** (um veículo) está onde o GPS do dispositivo instalado nele disser.
+- **Ponto de abastecimento** (Lugares › O que há aqui, ou Energia / Água › Abastecimento; D129): um local da rede de energia, água ou gás num lugar -- um quadro elétrico, um circuito dentro dele, uma caixa d'água, a entrada de água de um prédio -- com tipo, nome e código ("QGBT-A"). Dispositivos são instalados nele e medidores ficam nele; a partir daí ele é **medido** (um *ponto de medição* é esse estado, não um registro). Os Centros de Água e Energia acompanham o ponto de abastecimento, então trocar o dispositivo não quebra o histórico. Não é patrimônio: não tem item.
+- **Medidor** (Inventário): um instrumento que mede e **não envia nada** -- um hidrômetro mecânico, um medidor de energia RS-485, uma sonda de nível. Fica num ponto de abastecimento, e uma entrada de um dispositivo é ligada a ele.
+- **Equipamento** (Inventário, ou os apps que o modelam: Agro, Indústria, Bancadas de teste): algo que você possui e que não é nada disso -- uma bomba, uma válvula, um PC de laboratório, um motor. **Veículos** carregam dispositivos; a base deles é um lugar e a posição vem do GPS dos dispositivos instalados neles.
 - **Armazenamento** (Inventário): armários, prateleiras e caixas dentro de um local, onde o estoque fica.
-- **Instalações:** um dispositivo é instalado num ponto, num equipamento ou direto num local (um sensor de sala). Cada mudança fecha a instalação aberta e abre a próxima; os **posicionamentos** fazem o mesmo com as mudanças de um equipamento. Assim, o local de um dispositivo nunca é digitado: dispositivo → ponto / equipamento → árvore de locais, em qualquer momento. As leituras guardam onde o dispositivo estava na hora, então mover um sensor não move seus dados antigos.
+- **Instalações:** um dispositivo é instalado num ponto de abastecimento, num veículo, num equipamento ou direto num local (um sensor de sala). Um dispositivo que mede energia, água ou gás por conta própria sempre vai para um ponto de abastecimento (opção B de D128). Cada mudança fecha a instalação aberta e abre a próxima; os **posicionamentos** fazem o mesmo para as mudanças de lugar das coisas. Assim a localização de um dispositivo nunca é digitada: dispositivo → ponto de abastecimento / equipamento → árvore de locais, a qualquer momento. As leituras guardam onde o dispositivo estava, então mover um sensor não move os dados antigos.
 
-**Uma caixa, um registro.** Uma caixa que envia dados é um dispositivo; uma que não envia é um equipamento -- nunca os dois:
+**Uma caixa, um registro.** Uma caixa que envia dados é um dispositivo; uma que não envia é um medidor, um veículo ou um equipamento -- nunca os dois:
 
 | Caso | Registros |
 | --- | --- |
-| Contador de pulsos (EM300-DI) num hidrômetro mecânico | ponto "Entrada de água" › equipamento *hidrômetro* (item) › dispositivo *EM300-DI* (item) |
-| Hidrômetro LoRaWAN (rádio embutido) | ponto "Entrada de água" › dispositivo (item). "Hidrômetro" vem do modelo do catálogo (`equipment_type`) |
-| Medidor de energia KS3000 (LoRa ou Wi-Fi embutido) | ponto "Circuito 3" no quadro (equipamento) › dispositivo (item) |
-| UC100 lendo três medidores Modbus num barramento RS485 | o UC100 (dispositivo) no quadro; cada medidor é um equipamento no seu ponto; o sensor de cada canal Modbus aponta para o seu medidor (`sensors.asset_id`) |
-| Sensor de sala (WS101, AM103, VS135) | dispositivo instalado direto na sala (a sala é o ponto) |
+| Contador de pulsos (EM300-DI) num hidrômetro mecânico | ponto de abastecimento "Entrada de água" › medidor *hidrômetro* (item); dispositivo *EM300-DI* (item), com a entrada de pulso ligada ao hidrômetro |
+| Hidrômetro LoRaWAN (rádio embutido) | ponto de abastecimento "Entrada de água" › dispositivo (item). "Hidrômetro" vem do modelo do catálogo (`equipment_type`) |
+| Medidor de energia KS3000 (LoRa ou Wi-Fi embutido) | ponto de abastecimento "Circuito 3" dentro do quadro › dispositivo (item) |
+| UC100 lendo três medidores Modbus num barramento RS485 | o UC100 (dispositivo) no quadro; cada medidor (item) no seu circuito; o sensor de cada canal Modbus é atribuído ao ponto de abastecimento do seu medidor |
+| Sensor de sala (WS101, AM103, VS135) | dispositivo instalado direto na sala (a sala é medida por ele; não é abastecimento) |
 
-No código, **asset** (`public.assets`, `asset_id`) quer dizer qualquer nó desta árvore -- um local, um ponto ou um
+No código, **asset** (`public.assets`, `asset_id`) quer dizer qualquer nó desta árvore -- um local, um ponto de abastecimento, um medidor, um veículo ou um
 equipamento. As telas nunca dizem "ativo".
 
 <BlockDiagram name="lifecycle" lang="pt-BR" />
@@ -48,39 +49,58 @@ convertem para ela; as leituras são gravadas e enviadas **sem** unidade, e as t
 O quadro geral (QGBT) do Bloco A, medindo a entrada principal do prédio:
 
 ```
-Bloco A                                  local (prédio)              -- Locais
-└─ QGBT Bloco A                          equipamento: electrical_panel -- Inventário › Equipamentos (um item)
-   ├─ Entrada principal - Bloco A        ponto de medição            -- criado quando o medidor é instalado
-   ├─ Circuito 1 - Iluminação            ponto de medição
-   └─ o medidor (um dos dois abaixo)
+Bloco A                                  local (prédio)                          -- Locais
+└─ QGBT-A · QGBT Bloco A                 ponto de abastecimento: electrical_panel -- Locais › O que há aqui › + Ponto de abastecimento
+   ├─ Circuito 1 - Iluminação            ponto de abastecimento: circuit (dentro) -- o cartão dele › Circuito dentro
+   └─ o dispositivo (um dos dois abaixo)
 ```
 
 - **Um medidor que envia os próprios dados -- um KS3000-LORA:** é um **dispositivo** (Dispositivos, com seu próprio
-  item no Inventário). Instale-o **no ponto** "Entrada principal" (no painel Instalação; o ponto pode ser criado ali
-  mesmo). As leituras pertencem à entrada principal; trocar o medidor depois mantém o histórico do ponto.
+  item no Inventário). Instale-o **no ponto de abastecimento** QGBT-A (o cartão dele › Instalar um dispositivo, ou o
+  painel Instalação do dispositivo -- que, ao escolher o prédio, oferece criar o ponto de abastecimento na hora). As
+  leituras pertencem ao quadro; trocar o dispositivo depois mantém o histórico do ponto de abastecimento.
 - **Um KS3000-WIFI** é o mesmo tipo de dispositivo, mas é o próprio cliente MQTT (D109): informe o **número de série**
   no zc8, e **Gerar credencial** (Dispositivos, na tabela ou na visão do dispositivo) mostra o que digitar no RedeMB TCP da Kron -- o broker
   (o endereço MQTT do zc8), client ID = o número de série, o token de 60 caracteres, tópico de publicação
   `kron/{device}`. As leituras seguem o mesmo pipeline; a rotação de grandezas (Comandos › Medições) é enviada logo
   depois de cada mensagem que ele publica: a seleção e depois a Coil 080 (firmware 2.0+). O medidor reinicia a cada
   troca de seleção.
+- **As entradas de pulso e o relé do KS3000** (as duas versões; manuais da Kron): as entradas de pulso EDP-1 e EDP-2
+  chegam como *Contador 1 / 2* e *Estado da entrada 1 / 2*, e a saída 1 (relé) como *Saída digital (relé)* -- selecione-as
+  em Comandos › Medições como qualquer grandeza. As entradas de pulso são entradas (D128): o painel *O que ele mede* do
+  dispositivo liga `edp1` / `edp2` a um medidor (um hidrômetro), e os pulsos contam onde esse medidor está, enquanto a
+  energia do próprio KS3000 continua no seu quadro. Comandos › **Relay 1 on / off** envia `COIL:031ON` /
+  `COIL:031OFF` (LoRa) ou `sd1` (Wi-Fi, depois da próxima mensagem; no seu próprio broker só com **Repassar comandos**
+  ligado). O medidor só aciona se o relé estiver habilitado no registro de calibração. EDP-3 e a saída 2 são do Konect, não
+  do KS3000.
+- **Mover um dispositivo LoRaWAN para outro servidor de rede** (D131): Dispositivos › editar › **Servidor de rede** mostra
+  onde ele está (ChirpStack ou ThingPark) e **Mover para outro servidor de rede** o cria no novo -- a AppKey (o zc8 não a
+  guarda) e o JoinEUI, a aplicação e o perfil de dispositivo do ChirpStack ou o perfil e a conexão do ThingPark -- ou,
+  quando o novo já espelha o DevEUI, só muda a ligação do zc8. Os comandos passam a ir pelo novo. O servidor de rede antigo
+  nunca é alterado pelo zc8: remova o dispositivo lá depois que ele entrar no novo. **Só copiar** recria o dispositivo no
+  outro servidor de rede como reserva enquanto o zc8 continua enviando pelo atual; depois, Mover para ele não pede chaves.
+  Com os dois tendo o dispositivo, mantenha só um respondendo aos joins. Numa conexão ThingPark, defina uma vez em
+  Integrações › Servidores de rede os **padrões para dispositivos criados pelo zc8** -- um perfil de dispositivo genérico
+  da sua região (ele só descreve o rádio: versão LoRaWAN, parâmetros regionais, classe; o zc8 decodifica os payloads) e a
+  conexão que envia os uplinks para o zc8 -- e Novo dispositivo / Mover passam a pedir só DevEUI, nome e chaves.
 - **Um medidor já no seu próprio broker** (D112): um KS3000-WIFI que publica em `device/{device id}/telemetry` no broker
   MQTT da organização não precisa ser reconfigurado -- adicione esse broker em Administração › Integrações › **Brokers
   MQTT** (endereço, login opcional, tópico com um nível `+` = o id do dispositivo no zc8). O zc8 assina, e as mensagens do
   medidor seguem o mesmo caminho acima. **Repassar comandos** (desligado por padrão) envia a rotação de grandezas de volta
   por esse broker.
 - **Um controlador Modbus lendo medidores em RS485 -- um UC100:** o UC100 é o **dispositivo**, instalado **no
-  quadro** (o equipamento). Os medidores RS485 (um Mult-K por circuito) não enviam dados sozinhos: cada um é um
-  **equipamento** dentro do quadro (um item do Inventário, com série e custo). Na visão do dispositivo UC100,
+  quadro** (um ponto de abastecimento). Os medidores RS485 (um Mult-K por circuito) não enviam dados sozinhos: cada um
+  é um **medidor** (um item do Inventário, com série e custo) no ponto de abastecimento do seu circuito. Na visão do dispositivo UC100,
   **Medidores no barramento RS-485 › Adicionar medidor** (D109): escolha o modelo (Kron Mult-K Série 2 / NG, Schneider
-  PM5500 / PM810MG, ou um controlador de gerador Deep Sea DSE8610 / DSE8660), o **slave id**, o **ponto** que ele mede
+  PM5500 / PM810MG, ou um controlador de gerador Deep Sea DSE8610 / DSE8660), o **slave id**, o **ponto de abastecimento** que ele mede
   e as grandezas -- os canais padrão do perfil, ou registradores escolhidos do mapa dele. O zc8 numera os canais do
-  UC100, cria um **sensor** por grandeza atribuído a esse ponto e grava as configurações do UC100 (porta RS-485, canais
+  UC100, cria um **sensor** por grandeza atribuído a esse ponto de abastecimento e grava as configurações do UC100 (porta RS-485, canais
   com nomes); **Comandos › Configurações › Aplicar** as envia. Todos os medidores de um barramento usam a mesma
   configuração serial. As leituras chegam já convertidas (kW → W, os registradores de escala do PM810, o fator de
   potência de 4 quadrantes do PM5500).
-- **Tudo fica no Bloco A:** os pontos ficam no quadro, o quadro no prédio, então o Centro de Energia e os relatórios
-  encontram a entrada principal do prédio pelo local, e o Inventário lista o quadro, os medidores e os dispositivos
-  como patrimônio (custo, notas fiscais, custos de instalação).
+- **Tudo fica no Bloco A:** os circuitos ficam no quadro, o quadro no prédio, então o Centro de Energia e os
+  relatórios encontram a entrada principal do prédio pelo local, e o Inventário lista os medidores e os dispositivos
+  como patrimônio (custo, notas fiscais, custos de instalação); o quadro e os circuitos são pontos de abastecimento, não
+  patrimônio.
 
-- **O que alimenta o quê (D108):** nos pontos do quadro, "Circuito 1" é **alimentado por** "Entrada principal" (seu botão Alimentação, ou Centro de Energia › Distribuição). O Centro de Energia mostra então o consumo da entrada dividido nos circuitos mais o resto não medido, e o mapa de sensores desenha a linha entrada → circuito com seus kW ao vivo.
+- **O que alimenta o quê (D108):** "Circuito 1" é **alimentado pelo** QGBT-A (o botão Abastecimento do cartão dele, ou Centro de Energia › Distribuição). O Centro de Energia mostra então o consumo do quadro dividido nos circuitos mais o resto não medido, e o mapa de sensores desenha a linha quadro → circuito com seus kW ao vivo.

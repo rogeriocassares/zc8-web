@@ -13,7 +13,7 @@ export type Action = "check_out" | "return" | "move" | "audit" | "install" | "ma
 
 export type Location = { id: string; teamId: string | null; parentId: string | null; placeId: string | null; kind: LocationKind; name: string; code: string | null; canEdit: boolean };
 // D93: a place (Places) or an equipment asset, as Inventory's pickers see them
-export type PlaceNode = { id: string; name: string; code: string | null; kind: string | null; category: "place" | "equipment"; parentId: string | null; ancestors: string[]; mobile: boolean; teamId: string | null };
+export type PlaceNode = { id: string; name: string; code: string | null; kind: string | null; category: "place" | "supply" | "meter" | "vehicle" | "equipment"; parentId: string | null; ancestors: string[]; mobile: boolean; teamId: string | null };
 export type Team = { id: string; slug: string; name: string };
 export type Overview = {
   settings: { codePrefix: string; codeDigits: number; nextSeq: number; numbering: "auto" | "external"; currency: CostCurrency };
@@ -49,13 +49,13 @@ export type Item = {
   device: { id: string; label: string; model: string | null } | null;
   // D126: what it is -- a device, equipment or another thing; its type (shared list) and supply; equipment's points
   equipmentId: string | null;
-  kind: "device" | "equipment" | "other";
+  kind: ItemKind;
   type: string | null;
   utility: "energy" | "water" | "gas" | null;
   points: { id: string; name: string; utility: "energy" | "water" | "gas" | null; meters: { id: string; label: string; model: string }[] }[];
   onIt: { id: string; label: string; model: string }[];
-  // a device installed at a measurement point (D127)
-  measuresAt: { id: string; name: string; utility: "energy" | "water" | "gas" | null; measure: "consumption" | "condition" } | null;
+  // D128: the measurement points it measures ("QGBT-A › Energy") -- a device's attributed sensors, a meter's point
+  measures: { id: string; name: string; utility: "energy" | "water" | "gas" | null; measure: "consumption" | "condition" }[];
   assetId: string | null;
   assetName: string | null;
   acquiredAt: string | null;
@@ -87,7 +87,12 @@ export type Movement = {
   by: string | null;
   at: string;
 };
-export type ItemFilter = { q?: string; status?: string; team?: string; location?: string; holder?: string; overdue?: boolean; kind?: "device" | "equipment" | "other" };
+// D128: what a thing is (the API derives it from the tree category)
+export type ItemKind = "device" | "meter" | "vehicle" | "equipment" | "other";
+// supply points have no item (D129): they are Places' (What's here), not a kind of the Inventory list
+export const ITEM_KINDS: ItemKind[] = ["device", "meter", "vehicle", "equipment", "other"];
+
+export type ItemFilter = { q?: string; status?: string; team?: string; location?: string; holder?: string; overdue?: boolean; kind?: ItemKind };
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `${res.status}`);

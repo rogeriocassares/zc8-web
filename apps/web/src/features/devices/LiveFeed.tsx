@@ -26,7 +26,6 @@ type Tag = { cat: string; value: string };
 
 const LIMITS = [20, 50, 100, 200] as const;
 const CATS: Record<LiveMode, string[]> = { devices: ["conn", "net", "model", "device"], assets: ["asset"], sensors: ["sensor"] };
-const NET_LABEL: Record<string, string> = { chirpstackv4: "chirpstack", thingpark: "thingpark" };
 
 const deviceName = (d: Device) => d.serial_number || d.dev_eui || d.gateway_id || `${d.device_model} ${d.id.slice(-6)}`;
 const fmtValue = (v: number) => (Number.isInteger(v) ? fmtNumber(v) : fmtNumber(v, { maximumFractionDigits: 3 }));
@@ -67,7 +66,8 @@ export function LiveFeed({ org, mode, devices, assets, sensors, embedded = false
   const tagOf = (d: Device | undefined, cat: string): string[] => {
     if (!d) return [];
     if (cat === "conn") return [d.device_type];
-    if (cat === "net") return [d.network_server ? (NET_LABEL[d.network_server.provider] ?? d.network_server.provider) : "none"];
+    // D133: the server's own name (an org may have two ChirpStacks); a device on none simply has no tag here
+    if (cat === "net") return d.network_server ? [d.network_server.name] : [];
     if (cat === "model") return [d.device_model];
     if (cat === "device") return [deviceName(d)];
     if (cat === "asset") return d.asset_id ? [assetName.get(d.asset_id) ?? ""] : [];
@@ -293,6 +293,15 @@ export function LiveFeed({ org, mode, devices, assets, sensors, embedded = false
                 return (
                   <div key={cat} className="flex flex-wrap items-center gap-1">
                     <span className="mr-1 text-[11px] text-muted-foreground">{t(`live.feed.cat.${cat}` as "live.feed.cat.conn")}</span>
+                    {/* "All" = nothing picked in this category (the default); picking it clears the category */}
+                    <button
+                      type="button"
+                      aria-pressed={!tags.some((x) => x.cat === cat)}
+                      onClick={() => setTags(tags.filter((x) => x.cat !== cat))}
+                      className={cn("rounded-full border px-2 py-0.5 text-[11px]", !tags.some((x) => x.cat === cat) ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted")}
+                    >
+                      {t("live.feed.all")}
+                    </button>
                     {shown.map((v) => (
                       <button
                         key={v}
@@ -341,7 +350,7 @@ export function LiveFeed({ org, mode, devices, assets, sensors, embedded = false
                       {mode === "assets" && <td className="px-3 py-1">{(d?.asset_id && assetName.get(d.asset_id)) || "—"}</td>}
                       <td className="px-3 py-1 font-medium whitespace-nowrap">
                         {d ? deviceName(d) : r.device.slice(-8)}
-                        {d?.network_server && <span className="ml-1.5 rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground">{NET_LABEL[d.network_server.provider] ?? d.network_server.provider}</span>}
+                        {d?.network_server && <span className="ml-1.5 rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground">{d.network_server.name}</span>}
                       </td>
                       {mode === "devices" && <td className="px-3 py-1 text-muted-foreground">{d?.device_model ?? "—"}</td>}
                       <td className="px-3 py-1">

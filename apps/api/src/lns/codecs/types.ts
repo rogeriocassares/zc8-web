@@ -12,6 +12,8 @@ export type Action = {
   label: string;
   params: Param[];
   encode: (p: Record<string, unknown>) => number[];
+  // A meter on MQTT (KS-3000 Wi-Fi): the message instead of bytes, published on its command topic (named by its serial).
+  mqtt?: (p: Record<string, unknown>, serial: string) => { topic: string; payload: string };
   // Sensor types the next uplink must carry for the action to count as applied (optional).
   expect?: (p: Record<string, unknown>) => string[] | undefined;
 };

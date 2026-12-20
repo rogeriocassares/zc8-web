@@ -1,8 +1,12 @@
 // D93/D94: one way in for each kind of node in the asset tree (public.assets, one id space):
 //   places     -- registerPlace, called by Places only (its managers create the place tree): site > building >
 //                 floor > room / zone, and outdoor areas. Sites, buildings and areas may have an outline (boundary).
-//   points     -- registerPoint: a measurement point ("Water inlet - Bloco A") in a place or in equipment. Created by
-//                 whoever installs a meter (Devices). No Inventory item, no placement history: it doesn't move.
+//   supply     -- registerSupplyPoint (D129): a supply point (a panel, a circuit in it, a tank, a water entrance) in a
+//                 place or in another supply point. Created in Places › What's here, Energy / Water › Supply, or while
+//                 installing a device (Devices › Installation). No Inventory item; devices installed at it make it measured.
+//   D128: registerEquipment registers any THING by its type (@zc8/types categoryOfType): a supply point (delegated to
+//                 registerSupplyPoint), a meter (measures, sends nothing), a vehicle (a mobile carrier) or equipment (the
+//                 rest). Devices are never things: registerDevice.
 //   equipment  -- registerEquipment, called by Inventory and by the apps that model equipment (Irrigation,
 //                 Manufacturing, Test benches, the registry API). The database gives every equipment its Inventory
 //                 item (trigger inventory.zc8_equipment_item) and starts its placement history (asset_placements).
@@ -12,6 +16,7 @@ import { checkLimit } from "../billing/limits";
 import { db } from "../db/client";
 import { assets, MAPPED_PLACE_KINDS, PLACE_KINDS, type GeoPolygon, type PlaceKind } from "../db/schema";
 import { slugify } from "../lib/slug";
+import { categoryOfType, measureOfType, utilityOfEquipmentType } from "@zc8/types";
 
 type Tx = Pick<typeof db, "select" | "insert" | "update" | "execute">;
 
@@ -115,24 +120,45 @@ export async function registerPlace(tx: Tx, i: PlaceInput) {
   return row!;
 }
 
-// A measurement point: in a place or in equipment (a panel's circuit), never at the top.
-export type PointInput = { orgId: string; name: string; parentId: string; teamId?: string | null; coords?: unknown; type?: string | null; measure?: "consumption" | "condition" | null };
+// D129: a supply point -- a spot of a supply network in a place (a panel, a tank, a water entrance), or inside another
+// supply point (a circuit in a panel). Not property: no Inventory item. Its utility comes from its type (a suggestion)
+// or is set later; devices installed at it and meters standing at it make it measured.
+export type SupplyPointInput = {
+  orgId: string;
+  name: string;
+  parentId: string;
+  teamId?: string | null;
+  type?: string | null;
+  code?: string | null;
+  utility?: "energy" | "water" | "gas" | null;
+  measure?: "consumption" | "condition" | null;
+  coords?: unknown;
+  createdBy?: string | null;
+  note?: string | null;
+};
 
-export async function registerPoint(tx: Tx, i: PointInput) {
+export async function registerSupplyPoint(tx: Tx, i: SupplyPointInput) {
   const name = i.name.trim();
-  if (!name) throw new PlaceError("a measurement point needs a name");
+  if (!name) throw new PlaceError("a supply point needs a name");
+  const type = i.type?.trim().toLowerCase().replace(/\s+/g, "_") || null;
+  if (type && categoryOfType(type) !== "supply") throw new PlaceError(`${type} is not a supply point type (a panel, a circuit, a tank, a water entrance...)`);
   const parent = await parentOf(tx, i.orgId, i.parentId);
-  if (!parent || (parent.category !== "place" && parent.category !== "equipment")) throw new PlaceError("a measurement point must be in a place or in equipment");
+  if (!parent || (parent.category !== "place" && parent.category !== "supply")) throw new PlaceError("a supply point is in a place (or in another supply point: a circuit in a panel)");
+  if (i.createdBy) await tx.execute(sqlSet("zc8.place_by", i.createdBy));
+  await tx.execute(sqlSet("zc8.place_note", i.note ?? "supply point created"));
   const [row] = await tx
     .insert(assets)
     .values({
       organization_id: i.orgId,
       team_id: i.teamId ?? null,
       asset_name: name,
+      code: normalizePlaceCode(i.code),
       asset_slug: await uniqueSlug(tx, i.orgId, name),
-      asset_type: i.type?.trim().toLowerCase().replace(/\s+/g, "_") || null, // what is measured: water, energy, gas...
-      category: "point",
-      measure: i.measure ?? null, // D127: consumption (null) or condition
+      asset_type: type,
+      category: "supply",
+      utility: i.utility ?? utilityOfEquipmentType(type),
+      // D127/D133: consumption (null) or condition -- from the type when it has one, never chosen against it
+      measure: (measureOfType(i.type) ?? i.measure) === "condition" ? "condition" : null,
       parent_asset_id: parent.id,
       asset_coords: (i.coords as never) ?? null,
     })
@@ -147,7 +173,7 @@ export type EquipmentInput = {
   orgId: string;
   name: string;
   type?: string | null; // free text: hydrometer, water_tank, pump, vehicle, sprinkler, engine...
-  parentId?: string | null; // where it stands: a place, a measurement point, or equipment it sits in
+  parentId?: string | null; // where it stands: a place, a supply point (a meter), or equipment it sits in
   teamId?: string | null;
   mobile?: boolean;
   coords?: unknown;
@@ -155,6 +181,7 @@ export type EquipmentInput = {
   via: EquipmentVia;
   createdBy?: string | null;
   note?: string | null;
+  code?: string | null; // D129: a supply point's code ("QGBT-A"), formatted like a place's
 };
 
 export async function registerEquipment(tx: Tx, i: EquipmentInput) {
@@ -163,8 +190,16 @@ export async function registerEquipment(tx: Tx, i: EquipmentInput) {
   const type = i.type?.trim().toLowerCase().replace(/\s+/g, "_") || null;
   if (type && (PLACE_KINDS as readonly string[]).includes(type)) throw new PlaceError(`"${type}" is a place: places are created in Places`);
   const parent = await parentOf(tx, i.orgId, i.parentId);
-  if (parent && parent.category === null) throw new PlaceError("where it stands isn't classified yet (place, point or equipment)");
-  const over = await checkLimit(i.orgId, "items", tx as never); // D124: every equipment gets an inventory item
+  if (parent && parent.category === null) throw new PlaceError("where it stands isn't classified yet (place, supply point or equipment)");
+  const category = categoryOfType(type); // D128
+  // D129: a supply type makes a supply point (in a place or another supply point)
+  if (category === "supply") {
+    if (!parent) throw new PlaceError("a supply point is in a place: pick where it is");
+    return registerSupplyPoint(tx, { orgId: i.orgId, name, parentId: parent.id, teamId: i.teamId, type, code: i.code, coords: i.coords, createdBy: i.createdBy, note: i.note ?? `registered via ${i.via}` });
+  }
+  if (category === "vehicle" && parent && parent.category !== "place") throw new PlaceError("a vehicle's home is a place");
+  if (category === "meter" && parent && !["supply", "place"].includes(parent.category ?? "")) throw new PlaceError("a meter stands at a supply point (or is kept in a place)");
+  const over = await checkLimit(i.orgId, "items", tx as never); // D124: equipment, meters and vehicles get an inventory item
   if (over) throw new PlaceError(over);
   // who and why for the item and the placement history (triggers read them for this transaction)
   if (i.createdBy) await tx.execute(sqlSet("zc8.place_by", i.createdBy));
@@ -175,10 +210,11 @@ export async function registerEquipment(tx: Tx, i: EquipmentInput) {
       organization_id: i.orgId,
       team_id: i.teamId ?? null,
       asset_name: name,
+      code: normalizePlaceCode(i.code),
       asset_slug: i.slug ?? (await uniqueSlug(tx, i.orgId, name)),
       asset_type: type,
-      category: "equipment",
-      mobile: i.mobile ?? false,
+      category,
+      mobile: category === "vehicle" || (category === "equipment" && (i.mobile ?? false)),
       parent_asset_id: parent?.id ?? null,
       asset_coords: (i.coords as never) ?? null,
     })

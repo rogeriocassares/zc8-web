@@ -3,10 +3,11 @@ import { EQUIPMENT_TYPES, isKnownEquipmentType } from "@zc8/types";
 import { t } from "@/i18n";
 
 // D126: what a box is, from the shared list (grouped by role, D127); "Other" keeps a type outside it as typed.
-export function TypeSelect({ value, onChange, className, id }: { value: string; onChange: (v: string) => void; className?: string; id?: string }) {
+type Role = "supply" | "meter" | "transmitter" | "vehicle" | "other";
+export function TypeSelect({ value, onChange, className, id, roles }: { value: string; onChange: (v: string) => void; className?: string; id?: string; roles?: Role[] }) {
   const [custom, setCustom] = useState(!!value && !isKnownEquipmentType(value));
-  // D127: by role -- what holds points, what measures, the rest
-  const groups = (["structure", "instrument", "other"] as const).map((role) => ({ key: role, list: EQUIPMENT_TYPES.filter((x) => x.role === role) }));
+  // D128/D129: by role -- supply points, meters, transmitters (device models only), vehicles, the rest
+  const groups = (roles ?? (["supply", "meter", "transmitter", "vehicle", "other"] as const)).map((role) => ({ key: role, list: EQUIPMENT_TYPES.filter((x) => x.role === role) }));
   return (
     <div className="grid gap-1.5">
       <select

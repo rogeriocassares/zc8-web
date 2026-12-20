@@ -20,8 +20,8 @@ export function GlassPanel({
         "transition-all duration-500 ease-out starting:opacity-0",
         "lg:max-h-full lg:self-start",
         side === "left"
-          ? "lg:w-[380px] xl:w-[440px] 2xl:w-[540px] starting:-translate-x-8"
-          : "lg:w-[340px] xl:w-[380px] 2xl:w-[460px] starting:translate-x-8"
+          ? "lg:w-[300px] xl:w-[340px] 2xl:w-[400px] starting:-translate-x-8" // D138: narrow -- the map comes first
+          : "lg:w-[280px] xl:w-[310px] 2xl:w-[360px] starting:translate-x-8"
       )}
     >
       <div className="pointer-events-none sticky top-0 z-10 h-px bg-gradient-to-r from-transparent via-sky-100/40 to-transparent" />

@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/button";
 import { registryFetch } from "./api";
 import { Link } from "@tanstack/react-router";
 import { useNow } from "@/features/can2/use-now";
-import { activityQuery, deviceSeen } from "./activity";
+import { activityQuery, deviceSeen, deviceValues } from "./activity";
 import { useSort } from "./use-sort";
-import { SeenCell, SortTh } from "./table-parts";
+import { LastValuesCell, SeenCell, SortTh } from "./table-parts";
 import { builtInSensorsFor } from "./builtInSensors";
+import { hasModbus } from "@zc8/types";
 import { useBulkSelection, bulkDelete } from "./useBulkSelection";
 import type { Asset, Device, ModbusChannel, Sensor } from "./types";
 import { ModbusMeters } from "./ModbusMeters";
+import { ReaderInstalledAt } from "./ReaderInstalledAt";
 import type { Status } from "./RegistryPage";
 import { t } from "@/i18n";
 import { CredentialControls, ProvisioningBanner, ProvisioningCells, ProvisioningHeaders } from "@/features/admin/DevicesAdmin";
@@ -21,6 +23,8 @@ import { NewDevice, type CatalogModel } from "@/features/devices/NewDevice";
 import { DeviceCommandsSection } from "@/features/devices/DeviceCommands";
 import { useProvisioning } from "@/features/admin/use-provisioning";
 import { DeviceInstallation } from "./Installations";
+import { DeviceMeasures } from "./DeviceMeasures";
+import { DeviceNetworkServer } from "@/features/devices/DeviceNetworkServer";
 import { SensorsTab } from "./SensorsTab";
 import { ChannelsTab } from "./ChannelsTab";
 import { DeviceGroups, ManageGroupsButton } from "@/features/devices/DeviceGroups";
@@ -81,6 +85,8 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
   const isEditing = Boolean(form.id);
   const builtIns = !isEditing ? builtInSensorsFor(form.model) : null;
   const editingDevice = isEditing ? devices.find((d) => d.id === form.id) : undefined;
+  // D141: a device that only reads meters (a UC100 on RS-485, a pulse counter) -- installed with its meters, its form is them
+  const editingReader = !!editingDevice && (editingDevice.device_model === "uc100" || editingDevice.equipment_type === "modbus_gateway" || editingDevice.equipment_type === "pulse_counter");
 
   const activity = useQuery(activityQuery).data;
   const now = useNow(30_000);
@@ -183,8 +189,10 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
   async function handleDelete(d: Device) {
     if (!confirm(t("registry.confirmDeleteDevice", { name: d.device_model, id: d.dev_eui ?? d.mac_address ?? d.id }))) return;
     try {
-      await registryFetch(`/devices/${d.id}`, { method: "DELETE" });
-      setStatus({ message: t("registry.deleted"), kind: "ok" });
+      // D143: the network server's notes (ThingPark: delete it there too) follow the confirmation
+      const r = await registryFetch<{ removed?: { note?: string }[] }>(`/devices/${d.id}`, { method: "DELETE" });
+      const notes = (r?.removed ?? []).map((x) => x.note).filter(Boolean);
+      setStatus({ message: [t("registry.deleted"), ...notes].join(" · "), kind: notes.length ? "error" : "ok" });
       await reload();
     } catch (err) {
       setStatus({ message: String((err as Error).message ?? err), kind: "error" });
@@ -350,7 +358,10 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
         </div>
       </form>
       </section>
-      {canAdmin && prov.byId.has(editingDevice.id) && (
+      {/* D141: one simple form. Every device: Identity (above) and, on LoRaWAN, its network server. A device that only reads
+          meters (a UC100, a pulse counter) is installed with its meters -- its form is the meters it reads; sensors and
+          channels come from them. NATS credentials only for devices that talk to NATS themselves (not LoRaWAN, D111). */}
+      {canAdmin && editingDevice.device_type !== "lorawan" && prov.byId.has(editingDevice.id) && (
         <section>
           <h3 className="mb-1 text-sm font-semibold">{t("prov.credential")}</h3>
           <p className="mb-2 text-xs text-muted-foreground">{t("prov.credentialHelp")}</p>
@@ -360,19 +371,33 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
           </div>
         </section>
       )}
-      <DeviceInstallation deviceId={editingDevice.id} assets={assets} canEdit onChanged={reload} />
-      <OpenTasks org={org} links={[{ kind: "device", id: editingDevice.id }, ...(editingDevice.inventory_item_id ? [{ kind: "item" as const, id: editingDevice.inventory_item_id }] : [])]} />
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">{t("registry.sensorsOf", { n: sensors.filter((x) => x.device_id === editingDevice.id).length })}</h3>
-        <SensorsTab deviceId={editingDevice.id} sensors={sensors} devices={devices} assets={assets} reload={reload} setStatus={setStatus} />
-      </section>
-      {editingDevice.device_model === "uc100" && <ModbusMeters org={org} deviceId={editingDevice.id} assets={assets} homeId={editingDevice.asset_id ?? null} />}
-      <details className="rounded-lg border p-3" open={channels.some((c) => c.device_id === editingDevice.id)}>
-        <summary className="cursor-pointer text-sm font-semibold">{t("registry.channelsOf", { n: channels.filter((c) => c.device_id === editingDevice.id).length })}</summary>
-        <p className="mt-1 mb-3 text-xs text-muted-foreground">{t("registry.channelsHelp")}</p>
-        <ChannelsTab deviceId={editingDevice.id} channels={channels} devices={devices} sensors={sensors} reload={reload} setStatus={setStatus} />
-      </details>
-      <DeviceGroups org={org} deviceId={editingDevice.id} />
+      {canAdmin && editingDevice.device_type === "lorawan" && editingDevice.dev_eui && <DeviceNetworkServer org={org} deviceId={editingDevice.id} />}
+      {editingReader ? (
+        <>
+          <ReaderInstalledAt deviceId={editingDevice.id} />
+          {editingDevice.device_model === "uc100" ? <ModbusMeters org={org} deviceId={editingDevice.id} assets={assets} homeId={editingDevice.asset_id ?? null} /> : <DeviceMeasures deviceId={editingDevice.id} canEdit />}
+        </>
+      ) : (
+        <>
+          <DeviceInstallation deviceId={editingDevice.id} assets={assets} canEdit onChanged={reload} />
+          <DeviceMeasures deviceId={editingDevice.id} canEdit />
+          <OpenTasks org={org} links={[{ kind: "device", id: editingDevice.id }, ...(editingDevice.inventory_item_id ? [{ kind: "item" as const, id: editingDevice.inventory_item_id }] : [])]} />
+          <details className="rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-semibold">{t("registry.sensorsOf", { n: sensors.filter((x) => x.device_id === editingDevice.id).length })}</summary>
+            <div className="mt-2">
+              <SensorsTab deviceId={editingDevice.id} sensors={sensors} devices={devices} assets={assets} reload={reload} setStatus={setStatus} canAdd={!builtInSensorsFor(editingDevice.device_model)} />
+            </div>
+          </details>
+          {(hasModbus(editingDevice.device_model) || channels.some((c) => c.device_id === editingDevice.id)) && (
+            <details className="rounded-lg border p-3">
+              <summary className="cursor-pointer text-sm font-semibold">{t("registry.channelsOf", { n: channels.filter((c) => c.device_id === editingDevice.id).length })}</summary>
+              <p className="mt-1 mb-3 text-xs text-muted-foreground">{t("registry.channelsHelp")}</p>
+              <ChannelsTab deviceId={editingDevice.id} channels={channels} devices={devices} sensors={sensors} reload={reload} setStatus={setStatus} />
+            </details>
+          )}
+          <DeviceGroups org={org} deviceId={editingDevice.id} />
+        </>
+      )}
       </div>
       </SheetContent>
       </Sheet>
@@ -416,6 +441,7 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
               <SortTh k="identity" sort={sort} onSort={toggle}>{t("registry.identity")}</SortTh>
               <SortTh k="asset" sort={sort} onSort={toggle}>{t("registry.asset")}</SortTh>
               <SortTh k="seen" sort={sort} onSort={toggle}>{t("registry.lastActivity")}</SortTh>
+              <th className="p-2">{t("registry.lastValues")}</th>
               {canAdmin && <ProvisioningHeaders />}
               <th className="p-2" />
             </tr>
@@ -438,6 +464,7 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
                   </td>
                   <td className="p-2">{asset ? asset.asset_name : <span className="text-muted-foreground">{t("registry.noneLower")}</span>}</td>
                   <SeenCell seen={deviceSeen(activity, d.id)} now={now} />
+                  <LastValuesCell values={deviceValues(activity, d.id)} />
                   {canAdmin && <ProvisioningCells p={prov} id={d.id} />}
                   <td className="p-2">
                     <div className="flex gap-1">

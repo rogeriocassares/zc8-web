@@ -35,3 +35,8 @@ export const AIRCRAFT_NAMES: Record<(typeof AIRCRAFT_MODELS)[number], string> = 
 // login), whose readings arrive as OCPP MeterValues.
 export const CHARGER_MODELS = ["terra_ac_w22", "evlunic_pro_m", "evlunic_pro_s"] as const;
 export const isChargerModel = (code: string) => (CHARGER_MODELS as readonly string[]).includes(code);
+
+// Models with a Modbus (RS-485) port whose decoder reads Modbus channels (packages/go-parse/devices/milesight uc100.go,
+// uc300.go, uc501.go): only these take Modbus channels. UC511 is a valve controller -- no Modbus.
+export const MODBUS_MODELS = ["uc100", "uc300", "uc501"] as const;
+export const hasModbus = (code: string | null | undefined) => (MODBUS_MODELS as readonly string[]).includes((code ?? "").toLowerCase());

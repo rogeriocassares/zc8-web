@@ -102,6 +102,14 @@ var channelTypeOverride = map[[2]byte]int{
 	{0x84, 0x88}: 9, // location (geofence/alarm report): lat(4B)+lon(4B)+status(1B)
 	{0x06, 0xD9}: 9, // wifi scan result: group(1B)+mac(6B)+rssi(1B)+motion(1B) — skipped
 
+	// EM320-TH (v3 firmware, Milesight em320-th-v3-decoder.js)
+	{0x04, 0x9A}: 2, // humidity: uint16 LE ÷10
+	{0x93, 0x67}: 5, // temperature mutation alarm: temp(2B)+change(2B)+alarm(1B)
+	{0x84, 0x9A}: 3, // humidity threshold alarm: rh(2B)+alarm_type(1B)
+	{0x94, 0x9A}: 5, // humidity mutation alarm: rh(2B)+change(2B)+alarm(1B)
+	{0x84, 0x68}: 2, // humidity threshold alarm (1-byte rh): rh(1B)+alarm_type(1B)
+	{0x94, 0x68}: 3, // humidity mutation alarm (1-byte rh): rh(1B)+change(1B)+alarm(1B)
+
 	// UC511/UC512 (irrigation valve + pressure controller)
 	{0x09, 0x7B}: 2, // pressure: uint16 LE
 	{0xB9, 0x7B}: 1, // pressure_sensor_status: uint8
@@ -128,6 +136,7 @@ var modelDecoders = map[string]modelDecoder{
 	"UC511":       decodeUC511,
 	"VS370":       decodeVS370,
 	"AM103":       decodeAM103,
+	"EM320_TH":    decodeEM320TH,
 	"AM308":       decodeAM308,
 	"VS121":       decodeVS121,
 	"VS135":       decodeVS135,

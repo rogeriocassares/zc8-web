@@ -206,5 +206,14 @@ describe("command engine", () => {
     expect((await queued()).status).toBe("queued");
     await cancelJob(orgId, j.id);
     expect((await queued()).status).toBe("cancelled");
+
+    // the relay: one MQTT message on the same topic, queued for after the meter's next message (never sent here)
+    const r = await sendCommand({ device: device!, userId: null, source: "manual", name: "relay", params: { state: 0 } });
+    expect(r.kind).toBe("job");
+    c = await queued();
+    expect(c).toMatchObject({ topic: "ks-01/0000123/reply", status: "queued" });
+    expect(JSON.parse(c.payload)["999-999"].sd1).toBe("0");
+    await cancelJob(orgId, (r as { job: { id: string } }).job.id);
+    expect((await queued()).status).toBe("cancelled");
   });
 });

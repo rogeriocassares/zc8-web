@@ -2,7 +2,7 @@
 // (github.com/Milesight-IoT/SensorDecoders uc-series/uc100/uc100-encoder.js and
 // uc300/uc300-encoder.js). Milesight devices take downlinks on fPort 85 and accept several commands
 // concatenated in one frame. test/codecs.test.ts pins every frame to the reference output.
-import { type Codec, type Param, type SettingsCodec, CodecError, i16le, num, u16le, u32le } from "./types";
+import { type Action, type Codec, type Param, type SettingsCodec, CodecError, i16le, num, u16le, u32le } from "./types";
 
 const yes = (code: number) => () => [0xff, code, 0xff];
 const reboot = { name: "reboot", label: "Reboot", params: [], encode: yes(0x10) };
@@ -189,3 +189,140 @@ export const uc300: Codec = {
 };
 
 export { CodecError };
+
+// ---- Every other Milesight model zc8 decodes (D133) ----
+// Ported from each model's reference encoder in github.com/Milesight-IoT/SensorDecoders (<series>/<model>/<model>-encoder.js):
+// the same command bytes and ranges; where the encoders differ between models (the sync-time byte, clear-history byte,
+// a report interval in seconds (ff 03) or in minutes (ff 8e)), each model takes its own. test/codecs.test.ts pins them.
+const ms = {
+  reboot,
+  reportStatus: (last = 0xff): Action => ({ name: "report_status", label: "Report status now", params: [], encode: () => [0xff, 0x28, last] }),
+  syncTime: (last = 0x00): Action => ({ name: "sync_time", label: "Sync time", params: [], encode: () => [0xff, 0x4a, last] }),
+  reportSeconds: (min: number, max: number, def = 600): Action => ({
+    name: "report_interval",
+    label: "Set report interval",
+    params: [{ name: "seconds", label: "Interval", type: "number", min, max, unit: "s", default: def }],
+    encode: (p) => reportInterval(num(p, "seconds", min, max)),
+  }),
+  // ff 8e <sub> <minutes u16 LE> (AT101, VS370, VS373)
+  reportMinutes: (sub: number, def = 20): Action => ({
+    name: "report_interval",
+    label: "Set report interval",
+    params: [{ name: "minutes", label: "Interval", type: "number", min: 1, max: 1440, unit: "min", default: def }],
+    encode: (p) => [0xff, 0x8e, sub, ...u16le(num(p, "minutes", 1, 1440))],
+  }),
+  collection: (min: number, max: number, def = 300): Action => ({
+    name: "collection_interval",
+    label: "Set collection interval",
+    params: [{ name: "seconds", label: "Interval", type: "number", min, max, unit: "s", default: def }],
+    encode: (p) => collectionInterval(num(p, "seconds", min, max)),
+  }),
+  clearHistory: (last = 0x01): Action => ({ name: "clear_history", label: "Clear stored history", params: [], encode: () => [0xff, 0x27, last] }),
+  stopTransmit: { name: "stop_transmit", label: "Stop sending stored history", params: [], encode: () => [0xfd, 0x6d, 0xff] } as Action,
+  fixed: (name: string, label: string, bytes: number[]): Action => ({ name, label, params: [], encode: () => [...bytes] }),
+};
+const milesight = (model: string, actions: Action[]): Codec => ({ model, fPort: 85, actions });
+
+export const am103 = milesight("am103", [ms.reboot, ms.reportSeconds(60, 64800), ms.clearHistory(), ms.stopTransmit]);
+export const am308 = milesight("am308", [ms.reboot, ms.fixed("query_status", "Report status now", [0xff, 0x2c, 0x00]), ms.reportSeconds(60, 64800), ms.fixed("stop_buzzer", "Stop the buzzer", [0xff, 0x3d, 0x00]), ms.clearHistory(), ms.stopTransmit]);
+export const at101 = milesight("at101", [ms.reboot, ms.reportStatus(), ms.syncTime(), ms.reportMinutes(0x00)]);
+export const em300Di = milesight("em300_di", [
+  ms.reboot,
+  ms.reportStatus(),
+  ms.syncTime(),
+  ms.reportSeconds(60, 64800),
+  ms.collection(60, 64800),
+  ms.fixed("clear_counter", "Clear the pulse counter", [0xff, 0x4e, 0x01, 0x00]),
+  ms.fixed("stop_counter", "Stop the pulse counter", [0xff, 0x4e, 0x01, 0x01]),
+  ms.fixed("start_counter", "Start the pulse counter", [0xff, 0x4e, 0x01, 0x02]),
+  {
+    name: "set_counter",
+    label: "Set the pulse counter",
+    params: [{ name: "value", label: "Pulses", type: "number", min: 0, max: 4294967295 }],
+    encode: (p) => [0xff, 0x92, 0x01, ...u32le(num(p, "value", 0, 4294967295))],
+  },
+  ms.clearHistory(),
+  ms.stopTransmit,
+]);
+export const em320Th = milesight("em320_th", [ms.reboot, ms.reportStatus(), ms.reportSeconds(60, 64800), ms.collection(60, 64800), ms.clearHistory(), ms.stopTransmit]);
+const em500 = (model: string) => milesight(model, [ms.reboot, ms.reportStatus(), ms.syncTime(), ms.reportSeconds(60, 64800), ms.collection(60, 64800), ms.clearHistory(), ms.stopTransmit]);
+export const em500Smtc = em500("em500_smtc");
+export const em500Swl = em500("em500_swl");
+
+// UC501: GPIO outputs are <channel 03|04> <0 off|1 on> ff ff (controlOutputStatus).
+export const uc501 = milesight("uc501", [
+  ms.reboot,
+  ms.reportStatus(),
+  ms.syncTime(),
+  ms.reportSeconds(1, 64800),
+  ms.collection(1, 64800),
+  ...[1, 2].map((g) => ({
+    name: `gpio_output_${g}`,
+    label: `Output ${g}`,
+    params: [{ name: "status", label: "State", type: "enum" as const, options: onOff }],
+    encode: (p: Record<string, unknown>) => [g === 1 ? 0x03 : 0x04, num(p, "status", 0, 1), 0xff, 0xff],
+  })),
+  ms.clearHistory(),
+  ms.stopTransmit,
+]);
+
+// UC511 valve task (setValveTask, normal mode): ff 1d <ctrl> <sequence> <duration u24 LE> <pulses u32 LE>;
+// ctrl = valve index (0 valve 1, 1 valve 2: the decoder reads (ctrl & 7) + 1) | open << 5 | time rule << 7.
+// Sequence 0 = force execute. A duration > 0 turns the time rule on (close after it); 0 = stay in that state.
+export function uc511Valve(valve: number, open: number, seconds: number): number[] {
+  if (valve !== 1 && valve !== 2) throw new CodecError("valve must be 1 or 2");
+  if (open !== 0 && open !== 1) throw new CodecError("state must be 0 (close) or 1 (open)");
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 0xffffff) throw new CodecError("duration must be an integer in [0, 16777215]");
+  const ctrl = (valve - 1) | (open << 5) | ((seconds > 0 ? 1 : 0) << 7);
+  return [0xff, 0x1d, ctrl, 0x00, seconds & 0xff, (seconds >> 8) & 0xff, (seconds >> 16) & 0xff, ...u32le(0)];
+}
+export const uc511 = milesight("uc511", [
+  ms.reboot,
+  ms.reportStatus(),
+  ms.syncTime(),
+  ms.reportSeconds(10, 64800),
+  ms.collection(10, 64800),
+  ...[1, 2].map((v) => ({
+    name: `valve_${v}`,
+    label: `Valve ${v}`,
+    params: [
+      { name: "status", label: "State", type: "enum" as const, options: [{ value: 0, label: "close" }, { value: 1, label: "open" }] },
+      { name: "duration", label: "For (0 = until changed)", type: "number" as const, min: 0, max: 0xffffff, unit: "s", default: 0 },
+    ],
+    encode: (p: Record<string, unknown>) => uc511Valve(v, num(p, "status", 0, 1), num(p, "duration", 0, 0xffffff)),
+  })),
+  ...[1, 2].map((v) => ms.fixed(`clear_valve_${v}_pulse`, `Clear valve ${v} pulse count`, [0xff, 0x4e, v, 0x00])),
+  ms.clearHistory(0xff),
+  ms.stopTransmit,
+]);
+
+// VS121: report interval "from now on" = ff 03 <seconds u24 LE>, 5-86400 (setFromNowOnReportInterval).
+export const vs121 = milesight("vs121", [
+  ms.reboot,
+  {
+    name: "report_interval",
+    label: "Set report interval",
+    params: [{ name: "seconds", label: "Interval", type: "number", min: 5, max: 86400, unit: "s", default: 600 }],
+    encode: (p) => {
+      const s = num(p, "seconds", 5, 86400);
+      return [0xff, 0x03, s & 0xff, (s >> 8) & 0xff, (s >> 16) & 0xff];
+    },
+  },
+  ms.fixed("clear_cumulative_count", "Clear the cumulative count", [0xff, 0x51, 0xff]),
+  ms.fixed("clear_all_cumulative_count", "Clear every cumulative count", [0xf9, 0xd8, 0x01]),
+]);
+export const vs135 = milesight("vs135", [ms.reboot, ms.reportSeconds(1, 64800), ms.fixed("clear_total_count", "Clear the total count", [0xff, 0x51, 0xff]), ms.clearHistory(), ms.stopTransmit]);
+// VS370: report_status takes the report type (0 plan, 1 periodic); sync time ends ff.
+export const vs370 = milesight("vs370", [ms.reboot, ms.reportStatus(0x01), ms.syncTime(0xff), ms.reportMinutes(0x01)]);
+export const vs373 = milesight("vs373", [
+  ms.reboot,
+  ms.reportStatus(),
+  ms.reportMinutes(0x00),
+  { name: "digital_output", label: "Digital output", params: [{ name: "status", label: "Level", type: "enum", options: [{ value: 0, label: "low" }, { value: 1, label: "high" }] }], encode: (p) => [0xf9, 0x4e, num(p, "status", 0, 1)] },
+  ms.fixed("release_alarm", "Release the alarm", [0xff, 0x64, 0xff]),
+  ms.stopTransmit,
+]);
+const ws101Actions = [ms.reboot, ms.reportStatus(), ms.reportSeconds(60, 64800, 1080)];
+export const ws101 = milesight("ws101", ws101Actions);
+export const ws101Scene = milesight("ws101_scene", ws101Actions);
+export const ws101Sos = milesight("ws101_sos", ws101Actions);

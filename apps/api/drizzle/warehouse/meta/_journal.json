@@ -71,6 +71,13 @@
       "when": 1796500000110,
       "tag": "0009_item_costs_installations",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796500000250,
+      "tag": "0010_supply_point_items",
+      "breakpoints": true
     }
   ]
 }

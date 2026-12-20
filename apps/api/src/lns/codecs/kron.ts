@@ -12,6 +12,9 @@ export const KS3000_ADDRESSES: Record<string, number> = {
   current_i_avg: 16, current_i1: 20, current_i2: 22, current_i3: 24, frequency: 26,
   power_p_total: 34, power_p1: 36, power_p2: 38, power_p3: 40, power_q_total: 42, power_q1: 44, power_q2: 46, power_q3: 48,
   power_s_total: 50, power_s1: 52, power_s2: 54, power_s3: 56, power_factor: 58, power_factor1: 60, power_factor2: 62, power_factor3: 64,
+  // pulse inputs 1-2 (EDP-n counter, EDPnS state) and output 1's state (OUT1S, the relay): §6, rev 1.6; EDP-3 / OUT2S are
+  // the Konect's only (MQTT manual §4)
+  c1_count: 94, c2_count: 96, c1_state: 110, c2_state: 111, digital_output: 113,
   horimetre: 160, energy_a_plus: 200, energy_q_plus: 202, energy_a_minus: 204, energy_q_minus: 206, energy_s_total: 224, error_code: 3900,
 };
 export const KS3000_MAX_QUANTITIES = 10;
@@ -59,6 +62,7 @@ export const ks3000MqttTopic = (serial: string) => {
   return `ks-01/${serial}/reply`;
 };
 const MQTT_ID = "999-999"; // "Command ID, deve ter sempre este valor"
+const messageId = () => String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
 export function ks3000MqttSelect(sensorTypes: string[], messageId: string): Record<string, Record<string, string>> {
   if (sensorTypes.length < 1 || sensorTypes.length > KS3000_MAX_QUANTITIES) throw new CodecError(`select 1-${KS3000_MAX_QUANTITIES} quantities`);
   if (!/^\d{6}$/.test(messageId)) throw new CodecError("message id: 6 digits");
@@ -67,12 +71,26 @@ export function ks3000MqttSelect(sensorTypes: string[], messageId: string): Reco
   if (sensorTypes.length < KS3000_MAX_QUANTITIES) body[`G${sensorTypes.length + 1}`] = "65535";
   return { [MQTT_ID]: body };
 }
+// The relay (digital output 1). LoRa (manual §7): "COIL:031ON" / "COIL:031OFF", answered "COMM":OK. MQTT (§7.2):
+// {"999-999": {"id": "123456", "sd1": "1"}}, "0" = off. The meter acts only when the relay is enabled in its
+// calibration register ("Os Relés só serão ligados/desligados se estiverem habilitados no registro de calibração").
+// Output 2 (COIL:032 / sd2) is the Konect's: the KS-3000 has one output.
+const onOff = (p: Record<string, unknown>) => {
+  if (p.state !== 1 && p.state !== 0) throw new CodecError("state must be on (1) or off (0)");
+  return p.state === 1;
+};
+export const ks3000LoraRelay = (p: Record<string, unknown>) => ascii(`COIL:031${onOff(p) ? "ON" : "OFF"}`);
+export const ks3000MqttRelay = (p: Record<string, unknown>, serial: string) => ({
+  topic: ks3000MqttTopic(serial),
+  payload: JSON.stringify({ [MQTT_ID]: { id: messageId(), sd1: onOff(p) ? "1" : "0" } }),
+});
+export const KS3000_RELAY_PARAMS = [{ name: "state", label: "Relay 1", type: "enum" as const, options: [{ value: 1, label: "On" }, { value: 0, label: "Off" }], default: 1 }];
+
 export const ks3000MqttCoil = (coil: "006" | "040" | "062" | "080", messageId: string) => ({ [MQTT_ID]: { id: messageId, COIL: coil } });
 
 // One rotation page over MQTT (§7.3-7.4): the selection (the meter reboots; verified when its next readings carry the
 // page), then Coil 080 -- "sempre que alguma grandeza for configurada, deve ser enviado o Coil 80" (resets the MQTT
 // buffer and its error code; KS-3000 firmware 2.0+). Message ids: any 6 digits.
-const messageId = () => String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
 export function ks3000MqttPage(page: string[], serial: string) {
   const topic = ks3000MqttTopic(serial);
   return [

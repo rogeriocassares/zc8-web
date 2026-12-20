@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Home } from "lucide-react";
@@ -46,8 +47,18 @@ function MapsPage() {
   const provisional = assets.filter((a) => a.provisional).length;
   const sensorCount = assets.reduce((sum, a) => sum + a.sensors.length, 0);
 
+  // D138: exactly the window's height below the app header -- the map's corner controls never need a scroll
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<string>("100dvh");
+  useLayoutEffect(() => {
+    const fit = () => rootRef.current && setHeight(`calc(100dvh - ${Math.max(0, Math.round(rootRef.current.getBoundingClientRect().top + window.scrollY))}px)`);
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+
   return (
-    <div className="flex flex-col h-screen">
+    <div ref={rootRef} className="flex flex-col overflow-hidden" style={{ height }}>
       <header className="relative z-20 flex shrink-0  items-center justify-between gap-3 border-b border-sky-100/20 bg-[#0B2036]/95 px-4 py-3 text-white shadow-[0_8px_28px_rgba(2,12,27,0.22)] backdrop-blur-lg">
         <div className="flex items-center gap-3">
           <Link to="/$org" params={{ org }} aria-label={t("nav.home")} title={t("nav.home")} className="text-sky-100/80 transition hover:text-white">

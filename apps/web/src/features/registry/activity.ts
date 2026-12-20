@@ -21,6 +21,8 @@ const key = (id: string) => id.toLowerCase();
 
 export const deviceSeen = (a: Activity | undefined, deviceId: string) => a?.devices[key(deviceId)] ?? a?.devices[deviceId];
 
+export const deviceValues = (a: Activity | undefined, deviceId: string) => a?.values[key(deviceId)] ?? a?.values[deviceId];
+
 export const sensorLast = (a: Activity | undefined, s: Pick<Sensor, "device_id" | "sensor_type">) => (a?.values[key(s.device_id)] ?? a?.values[s.device_id])?.[s.sensor_type];
 
 // An asset was last active when any of its devices was (or any sensor moved onto it read last).

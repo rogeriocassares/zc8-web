@@ -27,7 +27,7 @@ ingest frame (provider + payload) -> services/parser
 packages/go-parse/devices/
   khomp/   khomp.go  dtl200.go  nit21li_emw104.go
   kron/    kron.go   ks3000_lora.go  ks3000_wifi.go
-  milesight/  milesight.go  em300_di.go  em500_swl.go  ws101.go
+  milesight/  milesight.go  em300_di.go  em320_th.go  em500_swl.go  ws101.go
   imt/     imt.go (the tag parser, exported as imt.Parse)  lnv3_sm3dl.go  lnv3_svc.go
   aspect/  aspect.go  node_am19.go   (Aspect Midia: IMT's frames, its own field meanings; DHT11 0/0 = no answer, skipped)
   registry/   registry.go
@@ -46,6 +46,7 @@ packages/go-parse/devices/
 | `ws101.go`          | `"WS101"`          | `"WS101"`          | `deviceModel=WS101`                          |
 | `am103.go`          | `"AM103"`          | `"AM103"`          | `deviceModel=AM103`                          |
 | `am308.go`          | `"AM308"`          | `"AM308"`          | `deviceModel=AM308`                          |
+| `em320_th.go`       | `"EM320_TH"`       | `"EM320_TH"`       | `deviceModel=EM320, deviceSubmodel=TH`       |
 | `vs121.go`          | `"VS121"`          | `"VS121"`          | `deviceModel=VS121`                          |
 | `vs135.go`          | `"VS135"`          | `"VS135"`          | `deviceModel=VS135`                          |
 | `aspect/node_am19.go` | `"NODE_AM19"`    | `"NODE_AM19"`      | `deviceModel=NODE_AM19` (IMT's wire format via `imt.Parse`) |
@@ -260,9 +261,9 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   `personal` flag (units.go) decides the 1-year retention class. The parser resolves Modbus channels from the registry.
 - D93/D94: one tree of where things are. In code, an *asset* (`public.assets`, `asset_id`) is ANY node of it; the UI never
   says "asset". `category` = `place` (Places only: `registerPlace`; a *space* = a place people use: room, zone,
-  area -- use/capacity/booking; sites, buildings, areas may have `boundary`, a GeoJSON outline), `point` (a measurement
-  point: what is measured and where, in a place or equipment; `registerPoint`; meters are installed at points so history
-  survives swaps; no item) or `equipment` (a thing you own that doesn't send data: `registerEquipment` -- Inventory,
+  area -- use/capacity/booking; sites, buildings, areas may have `boundary`, a GeoJSON outline), `supply` (D129: a supply
+  point -- panel, circuit, tank, water entrance -- in a place or another supply point; `registerSupplyPoint`; devices are
+  installed at it so history survives swaps; no item), `meter` / `vehicle` (D128) or `equipment` (a thing you own that doesn't send data: `registerEquipment` -- Inventory,
   Irrigation, Manufacturing, Test benches, registry API; never `insert(assets)` in a route); null = to classify. One box =
   one item: a box that sends data is a device (a LoRaWAN hydrometer, a KS3000: kind from `device_models.equipment_type`),
   never also equipment. Every equipment gets an Inventory item (trigger); `asset_placements` is its history (trigger on
@@ -293,6 +294,8 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   KS-3000 Wi-Fi = its own MQTT client on NATS (token `zm1_`, role `meter`, stream KRON -> services/input/lns `KronBridge`; commands
   queued in `lns.meter_commands`, sent after its next message). Per-sensor rollups `rollups.sensor_days` (`queryBuckets({ bySensor })`);
   LAST keeps sensor-attributed records per sensor (`{type}@{sensor id}`).
+  KS-3000 pulse inputs EDP-1/2 = `c1_count`/`c2_count` (+ `c1_state`/`c2_state`), relay = `digital_output` index 1 (LoRa ids 0x24/0x25/0x27/0x28/0x2A,
+  MQTT `EDPn`/`EDPnS`/`OUT1S`); inputs `edp1`/`edp2` (D128); codec action `relay` = `COIL:031ON|OFF` (LoRa) / `sd1` (MQTT, `Action.mqtt`).
 - D110: the OpenProject mirror's screens are Inventory's (`?tab=tasks`, `features/inventory/Tasks.tsx`; `OpenTasks` in the item sheet
   and the device view); the device view also issues/rotates/revokes the device credential (`CredentialControls`). `?device=` opens a device.
 - D111: no device credential for LoRaWAN devices/gateways (`viaNetworkServer`, `src/devices/credentials.ts`): they send through their network server.
@@ -305,9 +308,21 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
 - D123: sign-up by plan -- `user.signup_plan` (email field / Google `additionalData`, validated in `user.create.before`); personal workspace only for Free; checkout plans name their org on /start, request plans file `org_requests.plan`; Google `disableImplicitSignUp` (only /signup creates). `src/login/onboarding.ts`.
 - D124: Free/Pro = "workspace", Education/Enterprise = "organization"; plan limits for everything that grows (`checkLimit(org, kind)` at every create: places, items, dashboards, alertRules, streams + the old ones) -- a new creatable thing gets a limit; plan editor /admin › Plans. Org email domains (`src/login/email-domains.ts`): one org per domain, its addresses create nothing, verified -> join at sign-in. Every new way into an org checks `isBlocked`/`mayAutoJoin` (`src/login/org-access.ts`); role `customer` = Enterprise only, CUSTOMER_APPS, no NATS.
 - D125: place codes are formatted, not typed -- a floor's level, a room's `place_details.number`, the building's (or site's) `place_details.numbering` {floor: hundreds|level|none, room: door|floorUnit|none}; one formatter (`@zc8/types` `formatPlaceCode` / `formattedCode`); `src/places/numbering.ts` `followCodes` moves the codes below that followed the old format (typed ones stay).
-- D126: what a box is = `@zc8/types` `EQUIPMENT_TYPES` (one list for device models' `equipment_type` and equipment's `asset_type`; the utility comes from the type, a pulse counter takes its point's); Inventory's Items list carries kind/type/utility and equipment's points + meters; no separate Equipment tab (`?tab=equipment` = the list on Equipment, grouped by place).
-- D127: the supply tree connects measurement points (equipment holds them, devices measure them); `assets.measure` = consumption (null: fed by / serves / balance) or condition (a level, a pressure: never fed, feeding, serving or summed -- `src/routes/supply.ts`); the utility is the point's, an `EQUIPMENT_TYPES` entry only `suggests` one (roles structure / instrument / other).
-- D116: LoRaWAN downlink port = the device's own (`lns.devices.downlink_f_port`, Commands panel) else the model's; D117: the sensor map's loader watch + 10 s watchdog (3D → 2D, 2D → retry).
+- D126: what a box is = `@zc8/types` `EQUIPMENT_TYPES` (one list for device models' `equipment_type` and equipment's `asset_type`; the utility comes from the type, a pulse counter takes its supply point's); Inventory's Items list carries kind/type/utility and what each measures; no separate Equipment tab (`?tab=equipment` = the list on Equipment, grouped by place).
+- D127 (points -> supply points since D129): the supply tree connects supply points; `assets.measure` = consumption (null: fed by / serves / balance) or condition (a level, a pressure: never feeding, serving or summed; D135: may be fed -- a reservoir hangs on the chain -- `src/routes/supply.ts`); the utility is the supply point's, an `EQUIPMENT_TYPES` entry only `suggests` one (roles supply / meter / transmitter / vehicle / other).
+- D128: the measurement model (`apps/docs/.../engineering/measurement.md`) -- tree categories `meter` (measures, sends nothing; an item; stands at a supply point) and `vehicle` (carries devices; home = a place; map position = its devices' GPS); `registerEquipment` picks the category from the type (`@zc8/types` `categoryOfType`). Supply comes from the SENSOR TYPE (`sensor_types.supply_utility` / `supply_role`, set in `units.go` `supplyTypes`), never the model; the SENSOR is attributed (`sensors.asset_id`, history `sensor_attributions` by trigger): built-in -> where the device is, through an input (`device_model_inputs`, from decoders only) -> the wired meter's supply point (`sensors.meter_id`). One function decides: `src/measure/attribute.ts` `attributeDevice` (called by the installation route, input wiring `PUT .../devices/:id/inputs/:input`, Add meter, a meter's move). CAN signals (`can_signals`, from a DBC) not built yet. Option B: supply only at supply points -- a device with built-in energy/water/gas sensors is refused in a place (409 `needs_supply_point`, `builtInUtilities`); the installation route's `supply {name,type,code}` makes one there.
+- D129: supply points -- the installation point and the measurement point are ONE node, `assets.category = supply` (a panel, a circuit inside it, a tank, a water entrance; type, name, code; no item). A *measurement point* is not a record: it is a supply point (or a place) that something measures. Renamed everywhere (migration `0034_supply_points`): `supply_links` / `supply_serves` (were point_supply / point_serves), `sensor_attributions.supply_id`, `registerSupplyPoint`, `POST /api/registry/v0.1/supply-points`, `PUT .../supply-points/:id/supply`, responses `supplyPoints` / `supplyPoint`; web `features/registry/SupplyPoints.tsx` (Places › What's here cards). Never reintroduce `point` / `installation` categories or child measurement-point nodes. Functions in the `inventory` schema change in `drizzle/warehouse` migrations (registry ones run first on a fresh install).
+- D130: meters -- `meter_models` (platform catalog: vendor from `device_vendors`, model, equipment_type, utility, interface rs485/pulse/analog/mbus, default `serial`, `modbus_profile` = a `src/modbus/profiles.json` code) and `meter_configs` (per meter asset: model, serial number, slave id, serial override, ratings; RLS; a pulse model fixes `meter_models.liters_per_pulse`). `src/routes/meters.ts` (`GET /meter-models`, `GET /meters`, `PUT /meters/:id/config`); UC100 Add meter takes `meterId` (its settings checked against the bus, its slave id remembered); web `features/inventory/MeterSettings.tsx`, `features/registry/meters-api.ts`. Sensor type `water_volume` = a meter's own m³ totalizer (`water_flow` stays the EM300-DI's). Never type register maps or pulse constants. Profiles may scale by the meter's own `ratings` (`ProfileRegister.rating`, `meter_configs.ratings`: ABB ETE-30); `planMeter(..., ratings)` refuses without them. Catalog editor: /admin › Catalog (`/api/platform/meter-models`, `features/admin/MeterCatalogAdmin.tsx`).
+- D131: a LoRaWAN device moves between network servers via `POST /api/orgs/:org/lns/registry-devices/:id/move` (created on the target with the AppKey given then, or found there; the link `lns.devices.registry_device_id` moves); `copyOnly` = a standby copy there, link unchanged; never delete it on the old network server. `lnsLink` prefers the linked mirror row (one DevEUI can be on several servers). Web `features/devices/DeviceNetworkServer.tsx`. ThingPark defaults per connection (`tp_default_profile_*` / `tp_default_connection_*`, `features/admin/ThingParkDefaults.tsx`) fill New device / Move.
+- D132: zc8 keeps a LoRaWAN device's keys (`lns.device_keys`, `src/lns/keys.ts`: OTAA or ABP, encrypted, write-only -- never return a key); a move uses them. Default device profiles per `"1.0.3|1.0.4:otaa|abp"` (`lns.servers.default_profiles`); ChirpStack standard profiles / profile edit from zc8; ThingPark's MQTT connection created by zc8 (IoT Flow `POST /iot-flow/v1/connections`). ThingPark ABP is refused until its API fields are verified -- never guess them.
+- D143: one delete -- `removeDevice` (`src/devices/remove.ts`) for Devices, the admin console and a device's Inventory item: network-server copies (ChirpStack delete; ThingPark = a note), mirror rows, item and device together, nothing in zc8 if a server fails; never `delete(devices)` in a route. ChirpStack devices get their JoinEUI.
+- D141: a meter reader (UC100, pulse counter) is installed with its meters: its device form is only Identity, network server and its meters (`ReaderInstalledAt`); NATS credentials only for non-LoRaWAN devices; `GET /supply/readings?ids=` = every supply reading per supply point (map building panel); 3D flights keep the camera center's absolute altitude.
+- D140: a UC100 is attached FROM the meter (`POST /api/orgs/:org/meters/:id/reader`, `meterReaderRoutes`): the meter's model/slave id/serial decide, its sensor types are registered (or the slave's channels adopted), the settings downlink goes out at once (`applySettings`); web `features/registry/MeterReaders.tsx`.
+- D137: supply points are measured by METERS (Inventory meters or meter devices, `features/registry/SupplyMeters.tsx`), never by their readers; a meter's reader (UC100 Add meter `presetMeter`, pulse input wiring) is set from the supply editor; the editor has no utility / fed-by / serves fields (fed by = drag and drop).
+- D136: the sensor map groups devices into their building's pin (map assets carry `placeId`/`buildingId`), the left panel is `features/maps/PlaceNav.tsx` (place tree; a pick flies the camera, `place-focus.ts`), the right `BuildingDevices.tsx`; layers are top chips (`LayerChips` in `LayerPanel.tsx`).
+- D135: the flow map's supply nodes stand on the sensor map's positions (on the measuring device's marker, else `placePositions` in `src/maps/registry-assets.ts`); raw `db.execute` returns uuid[] as text -- read `assets.ancestors` through `uuidList`; Energy flow options = `/flows/values?metric=power|vi` (kW, or "A @ V", D139).
+- D134: the supply tree moves by drag and drop like the place tree (one helper, `apps/web/src/components/tree-drag.tsx`): onto a point = `fedBy`, above/below = sibling order `assets.supply_sort` via `PUT /api/registry/v0.1/supply/order`.
+- D116/D133: LoRaWAN downlink port = the device's own (`lns.devices.downlink_f_port`, Commands panel) else the model's, else the last uplink's fPort, else the codec's; every decoded Milesight model has commands (`src/lns/codecs/milesight.ts`, bytes from its official encoder); D117: the sensor map's loader watch + 10 s watchdog (3D → 2D, 2D → retry).
 - D118-D121 (accounts, links, deployments, NATS between platforms): plans `sso`/`max_per_owner`, Education plan; enterprise accounts
   (`src/routes/enterprise.ts`, owner-only `access.enterprise_*`); Entra group mapping (`src/login/groups.ts`, every SSO login); domain claim
   (`src/login/claim.ts`, Better Auth `session.create.before`). Built: organization links within one install (`src/links/links.ts`, `src/routes/links.ts`; routes without `:org` read header `X-Zc8-Org`),
@@ -317,11 +332,11 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   refuses everyone else); the site config carries issuer, client id and the org's people (same ids) -> `src/sites/central-login.ts` at the site
   (generic OAuth as social provider `zc8-central`, sign-up off; local sign-ins = break-glass, reported by zc-agent `breakglass.go`).
 - D107/D108: lab PCs = Inventory equipment type `computer` (trigger keeps `buildings.computers` in step; software/token: room managers or
-  equipment editors). Supply tree: `assets.utility`, `point_supply` (fed_by, dated), `point_serves`; `src/routes/supply.ts` (tree, balance,
+  equipment editors). Supply tree: `assets.utility`, `supply_links` (fed_by, dated), `supply_serves`; `src/routes/supply.ts` (tree, balance,
   live); Energy/Water › Supply; the map's flow lines are generated from it (`flows.ts` `supplyDesign`).
 - D105/D106: app id `industry` (was production); touch devices start the map in 2D, no 3D pulse remounts; the tree orders by
-  `place_details.sort` (floors drag too). An electrical panel = equipment in the building, points in the panel, a KS3000 device AT the point
-  or a UC100 device ON the panel with RS485 meters as equipment and its sensors attributed to points (`test/electrical-panel.test.ts`).
+  `place_details.sort` (floors drag too). An electrical panel = a supply point in the building, circuits = supply points in it, a KS3000
+  device AT a supply point or a UC100 device at the panel with RS485 meters and its sensors attributed to supply points (`test/electrical-panel.test.ts`).
 - D104: places reorder by drag and drop (`PUT /api/orgs/:org/places/order`); place CRUD is `/api/orgs/:org/places[/:id]`; codes show as a tag
   (`PlaceName`), never an empty one.
 - D103: app id `places` (was `buildings`, "Smart Buildings"): the place tree is sites, buildings, floors, rooms and outdoor areas; schema `buildings.*`
@@ -331,8 +346,8 @@ stub issuer `https://app.zc8.test` until that's config-driven — see CHANGES.md
   through POST must pass `readOnly: true` (else it refetches forever). Places' tree (All sites) moves places by drag and drop.
 - D101: app ids `industry` (was manufacturing; `production` until D105), `kiosks` (was kiosk), `agro` (was irrigation; Irrigation is its first module, API paths
   `/api/orgs/:org/irrigation` keep the module name); schemas keep their names. Devices = one table + a device view (sensors, Modbus
-  channels, installation, groups); places/equipment and their measurement points are seen in Places / Inventory.
-- D100: one owner per domain -- devices: Devices; places: Places; equipment: Inventory; points: Devices; item number/cost/documents:
+  channels, installation, groups); places and supply points are seen in Places, meters/vehicles/equipment in Inventory.
+- D100: one owner per domain -- devices: Devices; places and supply points: Places; meters, vehicles, equipment: Inventory; item number/cost/documents:
   Inventory; exploring data: Data analysis (Builder + SQL). A device's location changes ONLY via `PUT .../devices/:id/installation`
   (web: `features/registry/install.ts` + `DeviceInstallation`); never add another path that writes `devices.asset_id`.
 - D99: trusted browser origins = `public.url` + `public.aliases` + verified domains; an install on a private address also trusts any
@@ -390,7 +405,7 @@ zc8.example.com/{org}/{team}              PUBLIC    team's white-labeled home (t
   ├─ /{org}/maps                      PRIVATE   org-scoped app  ─┐
   ├─ /{org}/reports                   PRIVATE   org-scoped app   │  requireSession in each
   ├─ /{org}/safety                    PRIVATE   org-scoped app   │  route's own beforeLoad --
-  ├─ /{org}/devices                   PRIVATE   Devices app      │  see apps/web/src/lib/
+  ├─ /{org}/inventory?tab=devices     PRIVATE   Devices (D133)   │  see apps/web/src/lib/
   ├─ /{org}/alerts                    PRIVATE   org-scoped app   │  (D21; reports are D22)
   ├─ /{org}/energy                    PRIVATE   org-scoped app   │  (Energy Center, D23)
   ├─ /{org}/water                     PRIVATE   org-scoped app   │  (Water Center D24; flows live in /maps, D28;
@@ -405,7 +420,7 @@ zc8.example.com/{org}/{team}              PUBLIC    team's white-labeled home (t
   │                                                                │   a team's view is ?team=)
   ├─ /{org}/apps                      PRIVATE   app launcher     │  (the whole catalog: open ones first, closed ones with why)
   ├─ /{org}/teams                     PUBLIC    team list        │
-  ├─ /{org}/devices (New device)      PRIVATE   catalog-driven   │  (vendor -> model decides connectivity/kind; LoRaWAN: pick
+  ├─ Inventory › Devices (New device) PRIVATE   catalog-driven   │  (vendor -> model decides connectivity/kind; LoRaWAN: pick
   │                                                                │   ChirpStack/ThingPark to provision on; aircraft -> Drones, D55;
   │                                                                │   each network server's mirror: Administration > Integrations)
   │                                                       ─┘  require-session.ts
@@ -459,7 +474,7 @@ gate itself by inheriting a guard that doesn't exist at its parent.
 **UI language:** every user-visible string goes through `apps/web/src/i18n` (`t("key")`): English
 (`en.ts`) is the source and default, `pt-BR.ts` is typed against it so a missing key fails `tsc`.
 Never hardcode UI text or `toLocaleString("pt-BR")` -- use `t` and the `fmt*` helpers there.
-The Devices app (`/{org}/devices`) is the `devices` entitlement; the `query` entitlement is Data analysis' Builder mode (D100);
+The Devices app is Inventory's Devices tab (`/{org}/inventory?tab=devices`, D133; `/{org}/devices` only forwards there, keeping `?device=`), the `devices` entitlement (an org without `inventory` opens only that tab); Live data is only in the Live app; the `query` entitlement is Data analysis' Builder mode (D100);
 owners/admins get provisioning columns on its Devices table and a Groups tab; the platform console
 only holds the device *model* catalog. Alerts (`/{org}/alerts`, D21) and Reports (`/{org}/reports`,
 D22) run background work through `apps/api/src/jobs/leader.ts` (one replica, advisory lock); new

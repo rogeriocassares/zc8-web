@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Monitor, MoveRight, Plus, Truck, Wrench, Gauge } from "lucide-react";
+import { Monitor, MoveRight, Plus, Truck, Wrench } from "lucide-react";
 import { ComputerSheet } from "@/features/places/Software";
 import { computersQuery } from "@/lib/places";
 import { Button } from "@/components/ui/button";
@@ -9,12 +9,9 @@ import { registryFetch } from "@/features/registry/api";
 import { whCall, type Overview, type PlaceNode } from "@/lib/inventory";
 import { fmtDateTime, t } from "@/i18n";
 import { input } from "./ItemForm";
-import { PointsIn } from "@/features/registry/Points";
-import { EquipmentSupply } from "./EquipmentSupply";
 import { TypeSelect } from "./TypeSelect";
 import { typeLabel } from "./type-label";
-import { emptySupply, proposedPoints, saveEquipmentSupply, utilityOfType, type SupplyDraft } from "./equipment-supply";
-import { roleOfEquipmentType } from "@zc8/types";
+import { meterModelsQuery } from "@/features/registry/meters-api";
 
 // D93/D94: equipment -- a hydrometer, a tank, a pump, a vehicle: a thing you own that doesn't send data itself. Created
 // here (registerEquipment; the database gives each its inventory item and placement history); it stands in a place
@@ -27,14 +24,13 @@ function whereOptions(ov: Overview, except?: string) {
   const byId = new Map(all.map((p) => [p.id, p]));
   return all
     .filter((p) => p.id !== except && !p.ancestors.includes(except ?? "-"))
-    .map((p) => ({ id: p.id, label: `${p.code ? `${p.code} · ` : ""}${[...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › ")}`, equipment: p.category === "equipment" }))
+    .map((p) => ({ id: p.id, category: p.category, label: `${p.code ? `${p.code} · ` : ""}${[...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › ")}`, equipment: p.category === "equipment" }))
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 }
 
 export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
   const [adding, setAdding] = useState(false);
   const [moving, setMoving] = useState<PlaceNode | null>(null);
-  const [pointsOf, setPointsOf] = useState<PlaceNode | null>(null); // D108: its measurement points and their supply
   const [msg, setMsg] = useState<string | null>(null);
   const canAdd = ov.orgAdmin || ov.editTeams.length > 0;
   // D107: a lab PC is equipment of type "computer"; its PC details (software, agent) open from here too
@@ -72,12 +68,9 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
                   <Monitor className="size-3.5" /> {t("inventory.equipment.computer")}
                 </Button>
               )}
-              <Button size="xs" variant="outline" onClick={() => setPointsOf(a)}>
-                <Gauge className="size-3.5" /> {t("points.title")}
-              </Button>
               {canAdd && (
                 <Button size="xs" variant="outline" onClick={() => setMoving(a)}>
-                  <MoveRight className="size-3.5" /> {t("inventory.equipment.move")}
+                  <MoveRight className="size-3.5" /> {t(`inventory.where.${a.category === "meter" ? "placeMeter" : a.category === "vehicle" ? "home" : "move"}`)}
                 </Button>
               )}
             </li>
@@ -86,66 +79,42 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
       )}
       {adding && <NewEquipment org={org} ov={ov} onClose={() => setAdding(false)} onDone={(m) => (setAdding(false), setMsg(m))} />}
       {pc && <ComputerSheet org={org} roomName={pc.spaceId ? (labels.get(pc.spaceId) ?? null) : null} id={pc.id} others={[]} onClose={() => setPcOf(null)} />}
-      {pointsOf && (
-        <Sheet open onOpenChange={(o) => !o && setPointsOf(null)}>
-          <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-            <SheetHeader>
-              <SheetTitle>{pointsOf.name}</SheetTitle>
-              <SheetDescription>{t("points.sheetHelp")}</SheetDescription>
-            </SheetHeader>
-            <div className="px-4 pb-6">
-              <PointsIn parentId={pointsOf.id} canEdit={canAdd} />
-            </div>
-          </SheetContent>
-        </Sheet>
-      )}
       {moving && <MoveEquipment org={org} ov={ov} equipment={moving} onClose={() => setMoving(null)} onDone={(m) => (setMoving(null), setMsg(m))} />}
     </section>
   );
 }
 
-// D126: one equipment's actions where it is listed (Inventory's Items list): its measurement points (and their supply),
-// moving it, and a lab PC's details.
+// D128: a thing's place in the tree, in its item sheet -- where it stands and ONE action named for what it does: a meter is
+// installed at an installation point (where it measures), a vehicle has a home place, other equipment moves.
 export function EquipmentActions({ org, ov, equipmentId, onDone }: { org: string; ov: Overview; equipmentId: string; onDone: (msg: string) => void }) {
   const [moving, setMoving] = useState(false);
-  const [points, setPoints] = useState(false);
   const [pcOpen, setPcOpen] = useState(false);
   const a = ov.equipment.find((x) => x.id === equipmentId);
   const canAdd = ov.orgAdmin || ov.editTeams.length > 0;
   const pcs = useQuery({ ...computersQuery(org), enabled: a?.kind === "computer" });
   const pc = pcs.data?.find((c) => c.assetId === equipmentId);
   if (!a) return null;
+  const labels = new Map(whereOptions(ov).map((o) => [o.id, o.label]));
+  const verb = a.category === "meter" ? "placeMeter" : a.category === "vehicle" ? "home" : "move";
   return (
-    <span className="inline-flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
-      {pc && (
-        <Button size="xs" variant="outline" onClick={() => setPcOpen(true)}>
-          <Monitor className="size-3.5" /> {t("inventory.equipment.computer")}
-        </Button>
-      )}
-      <Button size="xs" variant="outline" onClick={() => setPoints(true)}>
-        <Gauge className="size-3.5" /> {t("points.title")}
-      </Button>
-      {canAdd && (
-        <Button size="xs" variant="outline" onClick={() => setMoving(true)}>
-          <MoveRight className="size-3.5" /> {t("inventory.equipment.move")}
-        </Button>
-      )}
+    <section className="grid gap-1.5 rounded-lg border p-3 text-sm">
+      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t(`inventory.where.${verb}Title`)}</h3>
+      <p>{a.parentId ? labels.get(a.parentId) : <span className="text-amber-700 dark:text-amber-300">{t(`inventory.where.${verb}None`)}</span>}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {canAdd && (
+          <Button size="sm" variant="outline" onClick={() => setMoving(true)}>
+            <MoveRight className="size-3.5" /> {t(`inventory.where.${verb}`)}
+          </Button>
+        )}
+        {pc && (
+          <Button size="sm" variant="outline" onClick={() => setPcOpen(true)}>
+            <Monitor className="size-3.5" /> {t("inventory.equipment.computer")}
+          </Button>
+        )}
+      </div>
       {pc && pcOpen && <ComputerSheet org={org} roomName={null} id={pc.id} others={[]} onClose={() => setPcOpen(false)} />}
-      {points && (
-        <Sheet open onOpenChange={(o) => !o && setPoints(false)}>
-          <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-            <SheetHeader>
-              <SheetTitle>{a.name}</SheetTitle>
-              <SheetDescription>{t("points.sheetHelp")}</SheetDescription>
-            </SheetHeader>
-            <div className="px-4 pb-6">
-              <PointsIn parentId={a.id} canEdit={canAdd} />
-            </div>
-          </SheetContent>
-        </Sheet>
-      )}
       {moving && <MoveEquipment org={org} ov={ov} equipment={a} onClose={() => setMoving(false)} onDone={(m) => (setMoving(false), onDone(m))} />}
-    </span>
+    </section>
   );
 }
 
@@ -155,18 +124,21 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
   const [f, setF] = useState({ name: "", type: "", parentId: "", mobile: false, teamId: ov.slice ?? (ov.orgAdmin ? "" : (teams[0]?.id ?? "")), serialNumber: "", manufacturer: "", model: "", code: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // D108: part of a supply -- its point, what feeds it, its meter; the utility follows the type until chosen by hand
-  const [supply, setSupply] = useState<SupplyDraft>(emptySupply);
-  const [utilityPicked, setUtilityPicked] = useState(false);
-  const [pointsEdited, setPointsEdited] = useState(false);
-  // D127: until edited, the points follow the type (a structure's usual points) and the name; the supply follows the type
-  const supplyDraft: SupplyDraft = {
-    ...supply,
-    utility: utilityPicked ? supply.utility : utilityOfType(f.type),
-    points: pointsEdited ? supply.points : roleOfEquipmentType(f.type) === "structure" ? proposedPoints(f.type, f.name) : [],
-  };
   const where = whereOptions(ov);
   const set = (k: keyof typeof f, v: string | boolean) => setF({ ...f, [k]: v });
+  // D133: a meter from the catalog -- utility, then vendor, then model (fills type, manufacturer and model; its settings
+  // follow the model, MeterSettings)
+  const catalog = useQuery(meterModelsQuery).data ?? [];
+  const [mUtil, setMUtil] = useState<"" | "energy" | "water" | "gas">("");
+  const [mVendor, setMVendor] = useState("");
+  const [mCode, setMCode] = useState("");
+  const vendors = [...new Map(catalog.filter((m) => m.utility === mUtil).map((m) => [m.vendorCode, m.vendor])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const models = catalog.filter((m) => m.utility === mUtil && m.vendorCode === mVendor).sort((a, b) => a.model.localeCompare(b.model));
+  const pickModel = (code: string) => {
+    setMCode(code);
+    const m = catalog.find((x) => x.code === code);
+    if (m) setF({ ...f, type: m.equipmentType, manufacturer: m.vendor, model: m.model });
+  };
   async function save() {
     setBusy(true);
     setError(null);
@@ -182,11 +154,19 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
         model: f.model || null,
         code: f.code || null,
       });
-      const supplyError = await saveEquipmentSupply(supplyDraft, { id: made.equipment.id, name: made.equipment.asset_name }, f.parentId || null);
+      let warn: string | null = null;
+      if (mCode) {
+        try {
+          await registryFetch(`/meters/${made.equipment.id}/config`, { method: "PUT", body: JSON.stringify({ model: mCode, serialNumber: f.serialNumber || null }) });
+        } catch (e) {
+          warn = t("inventory.meterPick.configFailed", { error: (e as Error).message });
+        }
+      }
+
       await qc.invalidateQueries({ queryKey: ["inventory", org] });
       await qc.invalidateQueries({ queryKey: ["registry"] });
       // the equipment exists either way: close (saving again would add it twice) and say what didn't go through
-      onDone(supplyError ?? t("inventory.equipment.created"));
+      onDone(warn ?? t("inventory.equipment.created"));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -213,10 +193,41 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
             void save();
           }}
         >
+          <fieldset className="grid gap-2 rounded-lg border p-3">
+            <legend className="px-1 text-xs font-medium">{t("inventory.meterPick.title")}</legend>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <select className={input} aria-label={t("inventory.meterPick.utility")} value={mUtil} onChange={(e) => (setMUtil(e.target.value as typeof mUtil), setMVendor(""), setMCode(""))}>
+                <option value="">{t("inventory.meterPick.utility")}</option>
+                {(["energy", "water", "gas"] as const).map((u) => (
+                  <option key={u} value={u}>
+                    {t(`inventory.utility.${u}`)}
+                  </option>
+                ))}
+              </select>
+              <select className={input} aria-label={t("inventory.meterPick.vendor")} value={mVendor} disabled={!mUtil} onChange={(e) => (setMVendor(e.target.value), setMCode(""))}>
+                <option value="">{t("inventory.meterPick.vendor")}</option>
+                {vendors.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <select className={input} aria-label={t("inventory.meterPick.model")} value={mCode} disabled={!mVendor} onChange={(e) => pickModel(e.target.value)}>
+                <option value="">{t("inventory.meterPick.model")}</option>
+                {models.map((m) => (
+                  <option key={m.code} value={m.code}>
+                    {m.model}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="text-xs text-muted-foreground">{mUtil && !vendors.length ? t("inventory.meterPick.none") : t("inventory.meterPick.help")}</span>
+          </fieldset>
           {field("name", t("inventory.equipment.name"), { required: true, maxLength: 120, autoFocus: true })}
           <label className="grid gap-1 text-sm">
             <span className="text-xs text-muted-foreground">{t("inventory.equipment.type")}</span>
-            <TypeSelect className={input} value={f.type} onChange={(v) => set("type", v)} />
+            {/* D129: supply points are made in Places › What's here; transmitters are devices (Devices) */}
+            <TypeSelect className={input} value={f.type} onChange={(v) => set("type", v)} roles={["meter", "vehicle", "other"]} />
           </label>
           <label className="grid gap-1 text-sm">
             <span className="text-xs text-muted-foreground">{t("inventory.equipment.where")}</span>
@@ -251,15 +262,6 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
             {field("model", t("inventory.f.model"), { maxLength: 120 })}
             {field("serialNumber", t("inventory.f.serial"), { maxLength: 120 })}
           </div>
-          <EquipmentSupply
-            value={supplyDraft}
-            onChange={(v, edited) => {
-              if (edited.utility) setUtilityPicked(true);
-              if (edited.points) setPointsEdited(true);
-              setSupply(v);
-            }}
-            parentId={f.parentId || null}
-          />
           {ov.settings.numbering === "external" && field("code", t("inventory.f.code"), { required: true, maxLength: 60 })}
           {error && <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">{error}</p>}
           <div className="flex justify-end gap-2">
@@ -284,13 +286,15 @@ function MoveEquipment({ org, ov, equipment, onClose, onDone }: { org: string; o
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const history = useQuery({ queryKey: ["equipment-placements", equipment.id], queryFn: () => registryFetch<Placement[]>(`/assets/${equipment.id}/placements`) });
-  const where = whereOptions(ov, equipment.id);
+  // a meter goes to a supply point; a vehicle's home is a place; other equipment to a place or into equipment
+  const where = whereOptions(ov, equipment.id).filter((o) => (equipment.category === "meter" ? o.category === "supply" : equipment.category === "vehicle" ? o.category === "place" : true));
+  const verb = equipment.category === "meter" ? "placeMeter" : equipment.category === "vehicle" ? "home" : "move";
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
         <SheetHeader>
           <SheetTitle>
-            {t("inventory.equipment.move")} · {equipment.name}
+            {t(`inventory.where.${verb}`)} · {equipment.name}
           </SheetTitle>
         </SheetHeader>
         <form
@@ -319,7 +323,7 @@ function MoveEquipment({ org, ov, equipment, onClose, onDone }: { org: string; o
           <input className={input} maxLength={500} placeholder={t("install.note")} value={note} onChange={(e) => setNote(e.target.value)} />
           {error && <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">{error}</p>}
           <div className="flex justify-end">
-            <Button type="submit">{t("inventory.equipment.move")}</Button>
+            <Button type="submit">{t(`inventory.where.${verb}`)}</Button>
           </div>
         </form>
         <div className="px-4 pt-4 pb-6">

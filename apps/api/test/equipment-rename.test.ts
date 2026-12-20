@@ -16,7 +16,7 @@ describe.skipIf(!url)("renaming equipment from its item", () => {
       const { registerPlace, registerEquipment } = await import("../src/places/register");
       const site = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "site", name: "Campus" } as never))) as { id: string };
       const other = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "building", name: "Block N", parentId: site.id } as never))) as { id: string };
-      const eq = (await ownerDb.transaction((tx) => registerEquipment(tx as never, { orgId: org, name: "Restaurante - Bloco N", type: "electrical_panel", parentId: site.id, via: "inventory" } as never))) as { id: string };
+      const eq = (await ownerDb.transaction((tx) => registerEquipment(tx as never, { orgId: org, name: "Restaurante - Bloco N", type: "valve", parentId: site.id, via: "inventory" } as never))) as { id: string };
       const [item] = await pg`select id from inventory.items where equipment_id = ${eq.id}`;
       const inv = await import("../src/routes/inventory");
       mock.module("../src/routes/inventory", () => ({ ...inv, access: async () => ({ orgId: org, orgSlug: slug, userId: owner, rights: { orgAdmin: true, member: new Set(), lead: new Set() }, slice: null }) }));

@@ -3,14 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, Printer, ScanLine, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ITEM_STATUSES, itemsQuery, locationPath, lookup, overviewQuery, type Item, type ItemFilter } from "@/lib/inventory";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ITEM_KINDS, ITEM_STATUSES, itemsQuery, locationPath, lookup, overviewQuery, type Item, type ItemFilter, type ItemKind } from "@/lib/inventory";
 import { fmtDate, fmtMoney, t } from "@/i18n";
 import { CostsTab } from "./Costs";
 import { DocumentsTab } from "./Documents";
 import { ItemForm, input } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
 import { ReceiveDevice } from "./ReceiveDevice";
-import { EquipmentActions, EquipmentTab, NewEquipment } from "./Equipment";
+import { EquipmentTab, NewEquipment } from "./Equipment";
 import { typeLabel } from "./type-label";
 import { EQUIPMENT_TYPES } from "@zc8/types";
 import { TasksTab } from "./Tasks";
@@ -19,8 +20,10 @@ import { Locations, Settings } from "./Locations";
 import { Scanner } from "./Scanner";
 import { StatusBadge } from "./StatusBadge";
 import { STATUS_TONE, cameraScanSupported } from "./ui";
+import { meContextQuery } from "@/lib/me-context";
+import { RegistryPage } from "@/features/registry/RegistryPage";
 
-export type InventoryTab = "items" | "equipment" | "locations" | "costs" | "documents" | "tasks" | "settings";
+export type InventoryTab = "items" | "devices" | "equipment" | "locations" | "costs" | "documents" | "tasks" | "settings";
 
 // D126: one Items list -- devices, equipment and other things -- with Kind / Type / Supply filters; equipment rows show
 // their measurement points and what measures them, and their actions (points, move). ?tab=equipment opens it on
@@ -28,14 +31,62 @@ export type InventoryTab = "items" | "equipment" | "locations" | "costs" | "docu
 // Inventory (DECISIONS.md D39, renamed D81): items with search/scan, status filters, item detail with actions and
 // history, labels, storage, costs and documents (D98), the org's OpenProject tasks (D63, moved here by D110) and the
 // org's numbering.
-export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string; orgName: string; team?: string; tab: InventoryTab; itemId?: string }) {
+type Props = { org: string; orgName: string; team?: string; tab: InventoryTab; itemId?: string };
+
+// D133: the Devices app is Inventory's Devices tab (its own entitlement, `devices`): an org with Devices but not
+// Inventory sees only that tab. Live data is the Live app's.
+export function InventoryApp(props: Props) {
+  const { data: me } = useQuery(meContextQuery);
+  const myOrg = me?.orgs.find((o) => o.slug === props.org);
+  if (!me) return <main className="p-6 text-sm text-muted-foreground">{t("inventory.loading")}</main>;
+  const hasInventory = !!myOrg?.apps.includes("inventory");
+  const hasDevices = !!myOrg?.apps.includes("devices");
+  const canAdmin = me.user.platformRole === "admin" || myOrg?.role === "owner" || myOrg?.role === "admin";
+  const tab: InventoryTab = !hasInventory ? "devices" : props.tab === "devices" && !hasDevices ? "items" : props.tab;
+  if (tab !== "devices") return <InventoryMain {...props} tab={tab} hasDevices={hasDevices} />;
+  return (
+    <main className="mx-auto flex w-full max-w-7xl flex-col gap-4 p-4 md:p-6">
+      <header className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-bold tracking-tight">{hasInventory ? t("apps.inventory") : t("apps.devices")}</h1>
+          <p className="text-sm text-muted-foreground">{t("devices.help.devices")}</p>
+        </div>
+        {hasInventory && <InventoryNav org={props.org} tab="devices" tabs={inventoryTabs(true, canAdmin)} />}
+      </header>
+      <RegistryPage org={props.org} canAdmin={canAdmin} />
+    </main>
+  );
+}
+
+const inventoryTabs = (devices: boolean, admin: boolean): InventoryTab[] => ["items", ...(devices ? (["devices"] as const) : []), "locations", "costs", "documents", "tasks", ...(admin ? (["settings"] as const) : [])];
+
+function InventoryNav({ org, tab, tabs }: { org: string; tab: InventoryTab; tabs: InventoryTab[] }) {
+  const navigate = useNavigate();
+  return (
+    <nav className="flex flex-wrap rounded-lg border bg-card p-0.5 text-sm" aria-label={t("apps.inventory")}>
+      {tabs.map((k) => (
+        <button
+          key={k}
+          type="button"
+          aria-current={tab === k || (k === "items" && tab === "equipment") ? "page" : undefined}
+          onClick={() => void navigate({ to: "/$org/inventory", params: { org }, search: (s: Record<string, unknown>) => ({ ...s, tab: k === "items" ? undefined : k, item: undefined, device: undefined }) as never })}
+          className="rounded-md px-3 py-1.5 font-medium text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+        >
+          {t(`inventory.tabs.${k}`)}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & { hasDevices: boolean }) {
   const navigate = useNavigate();
   const ov = useQuery(overviewQuery(org, team));
   const [q, setQ] = useState("");
   const [applied, setApplied] = useState("");
   const [status, setStatus] = useState<string>("");
   const [teamFilter, setTeamFilter] = useState("");
-  const [kind, setKind] = useState<"" | "device" | "equipment" | "other">(tab === "equipment" ? "equipment" : "");
+  const [kind, setKind] = useState<"" | ItemKind>(tab === "equipment" ? "equipment" : "");
   const [grouped, setGrouped] = useState(tab === "equipment");
   const [typeFilter, setTypeFilter] = useState("");
   const [utilFilter, setUtilFilter] = useState("");
@@ -109,13 +160,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
           <h1 className="text-2xl font-bold tracking-tight">{t("apps.inventory")}</h1>
           <p className="text-sm text-muted-foreground">{sliceName ? t("inventory.sliceOf", { team: sliceName }) : t("inventory.lead")}</p>
         </div>
-        <nav className="flex rounded-lg border bg-card p-0.5 text-sm" aria-label={t("apps.inventory")}>
-          {(["items", "locations", "costs", "documents", "tasks", ...(o.orgAdmin ? (["settings"] as const) : [])] as InventoryTab[]).map((k) => (
-            <button key={k} type="button" aria-current={tab === k || (k === "items" && tab === "equipment") ? "page" : undefined} onClick={() => setSearch({ tab: k })} className="rounded-md px-3 py-1.5 font-medium text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground">
-              {t(`inventory.tabs.${k}`)}
-            </button>
-          ))}
-        </nav>
+        <InventoryNav org={org} tab={tab} tabs={inventoryTabs(hasDevices, o.orgAdmin)} />
       </header>
 
       {tab === "locations" && <Locations org={org} ov={o} />}
@@ -127,7 +172,7 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
       {listTab && (
         <>
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("inventory.kind.all")}>
-            {(["", "device", "equipment", "other"] as const).map((k) => (
+            {(["", ...ITEM_KINDS] as const).map((k) => (
               <button
                 key={k || "all"}
                 type="button"
@@ -216,20 +261,31 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                 <Printer /> {t("inventory.printN", { n: selected.size })}
               </Button>
             )}
+            {/* D133: one Add, three clear choices -- a device sends data, a meter or equipment doesn't, anything else is an item */}
             {canCreate && (
-              <Button variant="outline" className="h-10" onClick={() => setReceiving(true)} title={t("inventory.receiveHelp")}>
-                <Plus /> {t("inventory.receiveDevice")}
-              </Button>
-            )}
-            {canCreate && (
-              <Button variant="outline" className="h-10" onClick={() => setNewEquipment(true)}>
-                <Plus /> {t("inventory.newEquipment")}
-              </Button>
-            )}
-            {canCreate && (
-              <Button className="h-10" onClick={() => setForm({ item: null })}>
-                <Plus /> {t("inventory.newItem")}
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button className="h-10">
+                      <Plus /> {t("inventory.add.button")}
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent align="end" className="w-80">
+                  {(
+                    [
+                      ["device", () => setReceiving(true)],
+                      ["equipment", () => setNewEquipment(true)],
+                      ["item", () => setForm({ item: null })],
+                    ] as const
+                  ).map(([k, go]) => (
+                    <DropdownMenuItem key={k} onClick={go} className="flex-col items-start gap-0.5 py-2">
+                      <span className="font-medium">{t(`inventory.add.${k}`)}</span>
+                      <span className="text-xs text-muted-foreground">{t(`inventory.add.${k}Help`)}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
           {scanMsg && <p className="text-sm text-muted-foreground">{scanMsg}</p>}
@@ -283,26 +339,19 @@ export function InventoryApp({ org, orgName, team, tab, itemId }: { org: string;
                         </div>
                       </td>
                       <td className="hidden px-3 py-2 align-top text-xs md:table-cell">
-                        {it.kind === "equipment" && (
-                          <div className="min-w-[14rem] space-y-0.5">
-                            {it.points.map((p) => (
-                              <div key={p.id} className="line-clamp-1">
-                                <span className="text-muted-foreground">● {p.name}</span>{" "}
-                                <span className={p.meters.length ? "" : "text-amber-700 dark:text-amber-300"}>
-                                  {p.meters.length ? `◄ ${p.meters.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ")}` : t("inventory.notMeasured")}
-                                </span>
-                              </div>
-                            ))}
-                            {it.onIt.length > 0 && <div className="line-clamp-1 text-muted-foreground">{t("inventory.onIt", { devices: it.onIt.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ") })}</div>}
-                            {it.points.length === 0 && it.onIt.length === 0 && <span className="text-muted-foreground">{t("inventory.noPoints")}</span>}
-                            {it.equipmentId && (
-                              <div className="pt-0.5">
-                                <EquipmentActions org={org} ov={o} equipmentId={it.equipmentId} onDone={setEqMsg} />
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {it.kind === "device" && (it.measuresAt ? <span className="line-clamp-1">● {it.measuresAt.name}{it.measuresAt.measure === "condition" ? ` · ${t("inventory.condition")}` : ""}</span> : <span className="text-muted-foreground">—</span>)}
+                        {/* D128: what it measures, and where -- one line per measurement point; a meter also says who reads it */}
+                        <div className="min-w-[12rem] space-y-0.5">
+                          {it.measures.map((m) => (
+                            <div key={m.id} className="line-clamp-1">
+                              {m.utility && <span className="mr-1 rounded-full bg-muted px-1.5">{t(`inventory.utility.${m.utility}`)}</span>}
+                              {m.name}
+                              {m.measure === "condition" ? <span className="text-muted-foreground"> · {t("inventory.condition")}</span> : null}
+                            </div>
+                          ))}
+                          {it.kind === "meter" && it.measures.length === 0 && <span className="text-amber-700 dark:text-amber-300">{t("inventory.meterNotMeasuring")}</span>}
+                          {it.kind === "meter" && it.onIt.length > 0 && <div className="line-clamp-1 text-muted-foreground">{t("inventory.readBy", { devices: it.onIt.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ") })}</div>}
+                          {it.kind !== "meter" && it.measures.length === 0 && <span className="text-muted-foreground">—</span>}
+                        </div>
                       </td>
                       <td className="hidden px-3 py-2 whitespace-nowrap text-muted-foreground md:table-cell">{it.teamId ? (o.teams.find((tm) => tm.id === it.teamId)?.name ?? "—") : t("inventory.orgStock")}</td>
                       <td className="hidden px-3 py-2 text-muted-foreground lg:table-cell">

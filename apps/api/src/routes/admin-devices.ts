@@ -20,6 +20,7 @@
 // Every write is scoped by organization_id in its WHERE; cross-org ids are additionally rejected
 // by the composite same-org foreign keys (src/db/schema.ts), surfaced here as 400.
 import { DATA_CLASS_CODES, subjectToken } from "@zc8/types";
+import { removeDevice } from "../devices/remove";
 import { Elysia, t } from "elysia";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "../db/client";
@@ -212,15 +213,10 @@ export const adminDeviceRoutes = new Elysia()
     async ({ request, set, params }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
-      const [row] = await db
-        .delete(devices)
-        .where(and(eq(devices.id, params.id), eq(devices.organization_id, ctx.org.id)))
-        .returning({ id: devices.id });
-      if (!row) {
-        set.status = 404;
-        return { error: "device not found" };
-      }
-      return { ok: true };
+      // D143: the device, its network-server copies and its Inventory item go together
+      const r = await removeDevice(ctx.org.id, params.id);
+      if (!r.ok) return (set.status = r.status), { error: r.error };
+      return { ok: true, removed: r.removed };
     },
     { params: idParams, detail: { summary: "Delete a device (and its sensors)", tags: ["admin"] } },
   )

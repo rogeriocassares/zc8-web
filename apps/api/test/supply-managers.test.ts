@@ -23,23 +23,23 @@ describe.skipIf(!url)("supply: the app's managers", () => {
       const guard = await import("../src/access/guard");
       mock.module("../src/access/guard", () => ({ ...guard, resolveAccess: async () => ({ kind: "user", userId: u, orgId: org, orgSlug: slug, role: "member" }) }));
       const { ownerDb } = await import("../src/db/client");
-      const { registerPlace, registerPoint } = await import("../src/places/register");
+      const { registerPlace, registerSupplyPoint } = await import("../src/places/register");
       const site = await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "site", name: "Campus" } as never));
-      const [pe, pw] = [await ownerDb.transaction((tx) => registerPoint(tx as never, { orgId: org, name: "Main inlet", parentId: (site as { id: string }).id })), await ownerDb.transaction((tx) => registerPoint(tx as never, { orgId: org, name: "Water inlet", parentId: (site as { id: string }).id }))] as { id: string }[];
+      const [pe, pw] = [await ownerDb.transaction((tx) => registerSupplyPoint(tx as never, { orgId: org, name: "Main inlet", parentId: (site as { id: string }).id })), await ownerDb.transaction((tx) => registerSupplyPoint(tx as never, { orgId: org, name: "Water inlet", parentId: (site as { id: string }).id }))] as { id: string }[];
       await pg`update public.assets set utility = 'energy' where id = ${pe!.id}`;
       await pg`update public.assets set utility = 'water' where id = ${pw!.id}`;
       const { supplyRoutes } = await import("../src/routes/supply");
-      const put = (id: string, body: unknown) => supplyRoutes.handle(new Request(`http://localhost/api/registry/v0.1/points/${id}/supply`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+      const put = (id: string, body: unknown) => supplyRoutes.handle(new Request(`http://localhost/api/registry/v0.1/supply-points/${id}/supply`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
       expect((await put(pe!.id, { serves: [] })).status).toBe(200);
       expect((await put(pw!.id, { serves: [] })).status).toBe(403);
       expect((await put(pe!.id, { utility: "water" })).status).toBe(403); // can't move it to a utility they don't manage
-      const view = (await (await supplyRoutes.handle(new Request("http://localhost/api/registry/v0.1/supply"))).json()) as { points: { id: string; canEdit: boolean }[] };
-      expect(view.points.find((p) => p.id === pe!.id)?.canEdit).toBe(true);
-      expect(view.points.find((p) => p.id === pw!.id)?.canEdit).toBe(false);
+      const view = (await (await supplyRoutes.handle(new Request("http://localhost/api/registry/v0.1/supply"))).json()) as { supplyPoints: { id: string; canEdit: boolean }[] };
+      expect(view.supplyPoints.find((p) => p.id === pe!.id)?.canEdit).toBe(true);
+      expect(view.supplyPoints.find((p) => p.id === pw!.id)?.canEdit).toBe(false);
     } finally {
       // everything the test may have made, also when an assertion failed half-way (a leftover org otherwise)
-      await pg`delete from public.point_supply where organization_id = ${org}`;
-      await pg`delete from public.point_serves where organization_id = ${org}`;
+      await pg`delete from public.supply_links where organization_id = ${org}`;
+      await pg`delete from public.supply_serves where organization_id = ${org}`;
       await pg`delete from inventory.items where organization_id = ${org}`;
       await pg`delete from public.assets where organization_id = ${org}`;
       await pg`delete from projects.projects where id = ${teamId}`;
@@ -51,7 +51,7 @@ describe.skipIf(!url)("supply: the app's managers", () => {
 });
 
 describe.skipIf(!url)("supply: one step", () => {
-  test("new place + equipment + point + fed by + serves, by an Energy manager; reuse an existing point", async () => {
+  test("supply points in a place and in a panel, fed by, serves, codes, by an Energy manager (D129)", async () => {
     const pg = new SQL(url!, { max: 1 });
     const tag = randomBytes(3).toString("hex");
     const org = Bun.randomUUIDv7(), teamId = Bun.randomUUIDv7(), u = Bun.randomUUIDv7();
@@ -72,28 +72,33 @@ describe.skipIf(!url)("supply: one step", () => {
       const site = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "site", name: "Campus" } as never))) as { id: string };
       const { supplyRoutes } = await import("../src/routes/supply");
       const add = async (body: unknown) => {
-        const r = await supplyRoutes.handle(new Request("http://localhost/api/registry/v0.1/supply/points", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
-        return { status: r.status, body: (await r.json()) as { pointId?: string; at?: string; error?: string } };
+        const r = await supplyRoutes.handle(new Request("http://localhost/api/registry/v0.1/supply-points", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+        return { status: r.status, body: (await r.json()) as { id?: string; category?: string; code?: string; utility?: string; error?: string } };
       };
-      // the main inlet: a point at the campus, top of the tree
-      const main = await add({ utility: "energy", where: { id: site.id }, point: { name: "Main inlet" }, fedBy: null, serves: [site.id] });
+      // the main inlet: a supply point at the campus, top of the tree
+      const main = await add({ name: "Main inlet", parentId: site.id, utility: "energy", serves: [site.id] });
       expect(main.status).toBe(201);
-      // a new building, a new panel in it, its point fed by the main inlet, serving the building
-      const bldg = await add({ utility: "energy", where: { newPlace: { name: "Block A", kind: "building", parentId: site.id } }, point: { name: "Block A · Energy" }, fedBy: main.body.pointId, serves: [] });
-      expect(bldg.status).toBe(201);
-      const panel = await add({ utility: "energy", where: { newEquipment: { name: "Panel QD-1", type: "electrical_panel", parentId: bldg.body.at } }, point: { name: "QD-1" }, fedBy: bldg.body.pointId, serves: [bldg.body.at] });
+      // a panel in a building, fed by the main inlet, serving the building; its code formatted
+      const bldg = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "building", name: "Block A", parentId: site.id } as never))) as { id: string };
+      const panel = await add({ name: "Panel QD-1", parentId: bldg.id, type: "electrical_panel", code: "qd 1", fedBy: main.body.id, serves: [bldg.id] });
       expect(panel.status).toBe(201);
-      expect((await pg`select category, asset_type from public.assets where id = ${panel.body.at}`)[0]).toMatchObject({ category: "equipment" });
-      expect((await pg`select fed_by from public.point_supply where point_id = ${panel.body.pointId} and valid_to is null`)[0]?.fed_by).toBe(bldg.body.pointId);
-      // wrong utility upstream, a missing name
-      expect((await add({ utility: "water", where: { id: site.id }, point: { name: "W" }, fedBy: main.body.pointId })).status).toBe(403); // not a Water manager
-      expect((await add({ utility: "energy", where: { id: site.id }, point: {} })).status).toBe(400);
-      // reuse: re-link the panel point to the main inlet directly
-      expect((await add({ utility: "energy", where: { id: panel.body.at }, point: { id: panel.body.pointId }, fedBy: main.body.pointId })).status).toBe(201);
-      expect((await pg`select fed_by from public.point_supply where point_id = ${panel.body.pointId} and valid_to is null`)[0]?.fed_by).toBe(main.body.pointId);
+      expect(panel.body).toMatchObject({ category: "supply", code: "QD-1", utility: "energy" }); // D129: the type suggests the utility
+      expect((await pg`select fed_by from public.supply_links where supply_id = ${panel.body.id} and valid_to is null`)[0]?.fed_by).toBe(main.body.id);
+      // a circuit inside the panel: a supply point in a supply point
+      const circuit = await add({ name: "Circuit 1", parentId: panel.body.id!, type: "circuit", fedBy: panel.body.id });
+      expect(circuit.status).toBe(201);
+      // not a Water manager; not a supply type; not in a place
+      expect((await add({ name: "W", parentId: site.id, utility: "water" })).status).toBe(403);
+      expect((await add({ name: "H", parentId: site.id, type: "hydrometer" })).status).toBe(400);
+      expect((await add({ name: "X", parentId: circuit.body.id!, utility: "water", fedBy: main.body.id })).status).toBe(403);
+      // re-link the panel to nothing, then back to the main inlet: the history is kept
+      const put = (id: string, body: unknown) => supplyRoutes.handle(new Request(`http://localhost/api/registry/v0.1/supply-points/${id}/supply`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+      expect((await put(panel.body.id!, { fedBy: null })).status).toBe(200);
+      expect((await put(panel.body.id!, { fedBy: main.body.id })).status).toBe(200);
+      expect((await pg`select count(*)::int n from public.supply_links where supply_id = ${panel.body.id}`)[0].n).toBe(2);
     } finally {
-      await pg`delete from public.point_supply where organization_id = ${org}`;
-      await pg`delete from public.point_serves where organization_id = ${org}`;
+      await pg`delete from public.supply_links where organization_id = ${org}`;
+      await pg`delete from public.supply_serves where organization_id = ${org}`;
       await pg`delete from inventory.items where organization_id = ${org}`;
       await pg`delete from public.assets where organization_id = ${org}`;
       await pg`delete from projects.projects where id = ${teamId}`;
@@ -104,9 +109,9 @@ describe.skipIf(!url)("supply: one step", () => {
   });
 });
 
-// D127: a condition point (a tank's level) is listed with its utility but is never fed, never feeds, serves nothing.
-describe.skipIf(!url)("supply: consumption and condition points", () => {
-  test("a water tank: its outlet flows, its level is a condition", async () => {
+// D127/D129: a condition supply point (a tank's level) is listed with its utility, never feeds, serves nothing; D135: it may be fed.
+describe.skipIf(!url)("supply: consumption and condition supply points", () => {
+  test("a reservoir is a condition (its level), from its type", async () => {
     const pg = new SQL(url!, { max: 1 });
     const tag = randomBytes(3).toString("hex");
     const org = Bun.randomUUIDv7(), teamId = Bun.randomUUIDv7(), u = Bun.randomUUIDv7();
@@ -128,32 +133,36 @@ describe.skipIf(!url)("supply: consumption and condition points", () => {
       const { supplyRoutes } = await import("../src/routes/supply");
       const call = async (method: string, path: string, body?: unknown) => {
         const r = await supplyRoutes.handle(new Request(`http://localhost/api/registry/v0.1${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }));
-        return { status: r.status, body: (await r.json()) as { pointId?: string; at?: string; error?: string; points?: { id: string; measure: string }[] } };
+        return { status: r.status, body: (await r.json()) as { id?: string; error?: string; supplyPoints?: { id: string; measure: string }[] } };
       };
-      const main = await call("POST", "/supply/points", { utility: "water", where: { id: site.id }, point: { name: "Main inlet" }, serves: [site.id] });
+      const main = await call("POST", "/supply-points", { name: "Main inlet", parentId: site.id, utility: "water", serves: [site.id] });
       expect(main.status).toBe(201);
-      const outlet = await call("POST", "/supply/points", { utility: "water", where: { newEquipment: { name: "Tank W1", type: "water_tank", parentId: site.id } }, point: { name: "Tank W1 outlet" }, fedBy: main.body.pointId });
-      expect(outlet.status).toBe(201);
-      // the level: a condition, in the same tank
-      expect((await call("POST", "/supply/points", { utility: "water", where: { id: outlet.body.at }, point: { name: "Tank W1 level", measure: "condition" }, fedBy: main.body.pointId })).status).toBe(400);
-      const level = await call("POST", "/supply/points", { utility: "water", where: { id: outlet.body.at }, point: { name: "Tank W1 level", measure: "condition" } });
-      expect(level.status).toBe(201);
-      expect((await pg`select measure, utility from public.assets where id = ${level.body.pointId}`)[0]).toMatchObject({ measure: "condition", utility: "water" });
-      // it feeds nothing, and nothing feeds it
-      expect((await call("PUT", `/points/${outlet.body.pointId}/supply`, { fedBy: level.body.pointId })).status).toBe(400);
-      expect((await call("PUT", `/points/${level.body.pointId}/supply`, { fedBy: main.body.pointId })).status).toBe(400);
-      // a point that feeds others can't become a condition
-      expect((await call("PUT", `/points/${main.body.pointId}/supply`, { measure: "condition" })).status).toBe(409);
+      // D133: a reservoir (water_tank) measures its level -- a condition, from its type; D135: it hangs on the chain (fed), serves nothing
+      expect((await call("POST", "/supply-points", { name: "Tank W1", parentId: site.id, type: "water_tank", serves: [site.id] })).status).toBe(400);
+      const tank = await call("POST", "/supply-points", { name: "Tank W1", parentId: site.id, type: "water_tank", fedBy: main.body.id });
+      expect(tank.status).toBe(201);
+      expect((await pg`select measure, utility from public.assets where id = ${tank.body.id}`)[0]).toMatchObject({ measure: "condition", utility: "water" });
+      expect((await pg`select fed_by from public.supply_links where supply_id = ${tank.body.id} and valid_to is null`)[0]?.fed_by).toBe(main.body.id);
+      // it feeds nothing, serves nothing, and its measure is its type's
+      expect((await call("PUT", `/supply-points/${main.body.id}/supply`, { fedBy: tank.body.id })).status).toBe(400);
+      expect((await call("PUT", `/supply-points/${tank.body.id}/supply`, { serves: [site.id] })).status).toBe(400);
+      expect((await call("PUT", `/supply-points/${tank.body.id}/supply`, { fedBy: null })).status).toBe(200);
+      expect((await call("PUT", `/supply-points/${tank.body.id}/supply`, { fedBy: main.body.id })).status).toBe(200);
+      expect((await call("PUT", `/supply-points/${tank.body.id}/supply`, { measure: "consumption" })).status).toBe(400);
+      // an untyped point can still be a condition, unless it feeds others
+      const branch = await call("POST", "/supply-points", { name: "Branch B", parentId: site.id, type: "water_branch", fedBy: main.body.id });
+      expect(branch.status).toBe(201);
+      expect((await call("PUT", `/supply-points/${main.body.id}/supply`, { measure: "condition" })).status).toBe(409);
       // listed with its kind; left out of the balance
       const list = await call("GET", "/supply?utility=water");
-      expect(list.body.points?.find((p) => p.id === level.body.pointId)?.measure).toBe("condition");
-      expect(list.body.points?.find((p) => p.id === outlet.body.pointId)?.measure).toBe("consumption");
-      const bal = (await (await supplyRoutes.handle(new Request("http://localhost/api/registry/v0.1/supply/balance?utility=water&from=2026-12-01&to=2026-12-02"))).json()) as { points: { id: string }[] };
-      expect(bal.points.some((p) => p.id === level.body.pointId)).toBe(false);
-      expect(bal.points.some((p) => p.id === outlet.body.pointId)).toBe(true);
+      expect(list.body.supplyPoints?.find((p) => p.id === tank.body.id)?.measure).toBe("condition");
+      expect(list.body.supplyPoints?.find((p) => p.id === branch.body.id)?.measure).toBe("consumption");
+      const bal = (await (await supplyRoutes.handle(new Request("http://localhost/api/registry/v0.1/supply/balance?utility=water&from=2026-12-01&to=2026-12-02"))).json()) as { supplyPoints: { id: string }[] };
+      expect(bal.supplyPoints.some((p) => p.id === tank.body.id)).toBe(false);
+      expect(bal.supplyPoints.some((p) => p.id === branch.body.id)).toBe(true);
     } finally {
-      await pg`delete from public.point_supply where organization_id = ${org}`;
-      await pg`delete from public.point_serves where organization_id = ${org}`;
+      await pg`delete from public.supply_links where organization_id = ${org}`;
+      await pg`delete from public.supply_serves where organization_id = ${org}`;
       await pg`delete from inventory.items where organization_id = ${org}`;
       await pg`delete from public.assets where organization_id = ${org}`;
       await pg`delete from projects.projects where id = ${teamId}`;

@@ -1,45 +1,24 @@
-// What's here (a place's page): the equipment that stands here, the devices installed here and the measurement points
-// here (with their meters) -- each with Remove / Uninstall -- and "+ Add here": one search over the organization's
-// equipment and devices (the ones in no place first). Go to the room, say what is in it. Equipment moves through its
+// What's here (a place's page), D129: three lists, each with how to fill it --
+//   Supply points: the panels, circuits, tanks and water entrances of this place, where energy and water are measured
+//                  (+ Supply point; install a device at one and it is measured);
+//   Devices installed here: the devices measuring the place itself (an air sensor, a people counter) -- a place with a
+//                  device is measured too;
+//   Meters, vehicles and equipment kept or standing here.
+// "+ Add here" searches the organization's devices and things (the ones in no place first). Things move through their
 // placement (history kept, PUT /assets/:id/placement); devices through the one installation route (D100).
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, Gauge, Plus, Wrench, X } from "lucide-react";
+import { Cpu, Plus, Wrench, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { registryFetch } from "@/features/registry/api";
 import { installDevice } from "@/features/registry/install";
-import { PointsIn } from "@/features/registry/Points";
+import { NewSupplyPoint, SupplyPointsIn } from "@/features/registry/SupplyPoints";
 import { typeLabel } from "@/features/inventory/type-label";
-import { assetsQuery, deviceLabel, devicesQuery, pathOf, type Node } from "./here";
-import { MeasuresPicker } from "@/features/registry/MeasuresPicker";
-import { initialMeasures, installArgs, type Measures } from "@/features/registry/measures";
-import type { Device } from "@/features/registry/types";
+import { assetsQuery, deviceLabel, devicesQuery, pathOf } from "./here";
 
-// + Meter on a piece of equipment: a device (the ones not installed first) and what it measures there (D127).
-function AddMeter({ equipment, points, devices, byId, busy, onInstall }: { equipment: Node; points: Node[]; devices: Device[]; byId: Map<string, Node>; busy: boolean; onInstall: (d: Device, m: Measures) => void }) {
-  const [deviceId, setDeviceId] = useState("");
-  const [m, setM] = useState<Measures>(() => initialMeasures(equipment, points));
-  const list = [...devices].filter((d) => d.kind !== "gateway").sort((a, b) => Number(!!a.asset_id) - Number(!!b.asset_id) || deviceLabel(a).localeCompare(deviceLabel(b), undefined, { numeric: true }));
-  const d = devices.find((x) => x.id === deviceId);
-  return (
-    <div className="mt-1.5 ml-6 flex flex-wrap items-center gap-1.5 rounded-md bg-muted/40 p-1.5 text-xs">
-      <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label={t("places.here.meter")} className="h-7 max-w-64 rounded border bg-background px-1.5">
-        <option value="">{t("places.here.pickMeter")}</option>
-        {list.map((x) => (
-          <option key={x.id} value={x.id}>
-            {deviceLabel(x)}
-            {x.asset_id ? ` (${t("places.here.nowAt", { where: pathOf(byId, x.asset_id) })})` : ""}
-          </option>
-        ))}
-      </select>
-      <MeasuresPicker target={equipment} points={points} value={m} onChange={setM} className="h-7 rounded border bg-background px-1.5" />
-      <Button type="button" size="xs" disabled={busy || !d} onClick={() => d && onInstall(d, m)}>
-        {t("places.here.install")}
-      </Button>
-    </div>
-  );
-}
+// the things a place holds besides supply points: meters (kept here), vehicles (their home), other equipment
+const THINGS = new Set(["meter", "vehicle", "equipment"]);
 
 type Hit = { key: string; kind: "equipment" | "device"; id: string; label: string; sub: string; at: string | null };
 
@@ -48,28 +27,24 @@ export function WhatsHere({ hostId, canEdit }: { hostId: string; canEdit: boolea
   const assets = useQuery(assetsQuery);
   const devices = useQuery(devicesQuery);
   const [adding, setAdding] = useState(false);
+  const [newSupply, setNewSupply] = useState(false);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const [meterFor, setMeterFor] = useState<string | null>(null);
   const nodes = useMemo(() => assets.data ?? [], [assets.data]);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const devs = useMemo(() => devices.data ?? [], [devices.data]);
 
-  const equipmentHere = nodes.filter((n) => n.parent_asset_id === hostId && n.category === "equipment").sort((a, b) => a.asset_name.localeCompare(b.asset_name, undefined, { numeric: true }));
+  const supplyHere = nodes.some((n) => n.parent_asset_id === hostId && n.category === "supply");
+  const thingsHere = nodes.filter((n) => n.parent_asset_id === hostId && THINGS.has(n.category ?? "")).sort((a, b) => a.asset_name.localeCompare(b.asset_name, undefined, { numeric: true }));
   const devicesHere = devs.filter((d) => d.asset_id === hostId);
-  // what is in / on a piece of equipment: its points (with their meters) and devices installed on it
-  const inside = (eqId: string) => {
-    const pts = nodes.filter((n) => n.parent_asset_id === eqId && n.category === "point");
-    return { pts: pts.map((p) => ({ p, meters: devs.filter((d) => d.asset_id === p.id) })), on: devs.filter((d) => d.asset_id === eqId) };
-  };
   // the host and the places above it can't move into it
   const above = new Set<string>();
   for (let n = byId.get(hostId), i = 0; n && i < 20; n = n.parent_asset_id ? byId.get(n.parent_asset_id) : undefined, i++) above.add(n.id);
 
   const hits: Hit[] = useMemo(() => {
     const all: Hit[] = [
-      ...nodes.filter((n) => n.category === "equipment" && n.parent_asset_id !== hostId && !above.has(n.id)).map((n) => ({ key: `e:${n.id}`, kind: "equipment" as const, id: n.id, label: n.asset_name, sub: typeLabel(n.asset_type) || t("places.here.equipment"), at: n.parent_asset_id })),
+      ...nodes.filter((n) => THINGS.has(n.category ?? "") && n.parent_asset_id !== hostId && !above.has(n.id)).map((n) => ({ key: `e:${n.id}`, kind: "equipment" as const, id: n.id, label: n.asset_name, sub: typeLabel(n.asset_type) || t("places.here.equipment"), at: n.parent_asset_id })),
       ...devs.filter((d) => d.asset_id !== hostId).map((d) => ({ key: `d:${d.id}`, kind: "device" as const, id: d.id, label: deviceLabel(d), sub: d.kind === "gateway" ? t("places.here.gateway") : t("places.here.device"), at: d.asset_id })),
     ];
     const s = q.trim().toLowerCase();
@@ -98,32 +73,29 @@ export function WhatsHere({ hostId, canEdit }: { hostId: string; canEdit: boolea
     run(t("places.here.added", { what: h.label, where: here }), () =>
       h.kind === "equipment" ? registryFetch(`/assets/${h.id}/placement`, { method: "PUT", body: JSON.stringify({ parent_id: hostId, note: t("places.here.note") }) }) : installDevice(h.id, hostId, { note: t("places.here.note") }),
     );
-  const removeEquipment = (id: string, name: string) => run(t("places.here.removed", { what: name }), () => registryFetch(`/assets/${id}/placement`, { method: "PUT", body: JSON.stringify({ parent_id: null, note: t("places.here.note") }) }));
-  const installMeter = (e: Node, d: Device, m: Measures) => {
-    const a = installArgs(e, m);
-    return run(t("places.here.added", { what: deviceLabel(d), where: e.asset_name }), () => installDevice(d.id, a.assetId, { note: t("places.here.note"), point: a.point })).then(() => setMeterFor(null));
-  };
+  const removeThing = (id: string, name: string) => run(t("places.here.removed", { what: name }), () => registryFetch(`/assets/${id}/placement`, { method: "PUT", body: JSON.stringify({ parent_id: null, note: t("places.here.note") }) }));
   const uninstall = (id: string, label: string) => run(t("places.here.uninstalled", { what: label }), () => installDevice(id, null, { note: t("places.here.note") }));
-
-  const Uninstall = ({ id, label }: { id: string; label: string }) =>
-    canEdit ? (
-      <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void uninstall(id, label)}>
-        <X /> {t("places.here.uninstall")}
-      </Button>
-    ) : null;
+  const section = "text-xs font-semibold tracking-wide text-muted-foreground uppercase";
 
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("places.here.title")}</h3>
+        <h3 className={section}>{t("places.here.title")}</h3>
         <span className="flex-1" />
         {canEdit && (
-          <Button type="button" size="xs" variant={adding ? "default" : "outline"} onClick={() => (setAdding(!adding), setQ(""))}>
+          <Button type="button" size="xs" variant={newSupply ? "default" : "outline"} onClick={() => setNewSupply(!newSupply)} title={t("supplyPoint.newHelp")}>
+            <Zap /> {t("places.here.newSupply")}
+          </Button>
+        )}
+        {canEdit && (
+          <Button type="button" size="xs" variant={adding ? "default" : "outline"} onClick={() => (setAdding(!adding), setQ(""))} title={t("places.here.addHelp")}>
             <Plus /> {t("places.here.add")}
           </Button>
         )}
       </div>
+      <p className="text-xs text-muted-foreground">{t("places.here.help")}</p>
       {msg && <p className={`text-xs ${msg.error ? "text-destructive" : "text-muted-foreground"}`}>{msg.text}</p>}
+      {newSupply && <NewSupplyPoint parentId={hostId} onDone={(m) => (setMsg({ text: m }), setNewSupply(false))} onCancel={() => setNewSupply(false)} />}
 
       {adding && (
         <div className="rounded-lg border bg-muted/30 p-2">
@@ -148,70 +120,65 @@ export function WhatsHere({ hostId, canEdit }: { hostId: string; canEdit: boolea
         </div>
       )}
 
-      {equipmentHere.length === 0 && devicesHere.length === 0 && <p className="text-sm text-muted-foreground">{t("places.here.empty")}</p>}
+      {/* supply points: where energy and water are measured */}
+      <div className="grid gap-1.5">
+        <h4 className={section}>{t("places.here.supplyTitle")}</h4>
+        {supplyHere ? <SupplyPointsIn parentId={hostId} canEdit={canEdit} onMessage={setMsg} /> : <p className="text-xs text-muted-foreground">{t("places.here.noSupply")}</p>}
+      </div>
 
-      {equipmentHere.length > 0 && (
-        <ul className="grid gap-1.5">
-          {equipmentHere.map((e) => {
-            const x = inside(e.id);
-            return (
-              <li key={e.id} className="rounded-md border p-2 text-sm">
-                <div className="flex items-center gap-2">
-                  <Wrench className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate font-medium">{e.asset_name}</span>
-                  <span className="text-xs text-muted-foreground">{typeLabel(e.asset_type)}</span>
-                  {canEdit && (
-                    <Button type="button" size="xs" variant={meterFor === e.id ? "default" : "ghost"} onClick={() => setMeterFor(meterFor === e.id ? null : e.id)}>
-                      <Gauge /> {t("places.here.addMeter")}
-                    </Button>
-                  )}
-                  {canEdit && (
-                    <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void removeEquipment(e.id, e.asset_name)}>
-                      <X /> {t("places.here.remove")}
-                    </Button>
-                  )}
-                </div>
-                {meterFor === e.id && <AddMeter equipment={e} points={x.pts.map((y) => y.p)} devices={devs} byId={byId} busy={busy} onInstall={(d, m) => void installMeter(e, d, m)} />}
-                {(x.pts.length > 0 || x.on.length > 0) && (
-                  <ul className="mt-1 ml-6 grid gap-0.5 text-xs">
-                    {x.pts.map(({ p, meters }) => (
-                      <li key={p.id} className="flex flex-wrap items-center gap-x-2">
-                        <span className="text-muted-foreground">● {p.asset_name}</span>
-                        {p.measure === "condition" && <span className="rounded bg-muted px-1 text-[10px]">{t("places.here.condition")}</span>}
-                        {meters.length ? meters.map((d) => (
-                          <span key={d.id} className="inline-flex items-center gap-1">
-                            ◄ {deviceLabel(d)} <Uninstall id={d.id} label={deviceLabel(d)} />
-                          </span>
-                        )) : <span className="text-amber-700 dark:text-amber-300">{t("places.here.noMeter")}</span>}
-                      </li>
-                    ))}
-                    {x.on.map((d) => (
-                      <li key={d.id} className="flex items-center gap-2">
-                        <span className="text-muted-foreground">{t("places.here.onIt")}</span> {deviceLabel(d)} <Uninstall id={d.id} label={deviceLabel(d)} />
-                      </li>
-                    ))}
-                  </ul>
+      {/* devices installed in the place itself: it is measured by them */}
+      <div className="grid gap-1">
+        <h4 className={section}>{t("places.here.devicesTitle")}</h4>
+        {devicesHere.length ? (
+          <ul className="grid gap-1">
+            {devicesHere.map((d) => (
+              <li key={d.id} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
+                <Cpu className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{deviceLabel(d)}</span>
+                {canEdit && (
+                  <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void uninstall(d.id, deviceLabel(d))}>
+                    <X /> {t("places.here.uninstall")}
+                  </Button>
                 )}
               </li>
-            );
-          })}
-        </ul>
-      )}
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">{t("places.here.noDevices")}</p>
+        )}
+      </div>
 
-      {devicesHere.length > 0 && (
-        <ul className="grid gap-1">
-          {devicesHere.map((d) => (
-            <li key={d.id} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
-              <Cpu className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">{deviceLabel(d)}</span>
-              <Uninstall id={d.id} label={deviceLabel(d)} />
-            </li>
-          ))}
-        </ul>
+      {/* meters kept here, vehicles based here, other equipment */}
+      {thingsHere.length > 0 && (
+        <div className="grid gap-1">
+          <h4 className={section}>{t("places.here.thingsTitle")}</h4>
+          <ul className="grid gap-1">
+            {thingsHere.map((e) => {
+              const on = devs.filter((d) => d.asset_id === e.id);
+              return (
+                <li key={e.id} className="rounded-md border px-2 py-1 text-sm">
+                  <div className="flex items-center gap-2">
+                    <Wrench className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate font-medium">{e.asset_name}</span>
+                    <span className="text-xs text-muted-foreground">{typeLabel(e.asset_type)}</span>
+                    {canEdit && (
+                      <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void removeThing(e.id, e.asset_name)}>
+                        <X /> {t("places.here.remove")}
+                      </Button>
+                    )}
+                  </div>
+                  {e.category === "meter" && <p className="ml-6 text-xs text-amber-700 dark:text-amber-300">{t("places.here.meterKept")}</p>}
+                  {on.map((d) => (
+                    <div key={d.id} className="ml-6 flex items-center gap-2 text-xs text-muted-foreground">
+                      <Cpu className="size-3.5" /> {deviceLabel(d)}
+                    </div>
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
-
-      {/* measurement points here (what is measured in this place itself), their meters and supply */}
-      <PointsIn parentId={hostId} canEdit={canEdit} withDevices={false} />
     </section>
   );
 }

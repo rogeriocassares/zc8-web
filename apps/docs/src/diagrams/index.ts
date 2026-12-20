@@ -122,33 +122,33 @@ export const DIAGRAMS = {
     ],
   }),
 
-  // ---------------------------------------------------------------- devices, items, places, points, equipment (D86, D93, D94)
+  // ---------------------------------------------------------------- devices, items, places, supply points, meters (D86, D93, D129)
   devices: (l: Lang): Diagram => ({
-    title: L(l, "Devices, equipment, measurement points, places and items", "Dispositivos, equipamentos, pontos de medição, locais e itens"),
-    caption: L(l, "A device (sends data) is installed at a measurement point, on equipment, or directly in a place. A point is what is measured and where -- its history survives swapping the meter. Equipment (doesn't send data) stands at a point or in a place, or moves with GPS. Places form one tree made in Places; spaces are the places people use. Every device and every piece of equipment is one inventory item. Installations and placements are time ranges.", "Um dispositivo (envia dados) é instalado num ponto de medição, num equipamento ou direto num local. Um ponto é o que é medido e onde -- seu histórico sobrevive à troca do medidor. Um equipamento (não envia dados) fica num ponto ou num local, ou se move com GPS. Os locais formam uma árvore feita no Places; espaços são os locais que as pessoas usam. Todo dispositivo e todo equipamento é um item do inventário. Instalações e posicionamentos são intervalos de tempo."),
+    title: L(l, "Devices, supply points, meters, places and items", "Dispositivos, pontos de abastecimento, medidores, locais e itens"),
+    caption: L(l, "A device (sends data) is installed at a supply point (a panel, a circuit, a tank, a water entrance), in a vehicle, or directly in a place. A supply point is where energy or water is measured -- measured while a device is there; its history survives swapping the device. A meter (sends nothing) stands at a supply point and a device's input is wired to it. Places form one tree made in Places; spaces are the places people use. Every device, meter, vehicle and piece of equipment is one inventory item; supply points and places are not. Installations and placements are time ranges.", "Um dispositivo (envia dados) é instalado num ponto de abastecimento (um quadro, um circuito, uma caixa d'água, uma entrada de água), num veículo ou direto num local. Um ponto de abastecimento é onde energia ou água são medidas -- medido enquanto há um dispositivo nele; seu histórico sobrevive à troca do dispositivo. Um medidor (não envia nada) fica num ponto de abastecimento e uma entrada de um dispositivo é ligada a ele. Os locais formam uma árvore feita no Places; espaços são os locais que as pessoas usam. Todo dispositivo, medidor, veículo e equipamento é um item do inventário; pontos de abastecimento e locais não são. Instalações e posicionamentos são intervalos de tempo."),
     nodes: [
-      { id: "model", label: L(l, "Device model", "Modelo de dispositivo"), sub: L(l, "decoder · sensor types (SI) · equipment type", "decodificador · tipos de sensor (SI) · tipo de equipamento"), col: 0, row: 0, kind: "store" },
+      { id: "model", label: L(l, "Device model", "Modelo de dispositivo"), sub: L(l, "decoder · sensor types (SI) · inputs", "decodificador · tipos de sensor (SI) · entradas"), col: 0, row: 0, kind: "store" },
       { id: "device", label: L(l, "Device", "Dispositivo"), sub: L(l, "sends data", "envia dados"), col: 1, row: 0 },
       { id: "item", label: L(l, "Inventory item", "Item do inventário"), sub: L(l, "one per box you own", "um por caixa que você possui"), col: 1, row: 2, kind: "store" },
-      { id: "equipment", label: L(l, "Equipment", "Equipamento"), sub: L(l, "hydrometer · panel · tank · vehicle", "hidrômetro · quadro · reservatório · veículo"), col: 2, row: 1 },
-      { id: "point", label: L(l, "Measurement point", "Ponto de medição"), sub: L(l, "\"Water inlet – Bloco A\"", "\"Entrada de água – Bloco A\""), col: 2, row: 0 },
+      { id: "meter", label: L(l, "Meter", "Medidor"), sub: L(l, "hydrometer · RS-485 meter · probe", "hidrômetro · medidor RS-485 · sonda"), col: 2, row: 1 },
+      { id: "supply", label: L(l, "Supply point", "Ponto de abastecimento"), sub: L(l, "QGBT-A · panel · circuit · tank", "QGBT-A · quadro · circuito · caixa d'água"), col: 2, row: 0 },
       { id: "place", label: L(l, "Place", "Local"), sub: L(l, "site › building › floor › room · area (outline)", "campus › prédio › andar › sala · área (contorno)"), col: 3, row: 0, rows: 2, kind: "store" },
-      { id: "gps", label: "GPS", sub: L(l, "mobile equipment", "equipamento móvel"), col: 3, row: 2, kind: "ext" },
+      { id: "gps", label: L(l, "Vehicle · GPS", "Veículo · GPS"), sub: L(l, "carries devices", "carrega dispositivos"), col: 3, row: 2, kind: "ext" },
     ],
     groups: [
       { label: L(l, "Devices app", "App Dispositivos"), ids: ["model", "device"] },
-      { label: L(l, "Inventory", "Inventário"), ids: ["item", "equipment"] },
-      { label: "Places", ids: ["place"] },
+      { label: L(l, "Inventory", "Inventário"), ids: ["item", "meter"] },
+      { label: "Places", ids: ["supply", "place"] },
     ],
     edges: [
       { from: "device", to: "model" },
-      { from: "device", to: "point", label: L(l, "installed at", "instalado em") },
-      { from: "device", to: "equipment", label: L(l, "or on", "ou em"), dashed: true },
-      { from: "point", to: "place", label: L(l, "in", "em") },
-      { from: "equipment", to: "point", label: L(l, "at / in", "em"), dashed: true },
-      { from: "equipment", to: "gps", label: L(l, "or moves", "ou se move"), dashed: true },
+      { from: "device", to: "supply", label: L(l, "installed at", "instalado em") },
+      { from: "device", to: "meter", label: L(l, "input wired to", "entrada ligada a"), dashed: true },
+      { from: "supply", to: "place", label: L(l, "in", "em") },
+      { from: "meter", to: "supply", label: L(l, "stands at", "fica em"), dashed: true },
+      { from: "device", to: "gps", label: L(l, "or in a vehicle", "ou num veículo"), dashed: true },
       { from: "item", to: "device", label: L(l, "is", "é"), dashed: true },
-      { from: "item", to: "equipment", label: L(l, "is", "é"), dashed: true },
+      { from: "item", to: "meter", label: L(l, "is", "é"), dashed: true },
     ],
   }),
 

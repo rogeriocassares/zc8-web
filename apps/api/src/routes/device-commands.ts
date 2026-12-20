@@ -23,7 +23,7 @@ import { deviceGroups, devices } from "../db/schema";
 import { type ScheduleAction, commandJobs, commandSchedules, deviceConfigs, lnsDevices, lnsDownlinks, lnsUplinks, meterCommands, meterUplinks, modelCapabilities } from "../db/lns/schema";
 import { isDenied, resolveAccess } from "../access/guard";
 import { requirePlatformAdmin } from "./platform";
-import { CommandError, applySettings, availableCommands, cancelJob, lnsLink, runAction, sendCommand, startRotation } from "../lns/engine";
+import { CommandError, applySettings, availableCommands, cancelJob, lastUplinkPort, lnsLink, runAction, sendCommand, startRotation } from "../lns/engine";
 import { codecFor } from "../lns/codecs";
 import { nextRun, parseCron } from "../lns/cron";
 
@@ -114,7 +114,8 @@ export const deviceCommandRoutes = new Elysia()
         reason: link || nats ? null : mqtt ? (device.serial_number ? null : "set the meter's serial number: it names the MQTT topic the meter takes commands on") : "this device isn't linked to a LoRaWAN network server device",
         events: !!link?.server.mqttUrl,
         // D116: the LoRaWAN port commands go out on -- the device's own, else the model's
-        downlink: link ? { own: link.device.downlinkFPort ?? null, model: cap?.downlinkFPort ?? null } : null,
+        // D133: else the port of its last uplink, else the codec's (Milesight 85)
+        downlink: link ? { own: link.device.downlinkFPort ?? null, model: cap?.downlinkFPort ?? null, lastUplink: await lastUplinkPort(link.device.id), codec: codec?.fPort || null } : null,
         link: link ? { devEui: link.device.devEui, lastSeenAt: link.device.lastSeenAt, batteryLevel: link.device.batteryLevel, rssi: link.device.lastRssi, snr: link.device.lastSnr, dr: link.device.lastDr } : null,
         lastUplink: lastUp ?? null,
         commands: cmds,

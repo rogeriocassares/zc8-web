@@ -1,8 +1,8 @@
 // Codec registry + the measurement-rotation planner (DECISIONS.md D33).
 import type { MeasurementFrame } from "../../db/lns/schema";
 import ks3000Ids from "./ks3000-ids.json";
-import { uc100, uc300 } from "./milesight";
-import { KS3000_ADDRESSES, KS3000_MAX_QUANTITIES, ks3000LoraSelect, ks3000MqttPage, validateKS3000Config } from "./kron";
+import { am103, am308, at101, em300Di, em320Th, em500Smtc, em500Swl, uc100, uc300, uc501, uc511, vs121, vs135, vs370, vs373, ws101, ws101Scene, ws101Sos } from "./milesight";
+import { KS3000_ADDRESSES, KS3000_MAX_QUANTITIES, KS3000_RELAY_PARAMS, ks3000LoraRelay, ks3000LoraSelect, ks3000MqttPage, ks3000MqttRelay, validateKS3000Config } from "./kron";
 import { type Codec, CodecError, hexBytes } from "./types";
 
 // Kron KS3000 (LoRa): which measurements each uplink carries is selected by downlink. Its ids are
@@ -13,7 +13,7 @@ const ids = ks3000Ids as Record<string, number>;
 const ks3000: Codec = {
   model: "ks3000_lora",
   fPort: 0,
-  actions: [],
+  actions: [{ name: "relay", label: "Relay 1 on / off", params: KS3000_RELAY_PARAMS, encode: ks3000LoraRelay }],
   measurementIds: Object.fromEntries(Object.entries(ids).filter(([s]) => s in KS3000_ADDRESSES)),
   selection: {
     maxIds: KS3000_MAX_QUANTITIES,
@@ -40,13 +40,15 @@ const ks3000: Codec = {
 const ks3000Wifi: Codec = {
   model: "ks3000_wifi",
   fPort: 0,
-  actions: [],
+  actions: [{ name: "relay", label: "Relay 1 on / off", params: KS3000_RELAY_PARAMS, encode: () => [], mqtt: ks3000MqttRelay }],
   measurementIds: KS3000_ADDRESSES,
   selection: { maxIds: KS3000_MAX_QUANTITIES, fields: [], validate: () => null },
   mqtt: { pageMessages: ks3000MqttPage },
 };
 
-const CODECS = new Map<string, Codec>([uc100, uc300, ks3000, ks3000Wifi].map((c) => [c.model, c]));
+const CODECS = new Map<string, Codec>(
+  [uc100, uc300, am103, am308, at101, em300Di, em320Th, em500Smtc, em500Swl, uc501, uc511, vs121, vs135, vs370, vs373, ws101, ws101Scene, ws101Sos, ks3000, ks3000Wifi].map((c) => [c.model, c]),
+);
 export const codecFor = (model: string) => CODECS.get(model);
 
 // Split the wanted measurements into pages of at most maxIds, every page carrying all pinned ones.

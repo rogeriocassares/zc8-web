@@ -103,6 +103,7 @@ export default defineConfig({
             "engineering/nats-changes",
             "engineering/influxdb",
             "engineering/lake",
+            "engineering/measurement",
             "engineering/sites",
             "engineering/media-gateways",
             "engineering/ev-ocpp",

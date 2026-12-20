@@ -232,6 +232,23 @@ export function spaceValue(space: string, metric: PlaceMetric, places: Place[], 
   return rollup(metric.agg, xs);
 }
 
+// D133: whether anything under a place has ever reported this metric (stale or not) -- a place shows only the metrics
+// it really has (no empty CO2 tile where nothing measures CO2).
+export function spaceHas(space: string, metric: PlaceMetric, places: Place[], devices: BDevice[], live: Live | undefined): boolean {
+  if (!live) return false;
+  const ids = new Set([space, ...descendants(places, space).map((s) => s.id)]);
+  return devices.some((d) => ids.has(d.assetId) && live[d.id] && deviceMetric(metric, live[d.id]!.values) !== undefined);
+}
+
+// When anything under a place last sent data (ms), undefined = never.
+export function spaceLastSeen(space: string, places: Place[], devices: BDevice[], live: Live | undefined): number | undefined {
+  if (!live) return undefined;
+  const ids = new Set([space, ...descendants(places, space).map((s) => s.id)]);
+  let best: number | undefined;
+  for (const d of devices) if (ids.has(d.assetId) && live[d.id] && (best === undefined || live[d.id]!.lastSeen > best)) best = live[d.id]!.lastSeen;
+  return best;
+}
+
 export function deviceValue(d: BDevice, metric: PlaceMetric, live: Live | undefined, now = Date.now()) {
   const l = live?.[d.id];
   return l && now - l.lastSeen < STALE_MS ? deviceMetric(metric, l.values) : undefined;

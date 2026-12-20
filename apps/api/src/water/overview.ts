@@ -11,6 +11,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { DeviceScope } from "../access/app-view";
 import { db } from "../db/client";
+import { wiredPulseRatios } from "../measure/pulse";
 import { assets, devices, sensors } from "../db/schema";
 import { orgApps } from "../db/projects/schema";
 import { readSensors, readSeries, type Point } from "../data/series";
@@ -110,7 +111,9 @@ async function context(f: Filter) {
   const inFilter = (u: Unit) => !f.assetIds.length || u.assets.some((a) => f.assetIds.includes(a));
   const meters = all.meters.filter(inFilter);
   const tanks = all.tanks.filter(inFilter);
-  const lpp = (deviceId: string) => settings.meters[deviceId]?.litersPerPulse ?? settings.defaultLitersPerPulse;
+  // D133: the wired meter model's ratio first, then the Water app's own per-device setting, then its default
+  const wired = await wiredPulseRatios(meters.map((m) => m.deviceId));
+  const lpp = (deviceId: string) => wired.get(deviceId) ?? settings.meters[deviceId]?.litersPerPulse ?? settings.defaultLitersPerPulse;
   // rev: a stored day was corrected (late data) -- browsers re-read their cached days.
   const sig = signature([...meters.map((m) => `${m.deviceId}:${m.sector}:${lpp(m.deviceId)}`), `rev:${rev}`]);
   return { settings, meters, tanks, lpp, sig };

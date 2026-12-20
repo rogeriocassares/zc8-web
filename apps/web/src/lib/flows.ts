@@ -16,7 +16,8 @@ export type FlowData = {
   assets: { id: string; name: string; lat: number; lng: number }[];
   meters: Record<FlowLayer, { deviceId: string; label: string }[]>;
 };
-export type FlowValues = Record<string, { value: number; unit: string; at: string }>;
+// extra: a second reading on the same line (D139: the voltage of "50 A @ 220 V")
+export type FlowValues = Record<string, { value: number; unit: string; at: string; extra?: { value: number; unit: string } }>;
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `${res.status}`);
@@ -24,8 +25,12 @@ async function json<T>(res: Response): Promise<T> {
 }
 export const flowsQuery = (org: string) =>
   queryOptions({ queryKey: ["flows", org], queryFn: async () => json<FlowData>(await apiFetch(`${API_URL}/api/orgs/${org}/flows`)) });
-export const flowValuesQuery = (org: string) =>
-  queryOptions({ queryKey: ["flows", org, "values"], queryFn: async () => json<FlowValues>(await apiFetch(`${API_URL}/api/orgs/${org}/flows/values`)), refetchInterval: 30_000 });
+// D135: what the Energy flow's lines show (chips on the map's Energy layer)
+// D139: power (kW), or current at voltage ("50 A @ 220 V") -- one option for both
+export type EnergyMetric = "power" | "vi";
+export const ENERGY_METRICS: EnergyMetric[] = ["power", "vi"];
+export const flowValuesQuery = (org: string, metric: EnergyMetric = "power") =>
+  queryOptions({ queryKey: ["flows", org, "values", metric], queryFn: async () => json<FlowValues>(await apiFetch(`${API_URL}/api/orgs/${org}/flows/values?metric=${metric}`)), refetchInterval: 30_000 });
 export async function saveFlows(org: string, design: FlowDesign) {
   return json<FlowDesign>(await apiFetch(`${API_URL}/api/orgs/${org}/flows`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(design) }));
 }

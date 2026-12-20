@@ -18,6 +18,15 @@ export type LnsServer = {
   mqttUsername: string | null;
   mqttTopic: string;
   mqttDownlinkTopic: string | null;
+  // ThingPark: the device profile and connection devices created from zc8 get by default
+  tpDefaultProfileId: string | null;
+  tpDefaultProfileName: string | null;
+  tpDefaultConnectionId: string | null;
+  tpDefaultConnectionName: string | null;
+  // the device profile new devices get, per LoRaWAN version and activation ("1.0.3:otaa" -> {id: external id, name})
+  defaultProfiles: Partial<Record<ProfileSlot, { id: string; name: string }>>;
+  // ThingPark: when zc8 created its MQTT connection there
+  tpConnectionCreatedAt: string | null;
   forwardUplinks: boolean;
   // ChirpStack (D53): one shared login, or a TLS connection per application with zc8-managed certificates
   mqttAuth: "password" | "certificates";
@@ -70,7 +79,8 @@ export type DeviceCommands = {
   canSend: boolean;
   reason: string | null;
   events: boolean;
-  downlink: { own: number | null; model: number | null } | null; // D116: LoRaWAN port -- the device's own, else the model's
+  // D116/D133: LoRaWAN port -- the device's own, else the model's, else its last uplink's, else the codec's
+  downlink: { own: number | null; model: number | null; lastUplink: number | null; codec: number | null } | null;
   link: { devEui: string; lastSeenAt: string | null; batteryLevel: number | null; rssi: number | null; snr: number | null; dr: number | null } | null;
   lastUplink: { at: string; sensorTypes: string[]; dr?: number | null; fCnt?: number | null } | null; // dr/fCnt: LoRaWAN only
   commands: { name: string; label: string; transport: "lorawan" | "nats"; params: Param[] }[];
@@ -122,7 +132,7 @@ export const lnsDevicesQuery = (org: string, server: string) =>
 export const deviceCommandsQuery = (org: string, device: string) =>
   queryOptions({ queryKey: ["device-commands", org, device], queryFn: async () => json<DeviceCommands>(await apiFetch(`${API_URL}/api/orgs/${org}/devices/${device}/commands`)) });
 
-export async function lnsCall<T = unknown>(org: string, method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
+export async function lnsCall<T = unknown>(org: string, method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) {
   return json<T>(
     await apiFetch(`${base(org)}${path}`, { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined }),
   );
@@ -193,3 +203,29 @@ export const CRON_PRESETS = [
 export const LNS_REGIONS = ["AU915", "US915", "EU868", "AS923", "AS923_2", "AS923_3", "AS923_4", "IN865", "KR920", "CN470", "RU864", "EU433"] as const;
 export const LNS_MAC_VERSIONS = ["LORAWAN_1_0_0", "LORAWAN_1_0_1", "LORAWAN_1_0_2", "LORAWAN_1_0_3", "LORAWAN_1_0_4", "LORAWAN_1_1_0"] as const;
 export const LNS_REG_PARAMS = ["A", "B", "RP002_1_0_0", "RP002_1_0_1", "RP002_1_0_2", "RP002_1_0_3", "RP002_1_0_4", "RP002_1_0_5"] as const;
+
+// A registry device's network server link (and the same DevEUI mirrored elsewhere) -- Devices › edit › Network server.
+export type LorawanVersion = "1.0.3" | "1.0.4";
+export type Activation = "otaa" | "abp";
+export type ProfileSlot = `${LorawanVersion}:${Activation}`;
+export const PROFILE_SLOTS: ProfileSlot[] = ["1.0.3:otaa", "1.0.3:abp", "1.0.4:otaa", "1.0.4:abp"];
+// The default device profile for a version + activation (ThingPark: else its single default)
+export const defaultProfileFor = (s: LnsServer | undefined, v: LorawanVersion, a: Activation) =>
+  s?.defaultProfiles?.[`${v}:${a}`] ?? (s?.provider === "thingpark" && s.tpDefaultProfileId ? { id: s.tpDefaultProfileId, name: s.tpDefaultProfileName ?? s.tpDefaultProfileId } : undefined);
+// A device's keys as zc8 keeps them: what is set, never a value
+export type KeyStatus = { activation: Activation; joinEui: string | null; devAddr: string | null; updatedAt: string } | null;
+export type DeviceKeysBody = { activation: "otaa"; appKey: string; joinEui?: string } | { activation: "abp"; devAddr: string; nwkSKey: string; appSKey: string };
+export const saveDeviceKeys = (org: string, deviceId: string, body: DeviceKeysBody) => lnsCall(org, "PUT", `/registry-devices/${deviceId}/keys`, body);
+export const createStandardProfiles = (org: string, server: string, region: string) =>
+  lnsCall<{ created: string[] }>(org, "POST", `/servers/${server}/standard-profiles`, { region });
+export const updateDeviceProfile = (org: string, server: string, profileId: string, body: Partial<{ name: string; region: string; macVersion: string; regParamsRevision: string; supportsOtaa: boolean; supportsClassC: boolean; uplinkInterval: number }>) =>
+  lnsCall(org, "PATCH", `/servers/${server}/device-profiles/${profileId}`, body);
+export const createThingParkConnection = (org: string, server: string) => lnsCall<{ name: string; matchedAsId: boolean }>(org, "POST", `/servers/${server}/thingpark/connection`);
+export type LnsDeviceLink = { keys: KeyStatus; devEui: string | null; link: { id: string; serverId: string; serverName: string; provider: LnsProvider; lastSeenAt: string | null } | null; alsoOn: { serverId: string; serverName: string; provider: LnsProvider }[] };
+export const lnsDeviceLinkQuery = (org: string, deviceId: string) =>
+  queryOptions({ queryKey: ["lns", org, "registry-device", deviceId], queryFn: async () => json<LnsDeviceLink>(await apiFetch(`${base(org)}/registry-devices/${deviceId}`)) });
+
+// ThingPark generic device profiles for the account's region (Integrations › Network servers › defaults).
+export type GenericProfiles = { region: string | null; versions: string[]; class: string; profiles: { id: string; name: string; score: number }[]; genericTotal: number };
+export const genericProfilesQuery = (org: string, server: string, cls: "A" | "C") =>
+  queryOptions({ queryKey: ["lns", org, server, "tp-generic", cls], queryFn: async () => json<GenericProfiles>(await apiFetch(`${base(org)}/servers/${server}/thingpark/generic-profiles?class=${cls}`)) });

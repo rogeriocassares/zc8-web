@@ -1,7 +1,7 @@
 // Places (DECISIONS.md D40, D93, D94). The places themselves are nodes of the asset tree (public.assets,
 // category "place": site > building > floor > room / zone, outdoor areas), so the same rows show on the map, in
 // Devices and in Energy/Water. A SPACE is a place people use (SPACE_KINDS: room, zone, area): it has a use, a
-// capacity, booking and access. A device is installed in a place (devices.asset_id), or at a measurement point /
+// capacity, booking and access. A device is installed in a place (devices.asset_id), or at a supply point /
 // equipment inside it. This schema only adds what the tree doesn't have:
 //
 //   place_details  each place's details (a floor's level, area in m2; a space's capacity, use, booking) and, for a

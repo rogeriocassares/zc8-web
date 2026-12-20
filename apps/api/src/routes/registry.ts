@@ -22,13 +22,15 @@
 import { hiddenTypes } from "../links/links";
 import { inventoryCodes, setDeviceInventory } from "../inventory/device-link";
 import { registerDevice, registerFailure } from "../devices/register";
-import { placeFailure, placeParentProblem, registerEquipment, registerPoint } from "../places/register";
+import { normalizePlaceCode, placeFailure, placeParentProblem, registerEquipment, registerSupplyPoint } from "../places/register";
+import { removeDevice } from "../devices/remove";
+import { attributeDevice, attributeMeter, builtInUtilities } from "../measure/attribute";
 import { locateAsset, locateDevice } from "../places/locate";
 import { Elysia, t } from "elysia";
 import { eq, and, desc, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client";
-import { assets, assetPlacements, deviceInstallations, devices, sensors, deviceBuses, modbusChannels, deviceModels, deviceVendors, deviceModelSensors, PLACE_KINDS, VISIBILITIES, type PlaceKind } from "../db/schema";
-import { isAircraftModel } from "@zc8/types";
+import { assets, assetPlacements, deviceInstallations, devices, sensors, deviceBuses, modbusChannels, deviceModels, deviceVendors, deviceModelSensors, deviceModelInputs, sensorTypes, supplyLinks, supplyServes, PLACE_KINDS, VISIBILITIES, type PlaceKind } from "../db/schema";
+import { MODBUS_MODELS, categoryOfType, hasModbus, isAircraftModel, measureOfType } from "@zc8/types";
 import { organization, user } from "../db/auth/schema";
 import { isDenied, legacyDataOrg, resolveAccess, type Access } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
@@ -75,15 +77,15 @@ async function registryAccess(request: Request, set: { status?: number | string 
   return access;
 }
 
-// D101: a measurement point is renamed or deleted from the place or equipment it is in -- Places' place view,
-// Inventory's equipment view -- so those apps' users reach these two routes for points only (team rights still apply).
-async function pointAccess(request: Request, set: { status?: number | string }, assetId: string): Promise<Access | { error: string }> {
+// D101/D129: a supply point is renamed, re-coded or deleted where it is listed -- Places' What's here, Energy / Water ›
+// Supply -- so those apps' users reach these two routes for supply points only (team rights still apply).
+async function supplyAccess(request: Request, set: { status?: number | string }, assetId: string): Promise<Access | { error: string }> {
   const full = await resolveAccess(request, ["devices"]);
   if (!isDenied(full)) return full;
   const any = await registryAccess(request, set, "install");
   if ("error" in any) return any;
   const [a] = await db.select({ category: assets.category }).from(assets).where(and(eq(assets.id, assetId), inOrg(assets.organization_id, any)));
-  if (a?.category !== "point") return (set.status = 403), { error: "edit places in Places and equipment in Inventory" };
+  if (a?.category !== "supply") return (set.status = 403), { error: "edit places in Places and equipment in Inventory" };
   set.status = 200;
   return any;
 }
@@ -206,22 +208,24 @@ async function assetOwner(id: string, access: Access) {
 }
 
 // Which LoRaWAN network server each device / gateway is on (the D30/D53 mirror's link), so the
-// Devices app can filter by it: provider = chirpstackv4 | thingpark, null = none.
+// Devices app can filter by it: provider = chirpstackv4 | thingpark, name = the server's own (an org may have several of
+// one kind), null = none.
 async function withNetworkServer<T extends { id: string }>(rows: T[]) {
-  type Link = { provider: string; name: string };
+  type Link = { id: string; provider: string; name: string };
   const links = rows.length
     ? ((await db
         .execute(
-          sql`select x.registry_device_id as id, s.provider, s.name from (
-                select registry_device_id, server_id from lns.devices where registry_device_id is not null
-                union all select registry_device_id, server_id from lns.gateways where registry_device_id is not null) x
-              join lns.servers s on s.id = x.server_id`,
+          sql`select x.registry_device_id as id, s.id as server_id, s.provider, s.name from (
+                select registry_device_id, server_id, last_seen_at from lns.devices where registry_device_id is not null
+                union all select registry_device_id, server_id, last_seen_at from lns.gateways where registry_device_id is not null) x
+              join lns.servers s on s.id = x.server_id
+              order by x.last_seen_at desc nulls last`,
         )
-        .catch(() => [])) as unknown as (Link & { id: string })[])
+        .catch(() => [])) as unknown as { id: string; server_id: string; provider: string; name: string }[])
     : [];
-  // A gateway on two servers (one offline) keeps the first link; good enough for a filter tag.
+  // On two servers (a gateway, or a device before D133's link fix): the one that heard from it last.
   const by = new Map<string, Link>();
-  for (const l of links) if (!by.has(l.id)) by.set(l.id, { provider: l.provider, name: l.name });
+  for (const l of links) if (!by.has(l.id)) by.set(l.id, { id: l.server_id, provider: l.provider, name: l.name });
   return rows.map((r) => ({ ...r, network_server: by.get(r.id) ?? null }));
 }
 
@@ -330,7 +334,7 @@ export const registry = new Elysia()
   .patch(
     "/api/registry/v0.1/assets/:id",
     async ({ params, body, request, set }) => {
-      const access = await pointAccess(request, set, params.id);
+      const access = await supplyAccess(request, set, params.id);
       if ("error" in access) return access;
       if (body.asset_slug !== undefined && !ASSET_SLUG_PATTERN.test(body.asset_slug)) {
         set.status = 400;
@@ -346,12 +350,24 @@ export const registry = new Elysia()
         set.status = 403;
         return NOT_YOURS;
       }
+      // D133: a supply point's type decides what it measures; becoming a condition (a reservoir's level) -- refused while
+      // others are fed by it, otherwise it serves nothing; D135: its own fed-by link stays (it hangs on the chain)
+      const measure = body.asset_type !== undefined ? measureOfType(body.asset_type) : null;
+      if (measure === "condition") {
+        const [fed] = await db.select({ id: supplyLinks.id }).from(supplyLinks).where(and(eq(supplyLinks.fed_by, params.id), isNull(supplyLinks.valid_to))).limit(1);
+        if (fed) return (set.status = 409), { error: "supply points are fed by this one: move them before making it a condition (a level)" };
+      }
       try {
-        const [row] = await db
-          .update(assets)
-          .set({ ...body, updated_at: new Date() })
-          .where(and(eq(assets.id, params.id), inOrg(assets.organization_id, access)))
-          .returning();
+        const [row] = await db.transaction(async (tx) => {
+          if (measure === "condition") {
+            await tx.delete(supplyServes).where(eq(supplyServes.supply_id, params.id));
+          }
+          return tx
+            .update(assets)
+            .set({ ...body, ...(body.code !== undefined ? { code: normalizePlaceCode(body.code) } : {}), ...(measure ? { measure: measure === "condition" ? "condition" : null } : {}), updated_at: new Date() })
+            .where(and(eq(assets.id, params.id), inOrg(assets.organization_id, access)))
+            .returning();
+        });
         if (!row) {
           set.status = 404;
           return { error: "asset not found" };
@@ -378,13 +394,15 @@ export const registry = new Elysia()
         team_id: t.Optional(t.Nullable(t.String({ format: "uuid" }))),
         asset_coords: t.Optional(t.Nullable(coordsSchema)),
         parent_asset_id: t.Optional(t.Nullable(t.String())),
+        // D129: a supply point's code ("QGBT-A"), formatted like a place's; null clears it
+        code: t.Optional(t.Nullable(t.String({ maxLength: 40 }))),
       }),
     }
   )
   .delete(
     "/api/registry/v0.1/assets/:id",
     async ({ params, request, set }) => {
-      const access = await pointAccess(request, set, params.id);
+      const access = await supplyAccess(request, set, params.id);
       if ("error" in access) return access;
       const current = await assetOwner(params.id, access);
       if (!current) {
@@ -436,8 +454,11 @@ export const registry = new Elysia()
     const rows = await db.select().from(devices).where(and(inOrg(devices.organization_id, access), await deviceVisible(access)));
     // D81: each device's inventory number (its inventory item), when it has one
     const codes = await inventoryCodes(access.kind === "user" ? access.orgId : null, rows.map((r) => r.id));
+    // D137: what its catalog model is (an energy meter, a hydrometer, a Modbus gateway...): the supply editor offers meters only
+    const models = rows.length ? await db.select({ code: deviceModels.code, type: deviceModels.equipment_type }).from(deviceModels).where(inArray(deviceModels.code, [...new Set(rows.map((r) => r.device_model))])) : [];
+    const typeOf = new Map(models.map((m) => [m.code, m.type]));
     // D100: its item's id too -- Devices links to it; the number is changed in Inventory once given
-    return withNetworkServer(rows.map((r) => ({ ...r, inventory_code: codes.get(r.id)?.code ?? null, inventory_item_id: codes.get(r.id)?.itemId ?? null })));
+    return withNetworkServer(rows.map((r) => ({ ...r, equipment_type: typeOf.get(r.device_model) ?? null, inventory_code: codes.get(r.id)?.code ?? null, inventory_item_id: codes.get(r.id)?.itemId ?? null })));
   })
   // Last activity of every device the caller sees, and the newest value of each of its sensor types
   // (the Devices app's "Last activity" / "Last value" columns). Sources, freshest wins:
@@ -665,24 +686,27 @@ export const registry = new Elysia()
         const [a] = await db.select({ id: assets.id, mobile: assets.mobile, category: assets.category, team_id: assets.team_id }).from(assets).where(and(eq(assets.id, body.asset_id), eq(assets.organization_id, access.orgId)));
         if (!a) {
           set.status = 400;
-          return { error: "place, point or equipment not found in this organization" };
+          return { error: "place, supply point, vehicle or equipment not found in this organization" };
         }
         mobileTarget = a.mobile;
         target = a;
       }
-      // D94: install at a NEW measurement point inside the chosen place or equipment ("Water inlet - Bloco A")
-      if (body.point && !target) return (set.status = 400), { error: "a new measurement point needs asset_id: the place or equipment it is in" };
-      if (!body.point && (body.asset_id ?? null) === d.asset_id) return { ok: true, unchanged: true };
+      // D129 option B: supply is measured at supply points. A device that measures energy / water / gas by itself goes to
+      // one -- `supply` makes it in the chosen place (or in the chosen supply point: a circuit in a panel) first -- never
+      // straight into a room or a floor.
+      if (body.supply && target?.category !== "place" && target?.category !== "supply") return (set.status = 400), { error: "a new supply point needs asset_id: the place (or supply point) it is in" };
+      if (body.supply?.type && categoryOfType(body.supply.type) !== "supply") return (set.status = 400), { error: `${body.supply.type} is not a supply point type (a panel, a circuit, a tank, a water entrance...)` };
+      if (target?.category === "place" && !body.supply) {
+        const u = await builtInUtilities(db, access.orgId, d.id);
+        if (u.length) return (set.status = 409), { error: `this device measures ${u.join(" and ")}: install it at a supply point (a panel, a tank, a water entrance) -- create one in this place`, code: "needs_supply_point", utilities: u };
+      }
+      if (!body.supply && (body.asset_id ?? null) === d.asset_id) return { ok: true, unchanged: true };
       try {
         await db.transaction(async (tx) => {
           let assetId = body.asset_id ?? null;
-          if (body.point && target) {
-            // D127: the point it measures there -- reused when one of that name is already in the target (a second meter, a
-            // swap), else made with what it measures (consumption / condition) and its supply
-            const name = body.point.name.trim();
-            const [same] = await tx.select({ id: assets.id }).from(assets).where(and(eq(assets.organization_id, access.orgId), eq(assets.parent_asset_id, target.id), eq(assets.category, "point"), sql`lower(${assets.asset_name}) = lower(${name})`));
-            assetId = same?.id ?? (await registerPoint(tx, { orgId: access.orgId, name, type: body.point.type ?? null, parentId: target.id, teamId: target.team_id, measure: body.point.measure === "condition" ? "condition" : null })).id;
-            if (!same && body.point.utility) await tx.update(assets).set({ utility: body.point.utility }).where(eq(assets.id, assetId));
+          if (body.supply && target) {
+            const sp = await registerSupplyPoint(tx, { orgId: access.orgId, teamId: target.team_id, name: body.supply.name, type: body.supply.type ?? null, code: body.supply.code ?? null, parentId: target.id, createdBy: access.userId });
+            assetId = sp.id;
           }
           await tx.execute(sql`select set_config('zc8.install_by', ${access.userId}, true), set_config('zc8.install_note', ${body.note?.trim() || ""}, true)`);
           await tx.update(devices).set({ asset_id: assetId, updated_at: new Date() }).where(eq(devices.id, d.id));
@@ -695,7 +719,9 @@ export const registry = new Elysia()
           );
           // D93: a tracker on a mobile asset (a vehicle) reports the vehicle's position: class vehicle (2-year retention),
           // unless the device already says otherwise
-          if (mobileTarget && !body.point) await tx.update(devices).set({ data_class: "vehicle" }).where(and(eq(devices.id, d.id), isNull(devices.data_class)));
+          if (mobileTarget) await tx.update(devices).set({ data_class: "vehicle" }).where(and(eq(devices.id, d.id), isNull(devices.data_class)));
+          // D128/D129: its supply sensors to the supply point it is at (or its meters' supply points)
+          await attributeDevice(tx, access.orgId, d.id);
         });
       } catch (e) {
         const f = placeFailure(e);
@@ -709,35 +735,83 @@ export const registry = new Elysia()
       body: t.Object({
         asset_id: t.Nullable(t.String({ format: "uuid" })),
         note: t.Optional(t.String({ maxLength: 500 })),
-        point: t.Optional(t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), type: t.Optional(t.Nullable(t.String({ maxLength: 40 }))), measure: t.Optional(oneOf(["consumption", "condition"])), utility: t.Optional(t.Nullable(oneOf(["energy", "water", "gas"]))) })),
+        // D129 option B: a new supply point in the chosen place or supply point (asset_id), the device installed at it
+        supply: t.Optional(t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), type: t.Optional(t.Nullable(t.String({ maxLength: 60 }))), code: t.Optional(t.Nullable(t.String({ maxLength: 40 }))) })),
       }),
       detail: { summary: "Install, move or remove a device (D86)", tags: ["registry"] },
     },
   )
-  // D94: a measurement point -- what is measured and where -- in a place or in equipment (a panel). Same right as
-  // editing that place/equipment's team rows. Usually made while installing a meter (PUT .../installation, point).
-  .post(
-    "/api/registry/v0.1/points",
-    async ({ body, request, set }) => {
+  // D128: what each of a device's sensors measures -- its type's supply (utility, role), the input it comes through,
+  // the meter wired to it and the supply point it is attributed to (D129) -- plus the model's inputs.
+  .get(
+    "/api/registry/v0.1/devices/:id/measures",
+    async ({ params, request, set }) => {
       const access = await registryAccess(request, set);
       if ("error" in access) return access;
+      const [d] = await db.select({ id: devices.id, model: devices.device_model, orgId: devices.organization_id }).from(devices).where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access), await deviceVisible(access)));
+      if (!d) return (set.status = 404), { error: "device not found" };
+      const rows = await db
+        .select({ id: sensors.id, type: sensors.sensor_type, name: sensors.sensor_name, index: sensors.device_index, input: sensors.input, meterId: sensors.meter_id, supplyId: sensors.asset_id, utility: sensorTypes.supply_utility, role: sensorTypes.supply_role, modbusMeter: modbusChannels.meter_asset_id })
+        .from(sensors)
+        .innerJoin(sensorTypes, eq(sensorTypes.code, sensors.sensor_type))
+        .leftJoin(modbusChannels, eq(modbusChannels.sensor_id, sensors.id))
+        .where(eq(sensors.device_id, d.id))
+        .orderBy(sensors.sensor_type, sensors.device_index);
+      const inputs = await db.select({ input: deviceModelInputs.input, kind: deviceModelInputs.kind, types: deviceModelInputs.sensor_types, note: deviceModelInputs.note }).from(deviceModelInputs).where(eq(deviceModelInputs.model_code, d.model));
+      const ids = [...new Set(rows.flatMap((r) => [r.supplyId, r.meterId ?? r.modbusMeter]).filter((x): x is string => !!x))];
+      const nodes = ids.length ? await db.select({ id: assets.id, name: assets.asset_name, type: assets.asset_type, category: assets.category, utility: assets.utility, ancestors: assets.ancestors }).from(assets).where(and(eq(assets.organization_id, d.orgId), inArray(assets.id, ids))) : [];
+      const up = [...new Set(nodes.flatMap((n) => n.ancestors))];
+      const names = new Map((up.length ? await db.select({ id: assets.id, name: assets.asset_name, code: assets.code }).from(assets).where(inArray(assets.id, up)) : []).map((r) => [r.id, r.code ? `${r.code} · ${r.name}` : r.name]));
+      const byId = new Map(nodes.map((n) => [n.id, { id: n.id, name: n.name, type: n.type, category: n.category, utility: n.utility, path: [...n.ancestors.map((a) => names.get(a) ?? ""), n.name].filter(Boolean).join(" › ") }]));
+      const inputOf = (type: string, input: string | null, modbus: boolean) => input ?? inputs.find((i) => i.types.includes(type))?.input ?? (modbus ? (inputs.find((i) => i.kind === "rs485")?.input ?? "rs485") : null);
+      return {
+        inputs,
+        sensors: rows.map((r) => ({
+          id: r.id,
+          type: r.type,
+          name: r.name,
+          index: r.index,
+          input: inputOf(r.type, r.input, r.modbusMeter !== null),
+          supply: r.utility ? { utility: r.utility, role: r.role } : null,
+          meter: byId.get(r.meterId ?? r.modbusMeter ?? "") ?? null,
+          supplyPoint: byId.get(r.supplyId ?? "") ?? null,
+        })),
+      };
+    },
+    { params: idParam, detail: { summary: "What a device's sensors measure, and where (D128)", tags: ["registry"] } },
+  )
+  // D128: wire the sensors of one of the device's inputs to a meter (null = nothing wired), then re-attribute.
+  .put(
+    "/api/registry/v0.1/devices/:id/inputs/:input",
+    async ({ params, body, request, set }) => {
+      const access = await registryAccess(request, set, "install");
+      if ("error" in access) return access;
       if (access.kind !== "user") return (set.status = 403), { error: "users only" };
-      const [p] = await db.select({ id: assets.id, team_id: assets.team_id }).from(assets).where(and(eq(assets.id, body.parent_id), eq(assets.organization_id, access.orgId)));
-      if (!p) return (set.status = 400), { error: "place or equipment not found in this organization" };
-      if (!canEditTeamRow(await teamRights(access), p.team_id)) return (set.status = 403), NOT_YOURS;
-      try {
-        const row = await db.transaction((tx) => registerPoint(tx, { orgId: access.orgId, name: body.name, type: body.type ?? null, parentId: p.id, teamId: p.team_id, coords: body.coords ?? null, measure: body.measure ?? null }));
-        set.status = 201;
-        return row;
-      } catch (e) {
-        const f = placeFailure(e);
-        if (!f) throw e;
-        return (set.status = f.status), { error: f.error };
+      const [d] = await db.select({ id: devices.id, team_id: devices.team_id, model: devices.device_model }).from(devices).where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access), await deviceVisible(access)));
+      if (!d) return (set.status = 404), { error: "device not found" };
+      if (!canEditTeamRow(await teamRights(access), d.team_id)) return (set.status = 403), { error: "only org owners/admins and the device's team leads wire its inputs" };
+      const [inp] = await db.select({ types: deviceModelInputs.sensor_types, kind: deviceModelInputs.kind }).from(deviceModelInputs).where(and(eq(deviceModelInputs.model_code, d.model), eq(deviceModelInputs.input, params.input)));
+      if (!inp) return (set.status = 400), { error: "this model has no such input" };
+      if (inp.kind === "rs485") return (set.status = 400), { error: "RS-485 meters are added with their profile (Add meter)" };
+      if (body.meter_id) {
+        const [m] = await db.select({ c: assets.category }).from(assets).where(and(eq(assets.id, body.meter_id), eq(assets.organization_id, access.orgId)));
+        if (m?.c !== "meter") return (set.status = 400), { error: "meter_id must be a meter" };
       }
+      return db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('zc8.install_by', ${access.userId}, true), set_config('zc8.install_note', ${body.note?.trim() || "wired"}, true)`);
+        const wired = await tx
+          .update(sensors)
+          .set({ meter_id: body.meter_id, input: params.input, updated_at: new Date() })
+          .where(and(eq(sensors.device_id, d.id), or(eq(sensors.input, params.input), and(isNull(sensors.input), inArray(sensors.sensor_type, inp.types.length ? inp.types : ["-"])))))
+          .returning({ id: sensors.id });
+        const r = await attributeDevice(tx, access.orgId, d.id);
+        return { ok: true, sensors: wired.length, attributed: r.attributed };
+      });
     },
     {
-      body: t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), parent_id: t.String({ format: "uuid" }), type: t.Optional(t.Nullable(t.String({ maxLength: 40 }))), coords: t.Optional(t.Nullable(coordsSchema)), measure: t.Optional(t.Nullable(oneOf(["consumption", "condition"]))) }),
-      detail: { summary: "Create a measurement point (D94; measure: consumption or condition, D127)", tags: ["registry"] },
+      params: t.Object({ id: t.String({ format: "uuid" }), input: t.String({ maxLength: 40 }) }),
+      body: t.Object({ meter_id: t.Nullable(t.String({ format: "uuid" })), note: t.Optional(t.String({ maxLength: 500 })) }),
+      detail: { summary: "Wire a device input to a meter (D128)", tags: ["registry"] },
     },
   )
   // D93: where a device or an asset is -- followed, never typed: device -> asset -> place tree (+ GPS for mobile assets).
@@ -781,8 +855,8 @@ export const registry = new Elysia()
     },
     { params: idParam, detail: { summary: "Where an equipment asset has stood, and when (D93)", tags: ["registry"] } },
   )
-  // Move equipment (the database closes the open placement and opens the next; this route adds who and why), or put a
-  // measurement point where it really is (points keep no placement history: they don't move, they get corrected).
+  // Move equipment, a meter, a vehicle or a supply point (the database closes the open placement and opens the next;
+  // this route adds who and why).
   .put(
     "/api/registry/v0.1/assets/:id/placement",
     async ({ params, body, request, set }) => {
@@ -791,13 +865,15 @@ export const registry = new Elysia()
       if (access.kind !== "user") return (set.status = 403), { error: "users only" };
       const [a] = await db.select({ id: assets.id, category: assets.category, team_id: assets.team_id, parent: assets.parent_asset_id }).from(assets).where(and(eq(assets.id, params.id), eq(assets.organization_id, access.orgId)));
       if (!a) return (set.status = 404), { error: "asset not found" };
-      if (a.category !== "equipment" && a.category !== "point") return (set.status = 400), { error: "only equipment and measurement points move here; places are arranged in Places" };
+      if (!["equipment", "supply", "meter", "vehicle"].includes(a.category ?? "")) return (set.status = 400), { error: "only supply points, meters, vehicles and equipment move here; places are arranged in Places" };
       if (!canEditTeamRow(await teamRights(access), a.team_id)) return (set.status = 403), { error: "only org owners/admins and the asset's team leads can move it" };
       if ((body.parent_id ?? null) === a.parent) return { ok: true, unchanged: true };
       try {
         await db.transaction(async (tx) => {
           await tx.execute(sql`select set_config('zc8.place_by', ${access.userId}, true), set_config('zc8.place_note', ${body.note?.trim() || ""}, true)`);
           await tx.update(assets).set({ parent_asset_id: body.parent_id ?? null, updated_at: new Date() }).where(eq(assets.id, a.id));
+          // D128: what a meter's wired sensors (and the devices at its supply point) measure follows it
+          if (a.category === "meter") await attributeMeter(tx, access.orgId, a.id);
         });
       } catch (e) {
         const f = placeFailure(e);
@@ -806,10 +882,10 @@ export const registry = new Elysia()
       }
       return { ok: true };
     },
-    { params: idParam, body: t.Object({ parent_id: t.Nullable(t.String({ format: "uuid" })), note: t.Optional(t.String({ maxLength: 500 })) }), detail: { summary: "Move equipment (D93)", tags: ["registry"] } },
+    { params: idParam, body: t.Object({ parent_id: t.Nullable(t.String({ format: "uuid" })), note: t.Optional(t.String({ maxLength: 500 })) }), detail: { summary: "Move equipment, a meter, a vehicle or a supply point (D93, D129)", tags: ["registry"] } },
   )
-  // Classify an asset made before D93 (category null): a place (kind), a measurement point (what it measures; must be
-  // in a place or equipment -- D94) or equipment (type, mobile). Org owners/admins.
+  // Classify an asset made before D93 (category null): a place (kind), a supply point (in a place), a meter, a vehicle or
+  // equipment (type, mobile). Org owners/admins.
   .patch(
     "/api/registry/v0.1/assets/:id/classify",
     async ({ params, body, request, set }) => {
@@ -827,13 +903,13 @@ export const registry = new Elysia()
         const bad = placeParentProblem(type as PlaceKind, p ?? null);
         if (bad) return (set.status = 400), { error: bad };
       } else if (type && (PLACE_KINDS as readonly string[]).includes(type)) return (set.status = 400), { error: `"${type}" is a place kind` };
-      if (body.category === "point" && !a.parent_asset_id) return (set.status = 400), { error: "a measurement point must be in a place or in equipment: move it there first" };
+      if (body.category === "supply" && !a.parent_asset_id) return (set.status = 400), { error: "a supply point is in a place: move it there first" };
       try {
         await db.transaction(async (tx) => {
           await tx.execute(sql`select set_config('zc8.place_by', ${access.userId}, true), set_config('zc8.place_note', 'classified', true)`);
           await tx
             .update(assets)
-            .set({ category: body.category, asset_type: type ?? a.asset_type, mobile: body.category === "equipment" ? !!body.mobile : false, ...(body.name ? { asset_name: body.name.trim() } : {}), updated_at: new Date() })
+            .set({ category: body.category, asset_type: type ?? a.asset_type, mobile: body.category === "vehicle" || (body.category === "equipment" && !!body.mobile), ...(body.name ? { asset_name: body.name.trim() } : {}), updated_at: new Date() })
             .where(eq(assets.id, a.id));
         });
       } catch (e) {
@@ -845,8 +921,8 @@ export const registry = new Elysia()
     },
     {
       params: idParam,
-      body: t.Object({ category: oneOf(["place", "point", "equipment"]), type: t.Optional(t.String({ maxLength: 60 })), mobile: t.Optional(t.Boolean()), name: t.Optional(t.String({ minLength: 1, maxLength: 120 })) }),
-      detail: { summary: "Classify an asset as a place, a measurement point or equipment (D93/D94)", tags: ["registry"] },
+      body: t.Object({ category: oneOf(["place", "supply", "meter", "vehicle", "equipment"]), type: t.Optional(t.String({ maxLength: 60 })), mobile: t.Optional(t.Boolean()), name: t.Optional(t.String({ minLength: 1, maxLength: 120 })) }),
+      detail: { summary: "Classify an asset as a place, a supply point, a meter, a vehicle or equipment (D93/D129)", tags: ["registry"] },
     },
   )
   // A device's own fields. Where it is installed is PUT .../installation (D100), never this.
@@ -875,7 +951,7 @@ export const registry = new Elysia()
         }
       }
       // D100: where a device is installed changes in one place only -- PUT .../devices/:id/installation (who, why,
-      // measurement point, floor-plan pin). Sending the current asset_id back is harmless.
+      // supply point, floor-plan pin). Sending the current asset_id back is harmless.
       if (body.asset_id !== undefined && (body.asset_id ?? null) !== current.asset_id) {
         set.status = 400;
         return { error: "install, move or remove a device with PUT /api/registry/v0.1/devices/:id/installation" };
@@ -923,12 +999,16 @@ export const registry = new Elysia()
     async ({ params, request, set }) => {
       const access = await registryAccess(request, set);
       if ("error" in access) return access;
-      const [row] = await db.delete(devices).where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access))).returning({ id: devices.id });
-      if (!row) {
-        set.status = 404;
-        return { error: "device not found" };
+      if (access.kind !== "user") {
+        // the service token: a plain registry delete (no network server, no item -- internal callers only)
+        const [row] = await db.delete(devices).where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access))).returning({ id: devices.id });
+        if (!row) return (set.status = 404), { error: "device not found" };
+        return row;
       }
-      return row;
+      // D143: the device, its network-server copies and its Inventory item go together
+      const r = await removeDevice(access.orgId, params.id);
+      if (!r.ok) return (set.status = r.status), { error: r.error };
+      return { id: params.id, removed: r.removed };
     },
     { params: idParam }
   )
@@ -1091,13 +1171,17 @@ export const registry = new Elysia()
       // Channels/buses have no organization_id of their own -- they inherit the device's. Both
       // ends must be in the caller's org, and the sensor must actually belong to that device.
       const [sensor] = await db
-        .select({ id: sensors.id })
+        .select({ id: sensors.id, model: devices.device_model })
         .from(sensors)
         .innerJoin(devices, eq(devices.id, sensors.device_id))
         .where(and(eq(sensors.id, body.sensor_id), eq(sensors.device_id, body.device_id), inOrg(devices.organization_id, access)));
       if (!sensor) {
         set.status = 400;
         return { error: "sensor_id does not reference an existing sensor on device_id" };
+      }
+      if (!hasModbus(sensor.model)) {
+        set.status = 400;
+        return { error: `${sensor.model} has no Modbus port (only ${MODBUS_MODELS.join(", ")})` };
       }
       try {
         // Reuse this device's existing bus of the same type if one exists — a device can have

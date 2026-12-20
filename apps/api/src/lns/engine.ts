@@ -57,24 +57,43 @@ export class CommandError extends Error {}
 
 // ---------------------------------------------------------------- resolution
 
+// The network-server device commands go through: the one linked to this registry device, else (an older mirror row not
+// linked yet) the one with its DevEUI. The same DevEUI can be mirrored on two network servers after a move.
 export async function lnsLink(device: Pick<Device, "id" | "organization_id" | "dev_eui">) {
-  const [link] = await db
+  const rows = await db
     .select({ device: lnsDevices, server: lnsServers })
     .from(lnsDevices)
     .innerJoin(lnsServers, eq(lnsServers.id, lnsDevices.serverId))
     .where(
       and(
         eq(lnsDevices.organizationId, device.organization_id),
-        device.dev_eui ? eq(lnsDevices.devEui, device.dev_eui.toLowerCase()) : eq(lnsDevices.registryDeviceId, device.id),
+        device.dev_eui ? or(eq(lnsDevices.devEui, device.dev_eui.toLowerCase()), eq(lnsDevices.registryDeviceId, device.id)) : eq(lnsDevices.registryDeviceId, device.id),
       ),
     );
-  return link ?? null;
+  // several linked rows (an older mirror re-linked before D133): the one that heard from the device last
+  const linked = rows.filter((r) => r.device.registryDeviceId === device.id).sort((a, b) => (b.device.lastSeenAt?.getTime() ?? 0) - (a.device.lastSeenAt?.getTime() ?? 0))[0];
+  if (linked) return linked;
+  // unlinked mirror rows: only when exactly one exists and no other is linked elsewhere to this device
+  const free = rows.filter((r) => !r.device.registryDeviceId);
+  return free.length === 1 ? free[0]! : null;
 }
 
-// D116: the port a device takes commands on -- its own (lns.devices.downlink_f_port), else its model's, else the codec's.
+// The fPort of a network-server device's last uplink that carried one (D133: the default downlink port).
+export async function lastUplinkPort(lnsDeviceId: string): Promise<number | null> {
+  const [u] = await db
+    .select({ fPort: lnsUplinks.fPort })
+    .from(lnsUplinks)
+    .where(and(eq(lnsUplinks.lnsDeviceId, lnsDeviceId), gt(lnsUplinks.fPort, 0)))
+    .orderBy(desc(lnsUplinks.receivedAt))
+    .limit(1);
+  return u?.fPort ?? null;
+}
+
+// D116/D133: the port a device takes commands on -- its own (lns.devices.downlink_f_port), else its model's, else the
+// port of its last uplink, else the codec's.
 async function downlinkPort(device: Pick<Device, "id" | "organization_id" | "dev_eui">, cap: { downlinkFPort: number | null } | null, fallback?: number) {
   const link = await lnsLink(device);
-  return link?.device.downlinkFPort ?? cap?.downlinkFPort ?? fallback;
+  return link?.device.downlinkFPort ?? cap?.downlinkFPort ?? (link ? await lastUplinkPort(link.device.id) : null) ?? (fallback || undefined);
 }
 
 async function capability(model: string) {
@@ -109,8 +128,18 @@ async function resolveCommand(device: Device, name: string, params: Record<strin
   if (!codec || !action) throw new CommandError(`unknown command ${name} for ${device.device_model}`);
   const cap = await capability(device.device_model);
   try {
+    // a meter on MQTT (D109): the action's message, queued for after the meter's next message (advanceMqtt)
+    if (codec.mqtt) {
+      if (!action.mqtt) throw new CommandError(`${name} has no MQTT form for ${device.device_model}`);
+      const serial = device.serial_number?.trim();
+      if (!serial) throw new CommandError("set the meter's serial number first: it names the MQTT topic the meter takes commands on");
+      const m = action.mqtt(params, serial);
+      return { transport: "lorawan", label: action.label, step: { label: action.label, fPort: 0, payloadB64: "", confirmed: false, expect: action.expect?.(params), mqtt: m } };
+    }
     const bytes = action.encode(params);
-    return { transport: "lorawan", label: action.label, step: { label: action.label, fPort: (await downlinkPort(device, cap, codec.fPort))!, payloadB64: toB64(bytes), confirmed: true, expect: action.expect?.(params) } };
+    const fPort = await downlinkPort(device, cap, codec.fPort);
+    if (!fPort) throw new CommandError(`set the ${device.device_model} downlink port first (the device's Commands panel, or Platform › LoRaWAN models for every one)`);
+    return { transport: "lorawan", label: action.label, step: { label: action.label, fPort, payloadB64: toB64(bytes), confirmed: true, expect: action.expect?.(params) } };
   } catch (err) {
     if (err instanceof CodecError) throw new CommandError(err.message);
     throw err;

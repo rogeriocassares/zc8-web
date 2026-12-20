@@ -25,7 +25,11 @@ export type ProfileRegister = {
   exponent?: string; // key of the scale-exponent register (Schneider PM800)
   transform?: "pf4q";
   conversion?: string;
+  // D130: a value scaled by the METER's own rating (ABB ETE-30: raw × the meter's primary current / 16384): scale × rating
+  rating?: RatingKind;
 };
+export type RatingKind = "current" | "voltage" | "power";
+export type Ratings = Partial<Record<RatingKind, number>>;
 export type ProfileDefault = {
   channel: number;
   name: string;
@@ -39,6 +43,7 @@ export type ProfileDefault = {
   exponentChannel?: number; // a default channel number
   transform?: "pf4q";
   second?: { key: string; sensorType: string; scale?: number };
+  rating?: RatingKind;
 };
 export type MeterProfile = {
   code: string;
@@ -50,7 +55,12 @@ export type MeterProfile = {
   unmapped: number; // registers in the source maps with no zc8 sensor type yet
   registers: ProfileRegister[];
   defaults: ProfileDefault[];
+  // D130: what each rating means for this model (set per meter in its Meter settings)
+  ratings?: Partial<Record<RatingKind, string>>;
 };
+
+// The ratings a profile's registers need (a meter must have them set before a device reads it).
+export const ratingKinds = (p: MeterProfile): RatingKind[] => [...new Set(p.registers.map((r) => r.rating).filter((x): x is RatingKind => !!x))];
 
 export const PROFILES = (data as { profiles: MeterProfile[] }).profiles;
 export const profileByCode = (code: string) => PROFILES.find((p) => p.code === code);
@@ -81,8 +91,15 @@ export const channelName = (s: string) =>
 
 // Channels for a meter at `slaveId`, numbered from the free channels of the UC100 (`used` = taken numbers).
 // `keys`: the registers wanted (undefined = the profile's default channel set, as the workbook lists it).
-export function planMeter(p: MeterProfile, slaveId: number, used: Set<number>, keys?: string[]): PlannedChannel[] {
+export function planMeter(p: MeterProfile, slaveId: number, used: Set<number>, keys?: string[], ratings: Ratings = {}): PlannedChannel[] {
   if (!Number.isInteger(slaveId) || slaveId < 1 || slaveId > 247) throw new PlanError("slave id must be 1-247");
+  // D130: a value scaled by the meter's own rating -- its scale is the profile's times that rating
+  const rated = (scale: number | undefined, kind: RatingKind | undefined) => {
+    if (!kind) return scale;
+    const r = ratings[kind];
+    if (!(typeof r === "number" && r > 0)) throw new PlanError(`${p.model}: set the meter's ${kind} rating first (its Inventory item › Meter settings): ${p.ratings?.[kind] ?? kind}`);
+    return (scale ?? 1) * r;
+  };
   const free = Array.from({ length: 32 }, (_, i) => i + 1).filter((n) => !used.has(n));
   const take = () => {
     const n = free.shift();
@@ -97,7 +114,7 @@ export function planMeter(p: MeterProfile, slaveId: number, used: Set<number>, k
     const renumber = new Map<number, number>();
     for (const d of p.defaults) renumber.set(d.channel, take());
     for (const d of p.defaults) {
-      const values: PlannedValue[] = [{ offset: 0, registerKey: d.name, sensorType: claim(d.sensorType), scale: d.scale, exponentChannel: d.exponentChannel ? renumber.get(d.exponentChannel) : undefined, transform: d.transform }];
+      const values: PlannedValue[] = [{ offset: 0, registerKey: d.name, sensorType: claim(d.sensorType), scale: rated(d.scale, d.rating), exponentChannel: d.exponentChannel ? renumber.get(d.exponentChannel) : undefined, transform: d.transform }];
       if (d.second) {
         const st = claim(d.second.sensorType);
         if (st) values.push({ offset: 1, registerKey: d.second.key, sensorType: st, scale: d.second.scale });
@@ -129,10 +146,10 @@ export function planMeter(p: MeterProfile, slaveId: number, used: Set<number>, k
     const pair = next && next.registerType === r.registerType && next.sign === r.sign && next.address === r.address + typeWords(r.registerType) && !next.key.startsWith("Escala_") && !r.key.startsWith("Escala_");
     const ch = take();
     channelOf.set(r.key, ch);
-    const values: PlannedValue[] = [{ offset: 0, registerKey: r.key, sensorType: r.key.startsWith("Escala_") ? null : claim(r.sensorType), scale: r.scale, transform: r.transform }];
+    const values: PlannedValue[] = [{ offset: 0, registerKey: r.key, sensorType: r.key.startsWith("Escala_") ? null : claim(r.sensorType), scale: rated(r.scale, r.rating), transform: r.transform }];
     if (pair) {
       channelOf.set(next.key, ch);
-      values.push({ offset: 1, registerKey: next.key, sensorType: claim(next.sensorType), scale: next.scale, transform: next.transform });
+      values.push({ offset: 1, registerKey: next.key, sensorType: claim(next.sensorType), scale: rated(next.scale, next.rating), transform: next.transform });
       i++;
     }
     out.push({ channel: ch, name: channelName(r.key), slaveId, address: r.address, registerType: r.registerType, quantity: values.length, sign: r.sign, values });

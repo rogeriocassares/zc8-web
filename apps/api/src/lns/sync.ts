@@ -91,18 +91,7 @@ export async function syncServer(s: Server, opts: { force?: boolean } = {}) {
     const profIds = profiles.map((p) => p.id);
     if (profIds.length) await db.delete(lnsDeviceProfiles).where(and(eq(lnsDeviceProfiles.serverId, s.id), notInArray(lnsDeviceProfiles.externalId, profIds)));
     // Auto-link by DevEUI to the org's registry devices.
-    const unlinked = await db.select({ id: lnsDevices.id, devEui: lnsDevices.devEui }).from(lnsDevices).where(and(eq(lnsDevices.serverId, s.id), isNull(lnsDevices.registryDeviceId)));
-    if (unlinked.length) {
-      const reg = await db
-        .select({ id: devices.id, devEui: sql<string>`lower(${devices.dev_eui})` })
-        .from(devices)
-        .where(and(eq(devices.organization_id, s.organizationId), inArray(sql`lower(${devices.dev_eui})`, unlinked.map((u) => u.devEui))));
-      const byEui = new Map(reg.map((r) => [r.devEui, r.id]));
-      for (const u of unlinked) {
-        const rid = byEui.get(u.devEui);
-        if (rid) await db.update(lnsDevices).set({ registryDeviceId: rid }).where(eq(lnsDevices.id, u.id));
-      }
-    }
+    await linkDevices(s);
     const gateways = await syncGatewaysOf(s, cs, force);
     await db.update(lnsServers).set({ lastSyncAt: now, lastError: null }).where(eq(lnsServers.id, s.id));
     // New applications get their MQTT certificate right away (certificate mode, D53).
@@ -207,14 +196,22 @@ async function linkGateways(s: Server) {
   }
 }
 
-// Link mirrored devices to the org's registry devices by DevEUI.
+// Link mirrored devices to the org's registry devices by DevEUI -- only registry devices not linked on any network server
+// yet: after a move (D131) the old server's row stays unlinked (D133: re-linking it here sent commands and the Live data
+// tag to the server the device had left).
 async function linkDevices(s: Server) {
   const unlinked = await db.select({ id: lnsDevices.id, devEui: lnsDevices.devEui }).from(lnsDevices).where(and(eq(lnsDevices.serverId, s.id), isNull(lnsDevices.registryDeviceId)));
   if (!unlinked.length) return;
   const reg = await db
     .select({ id: devices.id, devEui: sql<string>`lower(${devices.dev_eui})` })
     .from(devices)
-    .where(and(eq(devices.organization_id, s.organizationId), inArray(sql`lower(${devices.dev_eui})`, unlinked.map((u) => u.devEui))));
+    .where(
+      and(
+        eq(devices.organization_id, s.organizationId),
+        inArray(sql`lower(${devices.dev_eui})`, unlinked.map((u) => u.devEui)),
+        sql`not exists (select 1 from lns.devices l where l.registry_device_id = ${devices.id})`,
+      ),
+    );
   const byEui = new Map(reg.map((r) => [r.devEui, r.id]));
   for (const u of unlinked) {
     const rid = byEui.get(u.devEui);

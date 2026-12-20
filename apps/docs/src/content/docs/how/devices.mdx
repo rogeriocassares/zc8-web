@@ -1,6 +1,6 @@
 ---
-title: "Devices, equipment, places and points"
-description: "Five different things -- the inventory item, the device, the place, the measurement point and the equipment -- and the installation history that ties them together; sensor types and their SI units."
+title: "Devices, equipment, places and supply points"
+description: "Six different things -- the inventory item, the device, the place, the supply point, the meter and the equipment -- and the installation history that ties them together; sensor types and their SI units."
 ---
 import BlockDiagram from "../../../components/BlockDiagram.tsx";
 
@@ -12,23 +12,24 @@ Where things are is one tree, and each kind of thing has one app that creates it
 - **Inventory item** (Inventory): one physical box you own -- its number, serial, who holds it, where it is stored, its status. Every device and every piece of equipment has exactly one; nothing else does.
 - **Device** (Devices): the box that **sends data**. Its model (which decoder), how it connects (LoRaWAN keys, NATS credentials), its sensors and commands.
 - **Place** (Places, created by its managers only): a fixed part of the world -- site › building › floor › room / zone, and outdoor areas (a soccer field, a crop field, a parking lot). Sites, buildings and areas can have an **outline** drawn on the map. A **space** is a place people use -- a room, a zone or an outdoor area with a use: it has a capacity and can be booked.
-- **Measurement point** (created when a meter is installed, in Devices): *what is measured, and where* -- "Water inlet – Bloco A", "Main panel – circuit 3". It sits in a place or in equipment (a panel). The Water and Energy Centers and the meter totals follow the point, so swapping the meter doesn't break the history. A point is not a thing you own: it has no item.
-- **Equipment** (Inventory, or the apps that model it: Agro, Industry, Test benches): a thing you own that **doesn't send data itself** -- a mechanical hydrometer, an electrical panel, a water tank, a pump, a vehicle, an engine. It stands in a place, at a point or in other equipment. **Mobile** equipment (a vehicle) is wherever the GPS of the device installed on it says.
+- **Supply point** (Places › What's here, or Energy / Water › Supply; D129): a spot of the energy, water or gas network in a place -- an electrical panel, a circuit inside it, a water tank, a building's water entrance -- with a type, a name and a code ("QGBT-A"). Devices are installed at it and meters stand at it; from then on it is **measured** (a *measurement point* is that state, not a record). The Water and Energy Centers follow the supply point, so swapping its device doesn't break the history. Not a thing you own: no item.
+- **Meter** (Inventory): an instrument that measures and **sends nothing** -- a mechanical hydrometer, an RS-485 energy meter, a level probe. It stands at a supply point, and a device's input is wired to it.
+- **Equipment** (Inventory, or the apps that model it: Agro, Industry, Test benches): a thing you own that is none of the above -- a pump, a valve, a lab PC, an engine. **Vehicles** carry devices; their home is a place and their position comes from the GPS of the devices installed in them.
 - **Storage** (Inventory): cabinets, shelves and bins inside a place, where stock is kept.
-- **Installations:** a device is installed at a point, on equipment, or directly in a place (a room sensor). Each change closes the open installation and opens the next; **placements** do the same for equipment's moves. So a device's location is never typed in: device → point / equipment → place tree, at any moment. Readings keep where the device was at the time, so moving a sensor doesn't move its old data.
+- **Installations:** a device is installed at a supply point, in a vehicle, on equipment, or directly in a place (a room sensor). A device that measures energy, water or gas by itself always goes to a supply point (D128 option B). Each change closes the open installation and opens the next; **placements** do the same for things' moves. So a device's location is never typed in: device → supply point / equipment → place tree, at any moment. Readings keep where the device was at the time, so moving a sensor doesn't move its old data.
 
-**One box, one record.** A box that sends data is a device; a box that doesn't is equipment -- never both:
+**One box, one record.** A box that sends data is a device; a box that doesn't is a meter, a vehicle or equipment -- never both:
 
 | Case | Records |
 | --- | --- |
-| Pulse counter (EM300-DI) on a mechanical hydrometer | point "Water inlet" › equipment *hydrometer* (item) › device *EM300-DI* (item) |
-| LoRaWAN hydrometer (radio built in) | point "Water inlet" › device (item). "Hydrometer" comes from its catalog model (`equipment_type`) |
-| KS3000 energy meter (LoRa or Wi-Fi built in) | point "Circuit 3" in the panel (equipment) › device (item) |
-| UC100 reading three Modbus meters on one RS485 bus | the UC100 (device) on the panel; each meter is equipment at its own point; each Modbus channel's sensor points to its meter (`sensors.asset_id`) |
-| Room sensor (WS101, AM103, VS135) | device installed directly in the room (the room is the point) |
+| Pulse counter (EM300-DI) on a mechanical hydrometer | supply point "Water entrance" › meter *hydrometer* (item); device *EM300-DI* (item), its pulse input wired to the hydrometer |
+| LoRaWAN hydrometer (radio built in) | supply point "Water entrance" › device (item). "Hydrometer" comes from its catalog model (`equipment_type`) |
+| KS3000 energy meter (LoRa or Wi-Fi built in) | supply point "Circuit 3" inside the panel › device (item) |
+| UC100 reading three Modbus meters on one RS485 bus | the UC100 (device) at the panel; each meter (item) at its own circuit; each Modbus channel's sensor is attributed to its meter's supply point |
+| Room sensor (WS101, AM103, VS135) | device installed directly in the room (the room is measured by it; not a supply) |
 
-In the code, **asset** (`public.assets`, `asset_id`) means any node of this tree -- a place, a point or equipment. The
-screens never say "asset".
+In the code, **asset** (`public.assets`, `asset_id`) means any node of this tree -- a place, a supply point, a meter, a
+vehicle or equipment. The screens never say "asset".
 
 <BlockDiagram name="lifecycle" lang="en" />
 
@@ -48,36 +49,53 @@ and sent **without** units, and the screens show the type's unit.
 The main panel (QGBT) of Bloco A, measuring the building's main inlet:
 
 ```
-Bloco A                                  place (building)            -- Places
-└─ QGBT Bloco A                          equipment: electrical_panel -- Inventory › Equipment (an item)
-   ├─ Entrada principal - Bloco A        measurement point           -- made when the meter is installed
-   ├─ Circuito 1 - Iluminação            measurement point
-   └─ the meter (one of the two below)
+Bloco A                                  place (building)                    -- Places
+└─ QGBT-A · QGBT Bloco A                 supply point: electrical_panel      -- Places › What's here › + Supply point
+   ├─ Circuito 1 - Iluminação            supply point: circuit (inside it)   -- its card › Circuit inside
+   └─ the device (one of the two below)
 ```
 
 - **A meter that sends its own data -- a KS3000-LORA:** it is a **device** (Devices, with its own Inventory item).
-  Install it **at the point** "Entrada principal" (its Installation panel; create the point there on the spot). Its
-  readings belong to the main inlet; swapping the meter later keeps the point's history.
+  Install it **at the supply point** QGBT-A (its card › Install a device, or the device's Installation panel -- which,
+  when you pick the building, offers to create the supply point on the spot). Its readings belong to the panel; swapping
+  the device later keeps the supply point's history.
 - **A KS3000-WIFI** is the same kind of device, but it is its own MQTT client (D109): set its **serial number** in zc8,
   then **Issue credential** (Devices, in the table or the device view) shows what to type in Kron's RedeMB TCP -- the broker (zc8's MQTT
   address), client ID = the serial, the 60-character token, publish topic `kron/{device}`. Its readings go through the
   same pipeline; its quantity rotation (Commands › Measurements) is sent right after each message it publishes: the
   selection, then Coil 080 (firmware 2.0+). The meter reboots on every selection change.
+- **A KS3000's pulse inputs and relay** (both versions; Kron's manuals): pulse inputs EDP-1 and EDP-2 report as
+  *Counter 1 / 2* and *Input 1 / 2 state*, and relay output 1 as *Digital output (relay)* -- select them in Commands ›
+  Measurements like any quantity. The pulse inputs are inputs (D128): the device's *What it measures* panel wires `edp1` /
+  `edp2` to a meter (a hydrometer), so the pulses count where that meter stands while the KS3000's own energy stays at its
+  panel. Commands › **Relay 1 on / off** sends `COIL:031ON` / `COIL:031OFF` (LoRa) or `sd1` (Wi-Fi, after its next message;
+  on your own broker only with **Relay commands** on). The meter switches only if the relay is enabled in its calibration
+  register. EDP-3 and output 2 are the Konect's, not the KS3000's.
+- **Moving a LoRaWAN device to another network server** (D131): Devices › edit › **Network server** shows where it is
+  (ChirpStack or ThingPark) and **Move to another network server** creates it on the new one -- its AppKey (zc8 doesn't
+  keep it) and JoinEUI, the ChirpStack application and device profile or the ThingPark profile and connection -- or, when
+  the new one already mirrors the DevEUI, only moves zc8's link. Commands go through the new one from then on. The old
+  network server is never changed by zc8: remove the device there once it has joined the new one. **Copy only** re-creates
+  it on the other network server as a standby while zc8 keeps sending through the current one; a later Move to it needs
+  no keys. With both holding it, keep only one answering its joins. On a ThingPark connection, set once in Integrations ›
+  Network servers the **defaults for devices created from zc8** -- a generic device profile for your region (it only
+  describes the radio: LoRaWAN version, regional parameters, class; zc8 decodes the payloads) and the connection that sends
+  the uplinks to zc8 -- and New device / Move then ask only for the DevEUI, name and keys.
 - **A meter already on your own broker** (D112): a KS3000-WIFI that publishes to `device/{device id}/telemetry` on the
   organization's MQTT broker needs no reconfiguring -- add that broker in Administration › Integrations › **MQTT brokers**
   (address, optional login, topic with one `+` level = the zc8 device id). zc8 subscribes, and the meter's messages take
   the same path as above. **Relay commands** (off by default) sends its quantity rotation back on that broker.
-- **A Modbus controller reading meters on RS485 -- a UC100:** the UC100 is the **device**, installed **on the panel**
-  (the equipment). The RS485 meters (a Mult-K per circuit) don't send data themselves: each is **equipment** inside
-  the panel (an Inventory item, its serial and cost). In the UC100's device view, **Meters on the RS-485 bus › Add
+- **A Modbus controller reading meters on RS485 -- a UC100:** the UC100 is the **device**, installed **at the panel**
+  (a supply point). The RS485 meters (a Mult-K per circuit) don't send data themselves: each is a **meter** (an
+  Inventory item, its serial and cost) standing at its circuit's supply point. In the UC100's device view, **Meters on the RS-485 bus › Add
   meter** (D109): pick the meter model (Kron Mult-K Série 2 / NG, Schneider PM5500 / PM810MG, or a Deep Sea DSE8610 /
-  DSE8660 generator controller), its **slave id**, the **point** it measures and the quantities -- the profile's
+  DSE8660 generator controller), its **slave id**, the **supply point** it measures and the quantities -- the profile's
   default channels, or chosen registers from its register map. zc8 numbers the UC100 channels, creates one **sensor**
-  per quantity attributed to that point, and writes the UC100's settings (RS-485 port, channels with their names);
+  per quantity attributed to that supply point, and writes the UC100's settings (RS-485 port, channels with their names);
   **Commands › Settings › Apply** sends them. Every meter on one bus must use the same serial settings. Readings
   arrive already converted (kW → W, a PM810's scale registers, the PM5500's 4-quadrant power factor).
-- **Everything is in Bloco A:** the points sit in the panel, the panel in the building, so the Energy Center and
-  reports find the building's main inlet by its place, and Inventory lists the panel, the meters and the devices
-  as property (cost, invoices, installation costs).
+- **Everything is in Bloco A:** the circuits sit in the panel, the panel in the building, so the Energy Center and
+  reports find the building's main inlet by its place, and Inventory lists the meters and the devices as property
+  (cost, invoices, installation costs); the panel and its circuits are supply points, not property.
 
-- **What feeds what (D108):** in the panel's points, "Circuito 1" is **fed by** "Entrada principal" (its Supply button, or Energy Center › Supply). The Energy Center then shows the inlet's consumption split into the circuits plus the unmetered rest, and the sensor map draws the line inlet → circuit with its live kW.
+- **What feeds what (D108):** "Circuito 1" is **fed by** QGBT-A (its card's Supply button, or Energy Center › Supply). The Energy Center then shows the panel's consumption split into the circuits plus the unmetered rest, and the sensor map draws the line panel → circuit with its live kW.

@@ -40,6 +40,16 @@ export const lnsServers = lnsSchema.table("servers", {
   // ThingPark (D53): the topic ThingPark's MQTT connection subscribes to for downlinks (zc8
   // publishes DevEUI_downlink documents there, one per device: .../downlink/{DevEUI}).
   mqttDownlinkTopic: text("mqtt_downlink_topic"),
+  // ThingPark: the device profile and connection every device created from zc8 gets unless the form picks others
+  // (a generic profile for the region / LoRaWAN version / class is enough: payloads are decoded in zc8).
+  tpDefaultProfileId: text("tp_default_profile_id"),
+  tpDefaultProfileName: text("tp_default_profile_name"),
+  tpDefaultConnectionId: text("tp_default_connection_id"),
+  tpDefaultConnectionName: text("tp_default_connection_name"),
+  // The device profile a new device gets, per LoRaWAN version and activation ("1.0.3:otaa" -> {id: external id, name})
+  defaultProfiles: jsonb("default_profiles").$type<Record<string, { id: string; name: string }>>().notNull().default({}),
+  // ThingPark: when zc8 created its MQTT connection there (ThingPark X IoT Flow)
+  tpConnectionCreatedAt: timestamp("tp_connection_created_at", { withTimezone: true }),
   // ThingPark over NATS's own MQTT listener (D53): SHA-256 of the secret part of the zl1_ token zc8
   // generated for this connection (the MQTT password ThingPark uses). services/nats-auth checks it
   // and grants only lns/{org}/{server}/up/+ (publish) and .../down/+ (subscribe). Never stored in clear.
@@ -105,6 +115,21 @@ export const lnsDeviceProfiles = lnsSchema.table(
   },
   (t) => [unique("lns_device_profiles_server_external").on(t.serverId, t.externalId)],
 );
+
+// A LoRaWAN device's keys, encrypted (SECRETS_KEY), never returned -- so a move to another network server needs nothing
+// typed again. OTAA: AppKey + JoinEUI; ABP: DevAddr + NwkSKey + AppSKey.
+export const lnsDeviceKeys = lnsSchema.table("device_keys", {
+  registryDeviceId: uuid("registry_device_id").primaryKey().references(() => devices.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  activation: text("activation").$type<"otaa" | "abp">().notNull(),
+  appKeyEnc: text("app_key_enc"),
+  joinEui: text("join_eui"),
+  devAddr: text("dev_addr"),
+  nwkSKeyEnc: text("nwk_s_key_enc"),
+  appSKeyEnc: text("app_s_key_enc"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid("updated_by"),
+});
 
 export const lnsDevices = lnsSchema.table(
   "devices",

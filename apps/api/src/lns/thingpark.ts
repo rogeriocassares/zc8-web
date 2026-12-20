@@ -7,7 +7,8 @@
 //   gateways  DX Core: GET {base}/thingpark/dx/core/latest/api/baseStations
 // Field names are read tolerantly (several spellings) until verified against a real account; probe()
 // reports what each endpoint actually returns (status, item count, field names) so the mapping can be
-// pinned down from data, not guessed. Read-only: nothing here creates, changes or deletes anything.
+// pinned down from data, not guessed. Writes: createDevice / createBaseStation (Wireless API) and createMqttConnection
+// (ThingPark X IoT Flow); nothing here deletes anything.
 
 export class ThingParkError extends Error {
   constructor(
@@ -240,6 +241,25 @@ export class ThingPark {
       networkSubscription: { nwGeolocalization: false, prAllowed: false },
       ...(d.connectionIds?.length ? { appServers: d.connectionIds.map((ID) => ({ ID })) } : {}),
     });
+  }
+
+  // An MQTT connection (ThingPark X IoT Flow, POST {base}/iot-flow/v1/connections, connector "actility-mqtt-iot" --
+  // docs.thingpark.com thingpark-x/latest/Connector/MQTT): ThingPark publishes uplinks to the broker on
+  // uplinkTopicPattern and reads downlinks from downlinkTopicPattern. hostName carries the port ("host:8883").
+  async createMqttConnection(c: { name: string; hostName: string; username: string; password: string; uplinkTopicPattern: string; downlinkTopicPattern: string; description?: string }) {
+    const res = await fetch(`${this.base}/iot-flow/v1/connections`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${await this.token()}`, accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({
+        connectorId: "actility-mqtt-iot",
+        name: c.name,
+        configuration: { description: c.description ?? "zc8", hostName: c.hostName, protocol: "SSL", username: c.username, password: c.password, uplinkTopicPattern: c.uplinkTopicPattern, downlinkTopicPattern: c.downlinkTopicPattern, qos: 1 },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = (await res.json().catch(() => null)) as { id?: string; ID?: string; message?: string } | null;
+    if (res.status >= 400) throw new ThingParkError(`POST /iot-flow/v1/connections: ${res.status}${body?.message ? ` ${body.message}` : ""}`, res.status === 401 || res.status === 403 ? 403 : res.status === 409 ? 409 : 400);
+    return { id: body?.id ?? body?.ID ?? null };
   }
 
   // A base station (Wireless API, partner scope). lrrUUID: "<OUI>-<id>" -- for Basics Station

@@ -5,6 +5,7 @@ import { adminCall, catalogQuery } from "@/lib/admin-api";
 import { modelCapabilitiesQuery, saveModelCapability, type ModelCapability } from "@/lib/lns";
 import { DATA_CLASS_CODES, type DataClass } from "@zc8/types";
 import { t } from "@/i18n";
+import { MeterCatalogAdmin } from "./MeterCatalogAdmin";
 
 // Platform console: the global device catalog (vendors, models, the sensor types each model
 // emits). Model codes are the decoder routing key -- adding one here only makes sense once
@@ -177,6 +178,8 @@ export function CatalogAdmin() {
         ))}
       </ul>
       <DownlinkCapabilities />
+      {/* D130: meters -- models of instruments that send nothing, read by a device's input or bus */}
+      <MeterCatalogAdmin vendors={vendors} />
     </section>
   );
 }

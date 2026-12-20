@@ -4,14 +4,15 @@
 export type Asset = {
   id: string;
   asset_name: string;
+  code?: string | null; // D103/D129: a place's or supply point's code
   asset_slug: string;
   asset_coords: { latitude: number; longitude: number; altitude?: number } | null;
   parent_asset_id: string | null;
   asset_type?: string | null;
   // Owning team (D35): its leads may edit the asset; null = org-owned (owners/admins only).
   team_id?: string | null;
-  // D93/D94: "place" (Places) | "point" (a measurement point) | "equipment" (Inventory) | null = to classify
-  category?: "place" | "point" | "equipment" | null;
+  // D93/D129: "place" / "supply" (a supply point: Places) | "meter" / "vehicle" / "equipment" (Inventory) | null = to classify
+  category?: "place" | "supply" | "meter" | "vehicle" | "equipment" | null;
   mobile?: boolean;
 };
 
@@ -37,7 +38,9 @@ export type Device = {
   team_id?: string | null;
   visibility?: "org" | "team" | "public";
   // The LoRaWAN network server it's on (the LNS mirror's link), null = none.
-  network_server?: { provider: string; name: string } | null;
+  network_server?: { id?: string; provider: string; name: string } | null;
+  // D137: its catalog model's type (energy_meter, modbus_gateway, pulse_counter...)
+  equipment_type?: string | null;
 };
 
 export type Sensor = {

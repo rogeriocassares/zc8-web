@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useRef, useState } from "react";
+import { treeDrag, type Where } from "@/components/tree-drag";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Building2, CalendarDays, CheckSquare, ChevronRight, Cpu, DoorOpen, Layers, MapPinned, MonitorSmartphone, Pencil, Plus, Rows3, Settings, Trees } from "lucide-react";
@@ -9,6 +10,7 @@ import {
   bookingsQuery,
   childrenOf,
   computersQuery,
+  deviceOnline,
   deviceValue,
   fmtMetric,
   liveQuery,
@@ -18,6 +20,8 @@ import {
   PLACE_PARENT,
   PLACE_ROOT,
   placesCall,
+  spaceHas,
+  spaceLastSeen,
   spaceValue,
   startOfDay,
   type Live,
@@ -35,7 +39,8 @@ import { DevicesSheet, GroupPlaceSheet, PlaceSheet } from "./PlaceSheets";
 import { PlanPanel } from "./PlanPanel";
 import { PlaceName, type PlaceLabelShow } from "./PlaceName";
 import { History } from "./History";
-import { t, fmtDateTime } from "@/i18n";
+import { t, fmtDateTime, fmtNumber, sensorTypeLabel } from "@/i18n";
+import { fmtAgo } from "@/features/registry/fmt-ago";
 
 // Places (DECISIONS.md D40): buildings > floors > rooms/zones on the left, the selected
 // space on the right -- its live comfort/occupancy/energy, its 2D plan with rooms coloured by the
@@ -422,9 +427,9 @@ function MetricValue({ m, v, className = "" }: { m: PlaceMetric; v: number | und
   return <span className={`tabular-nums ${b !== null ? TONE_TEXT[b] : ""} ${className}`}>{fmtMetric(m, v, t("places.occupied"), t("places.vacant"))}</span>;
 }
 
-// D102/D104: the place being dragged (one at a time; dataTransfer can't be read during dragover)
-let dragging: Place | null = null;
-type Where = "before" | "after" | "into";
+// D102/D104: the place tree's drag and drop (components/tree-drag.tsx)
+const placeDrag = treeDrag<Place>();
+const DropTarget = placeDrag.DropTarget;
 
 // May `d` be dropped there? `into` a place = become its child; `before` / `after` a place = a sibling at that spot
 // (reorder, or move to that parent). Who may create places, in places they may edit, kinds as PLACE_PARENT, never into
@@ -457,44 +462,6 @@ async function dropPlace(org: string, ov: Overview, d: Place, target: Place | nu
   } finally {
     void qc.invalidateQueries({ queryKey: ["places", org] });
   }
-}
-
-// A row a dragged place may be dropped on: its upper third = before it, lower third = after it, the middle = into it
-// (a line shows where it will land, a ring means "into"). `rows = false`: "into" only (the "All sites" header).
-function DropTarget({ accepts, onDrop, rows = true, className, children, style }: { accepts: (d: Place, w: Where) => boolean; onDrop: (d: Place, w: Where) => void; rows?: boolean; className?: string; children: React.ReactNode; style?: React.CSSProperties }) {
-  const [over, setOver] = useState<Where | null>(null);
-  const zone = (e: React.DragEvent<HTMLDivElement>): Where => {
-    if (!rows) return "into";
-    const r = e.currentTarget.getBoundingClientRect();
-    const y = (e.clientY - r.top) / Math.max(1, r.height);
-    return y < 0.3 ? "before" : y > 0.7 ? "after" : "into";
-  };
-  const mark = over === "before" ? "shadow-[inset_0_2px_0_0_var(--color-primary)]" : over === "after" ? "shadow-[inset_0_-2px_0_0_var(--color-primary)]" : over === "into" ? "ring-2 ring-primary" : "";
-  return (
-    <div
-      className={`${className ?? ""} ${mark}`}
-      style={style}
-      onDragOver={(e) => {
-        const w = zone(e);
-        if (dragging && accepts(dragging, w)) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          if (over !== w) setOver(w);
-        } else if (over) setOver(null);
-      }}
-      onDragLeave={() => setOver(null)}
-      onDrop={(e) => {
-        e.preventDefault();
-        const w = zone(e);
-        setOver(null);
-        const d = dragging;
-        dragging = null;
-        if (d && accepts(d, w)) onDrop(d, w);
-      }}
-    >
-      {children}
-    </div>
-  );
 }
 
 type Pick = { picked: Set<string>; toggle: (id: string) => void };
@@ -561,13 +528,7 @@ function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop, pick }: { s: Pl
         <button
           type="button"
           onClick={() => go(s.id)}
-          draggable={canDrag}
-          onDragStart={(e) => {
-            dragging = s;
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", s.name);
-          }}
-          onDragEnd={() => (dragging = null)}
+          {...placeDrag.handle(s, canDrag, s.name)}
           title={canDrag ? t("places.dragToMove") : undefined}
           className={`flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left ${canDrag ? "cursor-grab active:cursor-grabbing" : ""}`}
         >
@@ -581,10 +542,15 @@ function TreeNode({ s, ov, live, metric, sel, go, depth, onDrop, pick }: { s: Pl
   );
 }
 
+// D133: only the metrics something here measures, and when it last sent data.
 function Kpis({ id, ov, live }: { id: string; ov: Overview; live: Live | undefined }) {
+  const now = useNow(30_000);
+  const shown = HEADLINE.filter((k) => spaceHas(id, metricOf(k), ov.places, ov.devices, live));
+  const last = spaceLastSeen(id, ov.places, ov.devices, live);
+  if (!shown.length && last === undefined) return null;
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-      {HEADLINE.map((k) => {
+      {shown.map((k) => {
         const m = metricOf(k);
         return (
           <div key={k} className="rounded-xl border bg-card px-3 py-2 shadow-xs">
@@ -593,11 +559,22 @@ function Kpis({ id, ov, live }: { id: string; ov: Overview; live: Live | undefin
           </div>
         );
       })}
+      <LastData at={last} now={now} className="rounded-xl border bg-card px-3 py-2 shadow-xs" big />
+    </div>
+  );
+}
+
+function LastData({ at, now, className, big }: { at: number | undefined; now: number; className?: string; big?: boolean }) {
+  return (
+    <div className={className} title={at !== undefined ? fmtDateTime(at) : undefined}>
+      <div className="text-xs text-muted-foreground">{t("places.lastData")}</div>
+      <div className={big ? "text-lg font-semibold" : "font-medium"}>{at !== undefined ? fmtAgo(now - at) : "—"}</div>
     </div>
   );
 }
 
 function AllBuildings({ ov, live, buildings, go }: { ov: Overview; live: Live | undefined; buildings: Place[]; go: (id: string) => void }) {
+  const nowMs = useNow(30_000); // D133: "last data" ages without calling Date.now() while rendering
   if (!buildings.length)
     return (
       <div className="rounded-xl border border-dashed bg-card/50 p-8 text-center text-sm text-muted-foreground">
@@ -631,12 +608,16 @@ function AllBuildings({ ov, live, buildings, go }: { ov: Overview; live: Live | 
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2 text-sm">
-              {(["temperature", "co2", "people"] as const).map((k) => (
-                <div key={k}>
-                  <div className="text-xs text-muted-foreground">{t(`places.metrics.${k}`)}</div>
-                  <MetricValue m={metricOf(k)} v={spaceValue(b.id, metricOf(k), ov.places, ov.devices, live)} className="font-medium" />
-                </div>
-              ))}
+              {(["temperature", "co2", "people", "power"] as const)
+                .filter((k) => spaceHas(b.id, metricOf(k), ov.places, ov.devices, live))
+                .slice(0, 2)
+                .map((k) => (
+                  <div key={k}>
+                    <div className="text-xs text-muted-foreground">{t(`places.metrics.${k}`)}</div>
+                    <MetricValue m={metricOf(k)} v={spaceValue(b.id, metricOf(k), ov.places, ov.devices, live)} className="font-medium" />
+                  </div>
+                ))}
+              <LastData at={spaceLastSeen(b.id, ov.places, ov.devices, live)} now={nowMs} />
             </div>
             {rooms.length > 0 && (
               <div>
@@ -679,6 +660,7 @@ function PlaceView({
   onAdd: (k: PlaceKind) => void;
   onDevices: () => void;
 }) {
+  const nowMs = useNow(30_000); // D133: "last data" ages without calling Date.now() while rendering
   const path = pathTo(ov.places, s.id);
   const kids = childrenOf(ov.places, s.id);
   const own = ov.devices.filter((d) => d.assetId === s.id);
@@ -819,17 +801,25 @@ function PlaceView({
                     m,
                     v: deviceValue(d, m, live),
                   })).filter((x) => x.v !== undefined);
+                  // D133: and every other type it decoded (its last values), by the sensor type's name
+                  const covered = new Set(PLACE_METRICS.flatMap((m) => m.types as readonly string[]));
+                  const others = deviceOnline(live, d.id) ? Object.entries(l?.values ?? {}).filter(([k]) => !covered.has(k)).sort(([a], [b]) => a.localeCompare(b)) : [];
                   return (
                     <tr key={d.id} className="border-t align-top">
                       <td className="px-3 py-2">
                         <span className="font-medium uppercase">{d.model}</span> <span className="text-muted-foreground">{d.label}</span>{d.via && <span className="block text-xs text-muted-foreground">{t("places.atPoint", { name: d.via })}</span>}
                       </td>
                       <td className="px-3 py-2">
-                        {vals.length ? (
+                        {vals.length || others.length ? (
                           <span className="flex flex-wrap gap-x-3 gap-y-0.5">
                             {vals.map(({ m, v }) => (
                               <span key={m.key} className="whitespace-nowrap">
                                 <span className="text-muted-foreground">{t(`places.metrics.${m.key}`)}</span> <MetricValue m={m} v={v} />
+                              </span>
+                            ))}
+                            {others.map(([k, v]) => (
+                              <span key={k} className="whitespace-nowrap">
+                                <span className="text-muted-foreground">{sensorTypeLabel(k)}</span> <span className="tabular-nums">{fmtNumber(v, { maximumFractionDigits: Math.abs(v) >= 100 ? 1 : 2 })}</span>
                               </span>
                             ))}
                           </span>
@@ -837,7 +827,7 @@ function PlaceView({
                           <span className="text-muted-foreground">{t("places.noRecent")}</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{l ? fmtDateTime(l.lastSeen) : "—"}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-muted-foreground" title={l ? fmtDateTime(l.lastSeen) : undefined}>{l ? fmtAgo(nowMs - l.lastSeen) : "—"}</td>
                     </tr>
                   );
                 })}

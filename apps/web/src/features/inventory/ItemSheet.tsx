@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { DeviceInstallation } from "@/features/registry/Installations";
+import { EquipmentActions } from "./Equipment";
+import { MeterSettings } from "./MeterSettings";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Check, Pencil, Printer, Wrench } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -48,6 +50,7 @@ function actionsForAny(it: Item, me: string): Action[] {
 }
 
 export function ItemSheet({ org, ov, id, onClose, onEdit, onPrint }: { org: string; ov: Overview; id: string; onClose: () => void; onEdit: (it: Item) => void; onPrint: (it: Item) => void }) {
+  const qcSheet = useQueryClient();
   const q = useQuery(itemQuery(org, id));
   const it = q.data?.item;
   const locs = locationIndex(ov);
@@ -129,6 +132,10 @@ export function ItemSheet({ org, ov, id, onClose, onEdit, onPrint }: { org: stri
 
             {/* D86/D100: a device's item: install, move or remove its device here -- the same panel as Devices */}
             {it.device && <DeviceInstallation deviceId={it.device.id} canEdit={it.canEdit} />}
+            {/* D128: a meter / vehicle / equipment: where it stands, and the one action that changes it */}
+            {it.equipmentId && <EquipmentActions org={org} ov={ov} equipmentId={it.equipmentId} onDone={() => void qcSheet.invalidateQueries({ queryKey: ["inventory", org] })} />}
+            {/* D130: a meter's model and how it is read (slave id and serial settings, or litres per pulse) */}
+            {it.kind === "meter" && it.equipmentId && <MeterSettings meterId={it.equipmentId} canEdit={it.canEdit} />}
 
             <section>
               <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("inventory.item.history")}</h3>

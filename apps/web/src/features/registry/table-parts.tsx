@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
-import { fmtDateTime, fmtNumber, t } from "@/i18n";
+import { fmtAgo } from "./fmt-ago";
+import { fmtDateTime, fmtNumber, sensorTypeLabel, t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { ActivitySource } from "./activity";
 import type { SortState } from "./use-sort";
@@ -18,14 +19,6 @@ export function SortTh({ k, sort, onSort, children, className }: { k: string; so
   );
 }
 
-const ago = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return t("sre.ago.s", { n: s });
-  if (s < 3600) return t("sre.ago.m", { n: Math.round(s / 60) });
-  if (s < 86_400) return t("sre.ago.h", { n: Math.round(s / 3600) });
-  return t("sre.ago.d", { n: Math.round(s / 86_400) });
-};
-
 // Last activity: date and time, how long ago, colored by freshness (green < 1 h, amber < 24 h).
 export function SeenCell({ seen, now }: { seen: { t: number; source: ActivitySource } | undefined; now: number }) {
   if (!seen) return <td className="p-2 text-xs text-muted-foreground">{t("registry.neverSeen")}</td>;
@@ -35,7 +28,7 @@ export function SeenCell({ seen, now }: { seen: { t: number; source: ActivitySou
     <td className="whitespace-nowrap p-2 text-xs" title={t(`registry.seenSource.${seen.source}`)}>
       <span className={cn("mr-1.5 inline-block size-2 rounded-full align-middle", tone)} />
       {fmtDateTime(seen.t)}
-      <span className="block pl-3.5 text-muted-foreground">{ago(age)}</span>
+      <span className="block pl-3.5 text-muted-foreground">{fmtAgo(age)}</span>
     </td>
   );
 }
@@ -47,7 +40,34 @@ export function ValueCell({ last, now }: { last: { v: number; t: number } | unde
   return (
     <td className="whitespace-nowrap p-2 text-xs" title={fmtDateTime(last.t)}>
       <span className="font-mono text-sm tabular-nums">{fmtNumber(last.v, { maximumFractionDigits: digits })}</span>
-      <span className="block text-muted-foreground">{ago(now - last.t)}</span>
+      <span className="block text-muted-foreground">{fmtAgo(now - last.t)}</span>
+    </td>
+  );
+}
+
+const fmtV = (v: number) => fmtNumber(v, { maximumFractionDigits: Math.abs(v) >= 100 ? 1 : Math.abs(v) >= 1 ? 2 : 3 });
+
+// D133: a device's decoded sensor types with their newest values (KV LAST, else InfluxDB) -- the first few as chips, the
+// rest in the "+n" title; each chip's title is that reading's time.
+export function LastValuesCell({ values, max = 4 }: { values: Record<string, { v: number; t: number }> | undefined; max?: number }) {
+  const list = Object.entries(values ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  if (!list.length) return <td className="p-2 text-xs text-muted-foreground">—</td>;
+  const rest = list.slice(max);
+  return (
+    <td className="p-2">
+      <div className="flex max-w-80 flex-wrap gap-1">
+        {list.slice(0, max).map(([type, x]) => (
+          <span key={type} className="inline-flex items-baseline gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px]" title={fmtDateTime(x.t)}>
+            <span className="text-muted-foreground">{sensorTypeLabel(type)}</span>
+            <span className="font-mono tabular-nums">{fmtV(x.v)}</span>
+          </span>
+        ))}
+        {rest.length > 0 && (
+          <span className="rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={rest.map(([type, x]) => `${sensorTypeLabel(type)}: ${fmtV(x.v)}`).join("\n")}>
+            {t("registry.moreValues", { n: rest.length })}
+          </span>
+        )}
+      </div>
     </td>
   );
 }

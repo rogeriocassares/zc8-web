@@ -4,7 +4,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { registryFetch } from "./api";
 import type { Asset, Device, Sensor, ModbusChannel } from "./types";
 import { DevicesTab } from "./DevicesTab";
-import { LiveFeed } from "@/features/devices/LiveFeed";
 import { ToClassify } from "./Classify";
 
 export type Status = { message: string; kind: "ok" | "error" } | null;
@@ -38,7 +37,7 @@ export function RegistryPage({ org, canAdmin }: { org: string; canAdmin: boolean
       ) : (
         <>
           {canAdmin && <ToClassify assets={assetsQuery.data!} onDone={reload} setStatus={setStatus} />}
-          <LiveFeed org={org} mode="devices" devices={devicesQuery.data!} assets={assetsQuery.data!} sensors={sensorsQuery.data!} />
+          {/* D133: Live data is the Live app's; this is the Devices table (Inventory › Devices) */}
           <DevicesTab
             org={org}
             canAdmin={canAdmin}

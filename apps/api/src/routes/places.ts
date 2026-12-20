@@ -38,6 +38,7 @@ import { isDenied, resolveAccess, type Access } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
 import { chain, managerRows, manages, managesAny, type Mgr } from "../places/access";
 import { latestValues } from "../energy/overview";
+import { lastStatesOf } from "../live/last";
 import { readSeries } from "../data/series";
 import { interiorPoint } from "../maps/registry-assets";
 import { codeTree, followCodes } from "../places/numbering";
@@ -116,13 +117,13 @@ async function onePlace(orgId: string, id: string) {
   return row;
 }
 
-// D94: devices count for the place they are in -- installed directly, or at a measurement point / on equipment inside
-// it. Returns device asset id -> { place, via } (via = the point or equipment's name; null when direct).
+// D94/D129: devices count for the place they are in -- installed directly, or at a supply point / on equipment inside
+// it. Returns device asset id -> { place, via } (via = the supply point or equipment's name; null when direct).
 async function insidePlaces(orgId: string, placeIds: ReadonlySet<string>) {
   const rows = await db
     .select({ id: assets.id, name: assets.asset_name, ancestors: assets.ancestors })
     .from(assets)
-    .where(and(eq(assets.organization_id, orgId), inArray(assets.category, ["point", "equipment"])));
+    .where(and(eq(assets.organization_id, orgId), inArray(assets.category, ["supply", "equipment", "meter", "vehicle"])));
   const out = new Map<string, { place: string; via: string | null }>();
   for (const id of placeIds) out.set(id, { place: id, via: null });
   for (const r of rows) {
@@ -192,7 +193,7 @@ async function snapshot(ctx: Ctx) {
         id: d.id,
         label: label(d),
         model: d.device_model,
-        // the place it is in; via = the measurement point or equipment inside that place it is installed at (D94)
+        // the place it is in; via = the supply point or equipment inside that place it is installed at (D94/D129)
         assetId: inside.get(d.asset_id!)?.place ?? d.asset_id!,
         via: inside.get(d.asset_id!)?.via ?? null,
         teamId: d.team_id,
@@ -338,10 +339,19 @@ export const placesRoutes = new Elysia()
     const devRows = inside.size ? await db.select({ id: devices.id }).from(devices).where(and(eq(devices.organization_id, ctx.a.orgId), inArray(devices.asset_id, [...inside.keys()]))) : [];
     // D119: through an organization link, personal types (occupancy, people) only when the owner included them
     const personal = hiddenTypes(ctx.a.link);
-    const latest = await latestValues(ctx.a.orgSlug, devRows.map((d) => d.id), PLACE_SENSOR_TYPES.filter((ty) => !personal?.has(ty)), new Date());
-    return Object.fromEntries(
-      [...latest.entries()].map(([id, m]) => [id, { lastSeen: Math.max(...[...m.values()].map((x) => x.t)), values: Object.fromEntries([...m.entries()].map(([k, x]) => [k, x.v])) }]),
-    );
+    const ids = devRows.map((d) => d.id);
+    const [latest, states] = await Promise.all([latestValues(ctx.a.orgSlug, ids, PLACE_SENSOR_TYPES.filter((ty) => !personal?.has(ty)), new Date()), lastStatesOf(ctx.a.orgSlug, ids)]);
+    // D133: besides the place metrics, every other type each device decoded (its KV LAST entry), for "last values"
+    const out: Record<string, { lastSeen: number; values: Record<string, number> }> = {};
+    const put = (id: string, type: string, v: number, t: number) => {
+      if (personal?.has(type)) return;
+      const e = (out[id] ??= { lastSeen: 0, values: {} });
+      if (!(type in e.values)) e.values[type] = v;
+      e.lastSeen = Math.max(e.lastSeen, t);
+    };
+    for (const [id, m] of latest) for (const [type, x] of m) put(id, type, x.v, x.t);
+    for (const [id, st] of states ?? []) for (const [type, x] of st.values) put(id, type, x.v, x.t);
+    return out;
   })
   .get(
     "/api/orgs/:org/places/history",
@@ -509,7 +519,7 @@ export const placesRoutes = new Elysia()
         const name = cur.asset.asset_name;
         if (!(await canEditPlace(ctx, cur.asset))) return (set.status = 403), { error: `${name}: only org owners/admins, the leads of the owning team or the building's managers can delete this place` };
         const kids = await db.select({ id: assets.id }).from(assets).where(eq(assets.parent_asset_id, id));
-        if (kids.some((k) => !chosen.has(k.id))) return (set.status = 409), { error: `${name}: move or delete what is inside it first (places, points, equipment), or select it too` };
+        if (kids.some((k) => !chosen.has(k.id))) return (set.status = 409), { error: `${name}: move or delete what is inside it first (places, supply points, equipment), or select it too` };
         const [dev] = await db.select({ id: devices.id }).from(devices).where(eq(devices.asset_id, id)).limit(1);
         const [sen] = await db.select({ id: sensors.id }).from(sensors).where(eq(sensors.asset_id, id)).limit(1);
         if (dev || sen) return (set.status = 409), { error: `${name}: move its devices out first` };
@@ -570,7 +580,7 @@ export const placesRoutes = new Elysia()
       const [sen] = await db.select({ id: sensors.id }).from(sensors).where(eq(sensors.asset_id, params.id)).limit(1);
       if (child || dev || sen) {
         set.status = 409;
-        return { error: child ? "move or delete what is inside it first (places, points, equipment)" : "move its devices out first" };
+        return { error: child ? "move or delete what is inside it first (places, supply points, equipment)" : "move its devices out first" };
       }
       await db.delete(assets).where(and(eq(assets.id, params.id), eq(assets.organization_id, ctx.a.orgId)));
       return { ok: true };

@@ -66,3 +66,22 @@ func TestPersonalTypesExist(t *testing.T) {
 		t.Fatal("IsPersonal is wrong")
 	}
 }
+
+func TestSupplyTypesExist(t *testing.T) {
+	utilities := map[string]bool{"energy": true, "water": true, "gas": true, "any": true}
+	roles := map[string]bool{"total": true, "rate": true, "condition": true}
+	for c, v := range supplyTypes {
+		if _, ok := Units[c]; !ok {
+			t.Errorf("%s: supply, but no such sensor type", c)
+		}
+		if !utilities[v[0]] || !roles[v[1]] {
+			t.Errorf("%s: bad supply %v", c, v)
+		}
+	}
+	if u, r := Supply("energy_a_plus"); u != "energy" || r != "total" {
+		t.Fatal("Supply is wrong")
+	}
+	if u, _ := Supply("air_temp"); u != "" {
+		t.Fatal("air_temp is no supply")
+	}
+}

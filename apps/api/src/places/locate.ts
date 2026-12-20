@@ -1,5 +1,5 @@
 // D93/D94: where something is -- never typed in, always followed: device -> what it is installed on (a place, a
-// measurement point or equipment, D86) -> where that stands (placements) -> the place tree (ancestors). Mobile equipment
+// supply point or equipment, D86/D129) -> where that stands (placements) -> the place tree (ancestors). Mobile equipment
 // (a vehicle) is where the GPS of a device installed on it says (latest latitude/longitude), and `area` is the outlined
 // place (site / building / outdoor area, D94) that position falls in. Callers have already checked the org.
 import { and, eq, inArray, isNotNull } from "drizzle-orm";

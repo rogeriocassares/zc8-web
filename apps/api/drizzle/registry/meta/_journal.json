@@ -225,6 +225,76 @@
       "when": 1796500000210,
       "tag": "0031_point_measure",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796500000220,
+      "tag": "0032_measurement_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796500000230,
+      "tag": "0033_ks3000_inputs",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796500000240,
+      "tag": "0034_supply_points",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796500000260,
+      "tag": "0035_meter_models",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796500000270,
+      "tag": "0036_meter_ratings",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796500000280,
+      "tag": "0037_model_pulse_ratio",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796500000290,
+      "tag": "0038_em320_th",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796500000330,
+      "tag": "0039_supply_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796500000340,
+      "tag": "0040_dse_meters",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796500000341,
+      "tag": "0041_supply_sort",
+      "breakpoints": true
     }
   ]
 }

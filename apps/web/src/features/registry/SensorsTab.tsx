@@ -19,12 +19,14 @@ interface Props {
   setStatus: (s: Status) => void;
   // D101: shown inside one device's view -- only its sensors, new ones on it (no device picker, no search)
   deviceId: string;
+  // false for a model whose sensors are all built in (builtInSensorsFor): its sensors can be edited, not added
+  canAdd?: boolean;
 }
 
 type FormState = { id: string; type: string; deviceId: string; index: string; name: string; allow: boolean; assetId: string; origAllow?: boolean };
 const emptyForm: FormState = { id: "", type: "", deviceId: "", index: "", name: "", allow: true, assetId: "" };
 
-export function SensorsTab({ sensors: all, devices, assets, reload, setStatus, deviceId }: Props) {
+export function SensorsTab({ sensors: all, devices, assets, reload, setStatus, deviceId, canAdd = true }: Props) {
   const fresh: FormState = { ...emptyForm, deviceId };
   const [form, setForm] = useState<FormState>(fresh);
   const sensors = useMemo(() => all.filter((s) => s.device_id === deviceId), [all, deviceId]);
@@ -106,6 +108,10 @@ export function SensorsTab({ sensors: all, devices, assets, reload, setStatus, d
 
   return (
     <section>
+      {!canAdd && !form.id ? (
+        <p className="mb-3 text-xs text-muted-foreground">{t("registry.builtInOnly")}</p>
+      ) : (
+      <>
       <h3 className="mb-2 text-sm font-semibold">{form.id ? t("registry.editSensor") : t("registry.createSensor")}</h3>
       <form onSubmit={handleSubmit} className="mb-4 flex flex-col gap-3 rounded-lg border p-3">
         <div className="flex flex-wrap gap-3">
@@ -137,6 +143,8 @@ export function SensorsTab({ sensors: all, devices, assets, reload, setStatus, d
           {form.id && <Button type="button" variant="outline" onClick={() => setForm(fresh)}>{t("registry.cancelEdit")}</Button>}
         </div>
       </form>
+      </>
+      )}
 
       <div className="mb-3 flex items-center gap-3">
         <Button variant="outline" size="sm" disabled={bulk.selected.size === 0} onClick={handleBulkDelete} className="text-red-600">{t("registry.deleteSelected")}</Button>

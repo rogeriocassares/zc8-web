@@ -5,11 +5,11 @@ description: O app Dispositivos, o Mapa de sensores, Ao vivo, Alertas e Relatór
 
 ## Dispositivos
 
-`/{org}/devices` é o registro da organização. Todo o resto lê dele.
+**Inventário › Dispositivos** (`/{org}/inventory?tab=devices`, D133) é o registro da organização. Todo o resto lê dele. Uma organização com Dispositivos mas sem Inventário vê só esta aba; Dados ao vivo fica no app Ao vivo.
 
 | Aba | O que contém |
 | --- | --- |
-| **Dispositivos** | **Uma tabela com todos os dispositivos** (D101): modelo, número de série ou DevEUI, time, visibilidade, onde está instalado, última atividade; filtro por grupo. Abrir um mostra a **visão do dispositivo**: identidade e conexão, instalação, **sensores** (uma linha por medida que ele envia, com unidade e visibilidade), **canais Modbus** (para um controlador Modbus: qual registrador é qual sensor), **grupos** (Gerenciar grupos cria grupos). Locais são vistos no app Locais, equipamentos no Inventário -- cada um com seus pontos de medição. **Precisa de atenção** filtra os nunca ouvidos, em silêncio há 7+ dias ou sem local. **Analisar** abre seus dados na Análise de dados. O painel **Instalação** (Editar) é onde ele é instalado, movido ou retirado -- o mesmo painel que o Inventário e o app Locais usam (D100). **Novo dispositivo** pede fabricante e modelo; o modelo decide como ele se conecta (LoRaWAN, MQTT, HTTP, NATS, câmera, gravador, aeronave) e quais campos preencher. |
+| **Dispositivos** | **Uma tabela com todos os dispositivos** (D101): modelo, número de série ou DevEUI, time, visibilidade, onde está instalado (Localização), última atividade e **últimos valores** (suas medidas decodificadas); filtro por grupo. Abrir um mostra a **visão do dispositivo**: identidade e conexão, instalação, **sensores** (uma linha por medida que ele envia, com unidade e visibilidade; um modelo cujos sensores são todos embutidos não aceita novos), **canais Modbus** (só para um controlador Modbus -- UC100, UC300, UC501: qual registrador é qual sensor), **grupos** (Gerenciar grupos cria grupos). Locais e seus pontos de abastecimento são vistos no app Locais (O que há aqui), medidores, veículos e equipamentos no Inventário. **Precisa de atenção** filtra os nunca ouvidos, em silêncio há 7+ dias ou sem local. **Analisar** abre seus dados na Análise de dados. O painel **Instalação** (Editar) é onde ele é instalado, movido ou retirado -- o mesmo painel que o Inventário e o app Locais usam (D100). **Novo dispositivo** pede fabricante e modelo; o modelo decide como ele se conecta (LoRaWAN, MQTT, HTTP, NATS, câmera, gravador, aeronave) e quais campos preencher. |
 | **Provisionamento** | *Donos/admins*, nas últimas colunas da tabela: time, visibilidade, ativar/desativar e a **credencial** do dispositivo -- também na visão do dispositivo (**Gerar credencial**: o token é mostrado uma vez; para um KS-3000 Wi-Fi, com o que digitar no medidor). Dispositivos e gateways LoRaWAN não recebem: enviam pelo servidor de rede (D111). |
 | **LoRaWAN** | **O espelho de cada servidor de rede:** seus dispositivos, gateways, registro e comandos, em cada conexão ChirpStack ou ThingPark. |
 
@@ -22,6 +22,8 @@ description: O app Dispositivos, o Mapa de sensores, Ao vivo, Alertas e Relatór
 aeronave. **Comandos** para dispositivos LoRaWAN saem um downlink por uplink, e cada um é conferido pelo
 uplink seguinte.
 
+**O formulário do dispositivo (D141):** todo dispositivo mostra sua identidade e, em LoRaWAN, seu servidor de rede; credencial NATS só para dispositivos que falam com o NATS diretamente (não LoRaWAN). Um dispositivo que só lê medidores -- um UC100, um contador de pulsos -- fica instalado **com seus medidores**: seu formulário são os medidores que ele lê (*Medidores no barramento RS-485*, ou as entradas de pulso) e onde eles estão; seus sensores e canais vêm deles. Os demais dispositivos mantêm a instalação, com sensores e canais Modbus recolhidos.
+
 ## Mapa de sensores
 
 `/{org}/maps` mostra o campus num mapa de satélite: todo ativo com coordenadas e os valores mais recentes dos
@@ -32,6 +34,25 @@ seus dispositivos. Camadas:
 - **aeronaves** do app Drones.
 
 Gestores posicionam ativos e editam fluxos.
+
+**Camadas como chips (D136):** as camadas são chips no topo do mapa, como no Google Maps -- Sensores, Lugares,
+Energia, Água, Câmeras, Chamados, Veículos, Calor, cada uma com sua contagem; um clique liga ou desliga, a seta de um
+chip abre suas opções (Sensores: tipos de sensor e grupos; Energia: Tensão / Corrente / Potência; Calor: a métrica).
+Os botões dos gestores que ainda cabem aqui (relatar um problema; editar fluxos enquanto não vêm da árvore de
+abastecimento) vêm depois dos chips (D138: sem os chips de estado ao vivo, *fluxos da árvore de abastecimento* e
+*posicionar câmeras*), tudo numa linha só: **<** e **>** deslizam a linha quando ela não cabe (D137). **Mapa | Satélite** é o quadrado no canto inferior esquerdo, como no Google Maps (no 3D liga ou desliga os rótulos; D139). 2D | 3D, inclinação e *Definir
+como visão padrão* ficam no canto inferior direito; a página cabe na janela, então eles nunca pedem rolagem. As opções de um chip abrem logo abaixo dele, acima dos painéis laterais, que são estreitos para o mapa vir primeiro. Os nomes dos pontos de abastecimento nas linhas de fluxo só aparecem a partir do zoom 18 (antes, um ponto), e no 3D os fluxos também se movem: pontos percorrem cada linha no seu sentido, mais rápido numa linha ao vivo.
+
+**Prédios agrupam seus dispositivos (D136):** um dispositivo dentro de um prédio que tem pino no mapa não é desenhado
+sozinho: é contado no pino do prédio. Clicar no pino abre o prédio:
+- **à esquerda:** os andares, salas e zonas do prédio, cada um com quantos dispositivos há nele;
+- **à direita:** os números do lugar escolhido -- só os que ele tem (D139: temperatura, umidade, CO₂, pessoas, ocupação, potência... do prédio, de um andar ou de uma sala) -- seus **pontos de abastecimento** com todas as leituras atuais dos seus medidores (potência, corrente, tensão, fator de potência, energia, vazão, nível...; D141) e seus dispositivos,
+  agrupados por andar e sala, cada um com seus últimos valores; um dispositivo abre seus gráficos, números e comandos
+  no mesmo painel.
+Os dispositivos do prédio aberto voltam a aparecer no mapa, espalhados dentro dele. Sem prédio aberto, o painel da
+esquerda é a **árvore de Lugares** inteira (com busca); clicar num lugar **leva o mapa até ele** (seu contorno, seu pino
+ou o lugar acima mais próximo que tenha um) e abre seu prédio, ou o próprio lugar fora de prédios. O painel pode ser
+escondido e trazido de volta pelo botão **Lugares**. Quando o lugar escolhido -- ou o andar ou prédio acima dele -- tem uma planta de engenharia (enviada em Lugares), um botão **Planta** a abre sobre o mapa, entre os painéis: salas coloridas por uma métrica (só as que ele tem), dispositivos sobre ela; uma sala abre essa sala, um dispositivo seus gráficos. Na camada **Energia** as linhas mostram **Potência** (kW) ou **Corrente @ Tensão** (*50 A @ 220 V*: a soma das fases, senão a corrente média; a tensão fase-neutro, senão fase-fase).
 
 ## Ao vivo
 

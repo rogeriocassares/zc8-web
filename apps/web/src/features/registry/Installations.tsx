@@ -1,15 +1,16 @@
-// D86: where a device is installed and has been (Devices, Inventory), and what a place / point / equipment has been
-// measured by. D100: this is the ONE way a device's location changes, in every app -- Devices, Inventory (a device's item)
-// and Places (a place's devices) all call installDevice / show DeviceInstallation; the API refuses any other path. Every change is recorded by the database (public.device_installations); installing here also records
-// who and why. D94: a meter goes to a measurement point ("Water inlet - Bloco A") -- pick one, or create it inside a
-// place or equipment -- so its history survives swapping the device. Times in the viewer's locale.
+// D86: where a device is installed and has been (Devices, Inventory), and what a place / supply point / equipment has
+// been measured by. D100: this is the ONE way a device's location changes, in every app -- Devices, Inventory (a device's
+// item) and Places (a place's devices) all call installDevice / show DeviceInstallation; the API refuses any other path.
+// Every change is recorded by the database (public.device_installations); installing here also records who and why.
+// D129: a device that measures energy / water / gas goes to a supply point (a panel, a circuit, a tank, a water
+// entrance) -- pick one, or create it here in the chosen place -- so its history survives swapping the device.
 import { useMemo, useState } from "react";
+import { EQUIPMENT_TYPES } from "@zc8/types";
+import { typeLabel } from "@/features/inventory/type-label";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { fmtDateTime, t } from "@/i18n";
 import { registryFetch } from "./api";
-import { MeasuresPicker } from "./MeasuresPicker";
-import { initialMeasures, installArgs, type Measures } from "./measures";
 import { assetTreeQuery, installDevice, type TreeNode } from "./install";
 
 export type Installation = {
@@ -53,9 +54,9 @@ function Who({ r }: { r: Installation }) {
 }
 
 // A device: where it is now, Install / Move / Remove (canEdit), and where it has been.
-const GROUPS = ["point", "place", "equipment", null] as const;
+const GROUPS = ["supply", "place", "vehicle", "equipment", null] as const;
 
-// Every node with its path ("Campus › Bloco A › Water inlet"), grouped points / places / equipment / to classify.
+// Every node with its path ("Campus › Bloco A › QGBT-A"), grouped supply points / places / vehicles / equipment.
 function useTargets(assets: TreeNode[] | undefined) {
   return useMemo(() => {
     const byId = new Map((assets ?? []).map((a) => [a.id, a]));
@@ -78,11 +79,18 @@ export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged
   const open = q.data?.find((r) => !r.removed_at);
   const [assetId, setAssetId] = useState("");
   const [note, setNote] = useState("");
-  const [measures, setMeasures] = useState<Measures>({ kind: "here" }); // D127: directly in it, a point, or a new one
   const groups = useTargets(assets);
   const chosen = assets?.find((a) => a.id === assetId);
-  const canHoldPoint = chosen?.category === "place" || chosen?.category === "equipment";
-  const pointsIn = (assets ?? []).filter((a) => a.parent_asset_id === assetId && a.category === "point");
+  // D129 option B: a device that measures energy / water / gas by itself goes to a supply point -- made here, in the
+  // chosen place (or inside the chosen supply point: a circuit in a panel), when the right one isn't there yet
+  const measuresQ = useQuery({ queryKey: ["registry", "measures", deviceId], queryFn: () => registryFetch<{ sensors: { input: string | null; meter: unknown; supply: { utility: string } | null }[] }>(`/devices/${deviceId}/measures`), enabled: canEdit });
+  const builtIn = [...new Set((measuresQ.data?.sensors ?? []).filter((s) => s.supply && s.supply.utility !== "any" && !s.input && !s.meter).map((s) => s.supply!.utility))];
+  const needsSupply = chosen?.category === "place" && builtIn.length > 0;
+  const [newInside, setNewInside] = useState(false); // a new supply point inside the chosen one (a circuit)
+  const makeSupply = needsSupply || (chosen?.category === "supply" && newInside);
+  const supplyTypes = EQUIPMENT_TYPES.filter((x) => x.role === "supply").sort((a, b) => Number(!builtIn.includes(a.suggests ?? "")) - Number(!builtIn.includes(b.suggests ?? "")));
+  const [sp, setSp] = useState({ name: "", type: "", code: "" });
+  const spType = sp.type || (chosen?.category === "supply" ? "circuit" : supplyTypes[0]!.code);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,11 +98,12 @@ export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged
     setBusy(true);
     setError(null);
     try {
-      const args = target && chosen && canHoldPoint ? installArgs(chosen, measures) : null;
-      await installDevice(deviceId, args ? args.assetId : target, { note, point: args?.point });
+      const supply = target && makeSupply ? { name: sp.name.trim(), type: spType, code: sp.code.trim() || null } : undefined;
+      await installDevice(deviceId, target, { note, supply });
+      setSp({ name: "", type: "", code: "" });
+      setNewInside(false);
       setAssetId("");
       setNote("");
-      setMeasures({ kind: "here" });
       await Promise.all([qc.invalidateQueries({ queryKey: ["installations"] }), qc.invalidateQueries({ queryKey: ["registry"] }), qc.invalidateQueries({ queryKey: ["inventory"] }), qc.invalidateQueries({ queryKey: ["places"] })]);
       onChanged?.();
     } catch (err) {
@@ -120,25 +129,36 @@ export function DeviceInstallation({ deviceId, assets: given, canEdit, onChanged
         <div className="mb-3 flex flex-wrap items-end gap-2">
           <select
             value={assetId}
-            onChange={(e) => {
-              const id = e.target.value;
-              setAssetId(id);
-              const node = assets?.find((a) => a.id === id);
-              setMeasures(initialMeasures(node, (assets ?? []).filter((a) => a.parent_asset_id === id && a.category === "point")));
-            }}
+            onChange={(e) => (setAssetId(e.target.value), setNewInside(false), setSp({ name: "", type: "", code: "" }))}
             aria-label={t("install.asset")} className="max-w-sm rounded border px-2 py-1.5 text-sm">
             <option value="">{t("install.pickAsset")}</option>
             {groups.map((g) => (
               <optgroup key={g.group ?? "none"} label={t(`install.group.${g.group ?? "none"}`)}>
-                {g.rows.filter((r) => r.id !== open?.asset_id || canHoldPoint).map((r) => (
+                {g.rows.filter((r) => r.id !== open?.asset_id || r.category === "supply").map((r) => (
                   <option key={r.id} value={r.id}>{r.label}</option>
                 ))}
               </optgroup>
             ))}
           </select>
-          {canHoldPoint && chosen && <MeasuresPicker target={chosen} points={pointsIn} value={measures} onChange={setMeasures} className="rounded border px-2 py-1.5 text-sm" />}
+          {chosen?.category === "supply" && builtIn.length > 0 && (
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <input type="checkbox" checked={newInside} onChange={(e) => setNewInside(e.target.checked)} /> {t("install.newSupply.inside")}
+            </label>
+          )}
+          {makeSupply && (
+            <span className="flex w-full flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs dark:border-amber-800 dark:bg-amber-950/40">
+              <span className="w-full">{needsSupply ? t("install.newSupply.help", { utilities: builtIn.map((u) => t(`supply.util.${u as "energy" | "water" | "gas"}`)).join(", ") }) : t("install.newSupply.insideHelp")}</span>
+              <select value={spType} onChange={(e) => setSp({ ...sp, type: e.target.value })} aria-label={t("supplyPoint.type")} className="rounded border bg-background px-2 py-1.5 text-sm">
+                {supplyTypes.map((x) => (
+                  <option key={x.code} value={x.code}>{typeLabel(x.code)}</option>
+                ))}
+              </select>
+              <input value={sp.name} onChange={(e) => setSp({ ...sp, name: e.target.value })} maxLength={120} placeholder={t("supplyPoint.name")} aria-label={t("supplyPoint.name")} className="w-56 rounded border bg-background px-2 py-1.5 text-sm" />
+              <input value={sp.code} onChange={(e) => setSp({ ...sp, code: e.target.value })} maxLength={40} placeholder={t("supplyPoint.code")} aria-label={t("supplyPoint.code")} className="w-32 rounded border bg-background px-2 py-1.5 text-sm" />
+            </span>
+          )}
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder={t("install.note")} aria-label={t("install.note")} className="w-64 rounded border px-2 py-1.5 text-sm" />
-          <Button type="button" size="sm" disabled={busy || !assetId} onClick={() => go(assetId)}>
+          <Button type="button" size="sm" disabled={busy || !assetId || (makeSupply && !sp.name.trim())} onClick={() => go(assetId)}>
             {open ? t("install.move") : t("install.install")}
           </Button>
           {open && (

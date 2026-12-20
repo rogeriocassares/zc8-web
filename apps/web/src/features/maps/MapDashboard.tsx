@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building, Cctv, Loader2, MapPin, Save, Waypoints, Wrench, X } from "lucide-react";
+import { ArrowLeft, Cctv, ListTree, Loader2, MapPin, Save, Waypoints, Wrench, X } from "lucide-react";
 import { groupByPlace } from "@zc8/assets";
 import type { MapAsset } from "@zc8/assets/types";
 import { subjectToken } from "@zc8/types";
 import { Button } from "@/components/ui/button";
 import { meContextQuery } from "@/lib/me-context";
 import { tvCall, mapStreamsQuery, type MapStream } from "@/lib/tvs";
-import { mapBuildingsQuery, metricOf, fmtMetric, outlinesQuery, type MapBuilding } from "@/lib/places";
-import { flowUid, flowValuesQuery, flowsQuery, saveFlows, type FlowDesign } from "@/lib/flows";
+import { mapBuildingsQuery, outlinesQuery, pathTo, type Place } from "@/lib/places";
+import { flowUid, flowValuesQuery, flowsQuery, saveFlows, type EnergyMetric, type FlowDesign } from "@/lib/flows";
 import { StreamFeed } from "@/features/tvs/StreamFeed";
 import { PIN_HEX, facilitiesMapQuery, type MapPin as RequestPin } from "@/lib/facilities";
 import { FlowEditorPanel } from "@/features/flows/flow-parts";
@@ -21,7 +21,11 @@ import { SeriesCharts } from "./SeriesCharts";
 import { SeriesKpis } from "./SeriesKpis";
 import { DeviceCommandsSection } from "@/features/devices/DeviceCommands";
 import { AssetMap } from "./AssetMap";
-import { LayerPanel, type LayerKey, type Layers } from "./LayerPanel";
+import { LayerChips, type LayerKey, type Layers } from "./LayerPanel";
+import { PlaceNav } from "./PlaceNav";
+import { placeFocus, type MapFocus } from "./place-focus";
+import { BuildingDevices } from "./BuildingDevices";
+import { MapPlan } from "./MapPlan";
 import { heatSpots } from "./heat";
 import { PLACE_METRICS, type PlaceMetric } from "@zc8/types";
 import { liveQuery as placesLiveQuery, overviewQuery as placesOverviewQuery } from "@/lib/places";
@@ -86,9 +90,17 @@ export function MapDashboard({
   const requestMap = requestsQ.data;
   const requestPins = requestMap?.pins ?? [];
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [buildingId, setBuildingId] = useState<string | null>(null);
   const flowsQ = useQuery({ ...flowsQuery(org), enabled: mapReady && hasFlows, ...PART_RETRY, refetchInterval: everyOrRetry(false) });
-  const flowValuesQ = useQuery({ ...flowValuesQuery(org), enabled: mapReady && hasFlows, ...PART_RETRY, refetchInterval: everyOrRetry(30_000) });
+  // D135: the Energy flow's chips (voltage / current / power), remembered per viewer
+  const [energyMetric, setEnergyMetric] = useState<EnergyMetric>(() => {
+    try {
+      const v = localStorage.getItem("zc8.map.energyMetric");
+      return v === "vi" || v === "voltage" || v === "current" ? "vi" : "power";
+    } catch {
+      return "power";
+    }
+  });
+  const flowValuesQ = useQuery({ ...flowValuesQuery(org, energyMetric), enabled: mapReady && hasFlows, ...PART_RETRY, refetchInterval: everyOrRetry(30_000) });
   const flowData = flowsQ.data;
   const flowValues = useMemo(() => flowValuesQ.data ?? {}, [flowValuesQ.data]);
 
@@ -101,8 +113,10 @@ export function MapDashboard({
       return "temperature";
     }
   });
-  const heatOv = useQuery({ ...placesOverviewQuery(org), enabled: mapReady && layers.heat, ...PART_RETRY });
-  const heatLive = useQuery({ ...placesLiveQuery(org), enabled: mapReady && layers.heat });
+  // D136: the place tree feeds the navigator (left panel) and the Heat layer
+  const heatOv = useQuery({ ...placesOverviewQuery(org), enabled: mapReady, ...PART_RETRY });
+  const [buildingId, setBuildingId] = useState<string | null>(null);
+  const heatLive = useQuery({ ...placesLiveQuery(org), enabled: mapReady && (layers.heat || !!buildingId) });
   const heat = useMemo(() => {
     if (!layers.heat || !heatOv.data) return null;
     const metric = PLACE_METRICS.find((m) => m.key === heatMetric) ?? PLACE_METRICS[0]!;
@@ -118,6 +132,10 @@ export function MapDashboard({
   const [placingNode, setPlacingNode] = useState(false);
   const [placingCamera, setPlacingCamera] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // D136: the navigator -- the place picked (inside the open building, or any place), shown or hidden, where the camera goes
+  const [navPlaceId, setNavPlaceId] = useState<string | null>(null);
+  const [navOpen, setNavOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 1024);
+  const [focus, setFocus] = useState<MapFocus | null>(null);
 
   useEffect(() => {
     try {
@@ -148,7 +166,16 @@ export function MapDashboard({
     }
     return out;
   }, [assets, layers.sensors, typeFilter, group]);
-  const places = useMemo(() => groupByPlace(shownAssets), [shownAssets]);
+  // D136: a device inside a building with a map pin is grouped into that pin (its count shows on it); the open building
+  // shows its own devices again, spread inside it
+  const pinned = useMemo(() => new Set(buildings.map((b) => b.id)), [buildings]);
+  const buildingCounts = useMemo(() => {
+    const per = new Map<string, Set<string>>();
+    for (const a of shownAssets) if (a.buildingId && pinned.has(a.buildingId)) per.set(a.buildingId, (per.get(a.buildingId) ?? new Set()).add(a.deviceId));
+    return new Map([...per].map(([id, ds]) => [id, ds.size]));
+  }, [shownAssets, pinned]);
+  const onMap = useMemo(() => shownAssets.filter((a) => !a.buildingId || !pinned.has(a.buildingId) || a.buildingId === buildingId), [shownAssets, pinned, buildingId]);
+  const places = useMemo(() => groupByPlace(onMap), [onMap]);
   const allPlaces = useMemo(() => groupByPlace(assets), [assets]);
   const asset = assets.find((a) => a.id === selectedId) ?? null;
   const place = allPlaces.find((p) => p.assets.some((a) => a.id === selectedId)) ?? null;
@@ -176,6 +203,43 @@ export function MapDashboard({
   const placeCameras = place ? cameras.filter((c) => c.assetId && place.assets.some((a) => a.id === c.assetId)) : [];
 
   const building = buildings.find((b) => b.id === buildingId) ?? null;
+  const placeList = useMemo(() => heatOv.data?.places ?? [], [heatOv.data]);
+  const rootPlace = placeList.find((p) => p.id === buildingId) ?? null;
+  const navPlace = placeList.find((p) => p.id === navPlaceId) ?? rootPlace;
+  // devices shown on the map per place, itself and everything below it
+  const navCounts = useMemo(() => {
+    const per = new Map<string, Set<string>>();
+    const byId = new Map(placeList.map((p) => [p.id, p]));
+    for (const a of shownAssets)
+      for (let cur = a.placeId ? byId.get(a.placeId) : undefined, i = 0; cur && i < 12; cur = cur.parentId ? byId.get(cur.parentId) : undefined, i++) per.set(cur.id, (per.get(cur.id) ?? new Set()).add(a.deviceId));
+    return new Map([...per].map(([id, ds]) => [id, ds.size]));
+  }, [shownAssets, placeList]);
+  const flyTo = (id: string) => {
+    const f = placeFocus(placeList, id);
+    if (f) setFocus({ ...f, key: Date.now() });
+  };
+  // a place picked (navigator or a building pin): its building opens (or the place itself, outside buildings), the map flies there
+  const pickPlace = (p: Place) => {
+    const b = pathTo(placeList, p.id).find((x) => x.kind === "building");
+    setBuildingId(b?.id ?? p.id);
+    setNavPlaceId(p.id);
+    setSelectedId(null);
+    setCameraId(null);
+    setRequestId(null);
+    flyTo(p.id);
+  };
+  // D139: the engineering plan of the picked place, or of the nearest place above it that has one (a room -> its floor)
+  const planFor = useMemo(() => {
+    if (!navPlace || !heatOv.data) return null;
+    for (const p of pathTo(placeList, navPlace.id).reverse()) {
+      const plan = heatOv.data.plans.find((x) => x.assetId === p.id);
+      if (plan) return { host: p, plan };
+    }
+    return null;
+  }, [navPlace, heatOv.data, placeList]);
+  const [planOpen, setPlanOpen] = useState(false);
+  const closeRoot = () => (setBuildingId(null), setNavPlaceId(null), setSelectedId(null));
+  const inRoot = !!asset && !!buildingId && (asset.buildingId === buildingId || (!!asset.placeId && pathTo(placeList, asset.placeId).some((x) => x.id === buildingId)));
   const request = requestPins.find((r) => r.id === requestId) ?? null;
   // A layer whose load failed stays listed (with its reload button) even if it would be hidden empty.
   const available: LayerKey[] = [
@@ -223,6 +287,25 @@ export function MapDashboard({
   });
   const patchDesign = (fn: (d: FlowDesign) => FlowDesign) => setDraft(fn(draft ?? flowData?.design ?? { nodes: [], edges: [] }));
 
+  const ACTIONS = (
+    <>
+      {!editing && (hasFacilities || (hasFlows && orgAdmin && !flowData?.generated)) && (
+          <>
+            {hasFacilities && (
+              <Button size="sm" variant="secondary" className="h-8 shrink-0 rounded-full bg-white text-gray-700 shadow-md hover:bg-gray-50" onClick={() => (setEditing("report"), setSelectedId(null), setCameraId(null), closeRoot(), setRequestId(null))}>
+                <Wrench className="size-4" /> {t("facilities.map.report")}
+              </Button>
+            )}
+            {hasFlows && orgAdmin && !flowData?.generated && (
+              <Button size="sm" variant="secondary" className="h-8 shrink-0 rounded-full bg-white text-gray-700 shadow-md hover:bg-gray-50" onClick={() => (setEditing("flows"), setDraft(flowData?.design ?? { nodes: [], edges: [] }))}>
+                <Waypoints className="size-4" /> {t("map.editFlows")}
+              </Button>
+            )}
+          </>
+        )}
+    </>
+  );
+
   return (
     <div className="relative h-full w-full overflow-hidden">
       <div className="absolute inset-0">
@@ -235,7 +318,12 @@ export function MapDashboard({
           onSelectAsset={(id) => {
             setSelectedId(id);
             if (id) setCameraId(null);
-            if (id) setBuildingId(null);
+            // D136: a device of the open building keeps it open (its charts show in the building's panel)
+            const a = id ? assets.find((x) => x.id === id) : null;
+            if (id && a?.buildingId !== buildingId) {
+              setBuildingId(null);
+              setNavPlaceId(null);
+            }
             if (id) setRequestId(null);
           }}
           pulses={live.pulses}
@@ -248,17 +336,24 @@ export function MapDashboard({
             setBuildingId(null);
             if (id) setRequestId(null);
           }}
-          buildings={layers.buildings ? buildings : []}
+          buildings={buildings.filter((b) => layers.buildings || buildingCounts.has(b.id))}
           outlines={layers.buildings ? (outlinesQ.data ?? []) : []}
           selectedBuildingId={buildingId}
           onSelectBuilding={(id) => {
+            const p = id ? placeList.find((x) => x.id === id) : null;
+            if (p) return pickPlace(p);
             setBuildingId(id);
+            setNavPlaceId(id);
             if (id) {
               setSelectedId(null);
               setCameraId(null);
               setRequestId(null);
+              const b = buildings.find((x) => x.id === id);
+              if (b) setFocus({ key: Date.now(), lat: b.coords.latitude, lng: b.coords.longitude, zoom: 19 });
             }
           }}
+          focus={focus}
+          buildingCounts={buildingCounts}
           requests={layers.requests && editing !== "report" ? requestPins : []}
           selectedRequestId={requestId}
           onSelectRequest={(id) => {
@@ -317,19 +412,19 @@ export function MapDashboard({
         </div>
       )}
 
-      <div className="pointer-events-none absolute left-3 top-3 z-10 flex flex-col gap-2">
-        <LayerPanel
+      {/* D136: the layers as chips across the top, as in Google Maps */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-30">
+        <LayerChips
           layers={layers}
           onLayers={setLayers}
           available={available}
-          counts={{ requests: requestPins.length, buildings: buildings.length, sensors: shownAssets.length, cameras: cameras.filter((c) => c.lat !== null).length, vehicles: live.vehicles.length, energy: design?.edges.filter((e) => e.layer === "energy").length, water: design?.edges.filter((e) => e.layer === "water").length }}
+          counts={{ requests: requestPins.length, buildings: buildings.length, sensors: new Set(shownAssets.map((a) => a.deviceId)).size, cameras: cameras.filter((c) => c.lat !== null).length, vehicles: live.vehicles.length, energy: design?.edges.filter((e) => e.layer === "energy").length, water: design?.edges.filter((e) => e.layer === "water").length }}
           sensorTypes={sensorTypes}
           typeFilter={typeFilter}
           onTypeFilter={setTypeFilter}
           groups={groups.filter((g) => g.members.length)}
           groupFilter={groupFilter}
           onGroupFilter={setGroupFilter}
-          live={live.status}
           status={layerStatus}
           heatMetric={heatMetric}
           onHeatMetric={(k) => {
@@ -340,33 +435,21 @@ export function MapDashboard({
               /* not remembered */
             }
           }}
+          energyMetric={energyMetric}
+          onEnergyMetric={(m) => {
+            setEnergyMetric(m);
+            try {
+              localStorage.setItem("zc8.map.energyMetric", m);
+            } catch {
+              /* not remembered */
+            }
+          }}
           heatNote={heat ? (heat.spots.length ? t("map.heatNote", { n: heat.spots.length }) : t("map.heatNone")) : null}
+          actions={ACTIONS}
         />
-        {!editing && (orgAdmin || hasFacilities || cameras.some((c) => c.canManage)) && (
-          <div className="pointer-events-auto flex flex-wrap gap-1.5">
-            {hasFacilities && (
-              <Button size="sm" variant="secondary" className="shadow" onClick={() => (setEditing("report"), setSelectedId(null), setCameraId(null), setBuildingId(null), setRequestId(null))}>
-                <Wrench className="size-4" /> {t("facilities.map.report")}
-              </Button>
-            )}
-            {hasFlows && orgAdmin && !flowData?.generated && (
-              <Button size="sm" variant="secondary" className="shadow" onClick={() => (setEditing("flows"), setDraft(flowData?.design ?? { nodes: [], edges: [] }))}>
-                <Waypoints className="size-4" /> {t("map.editFlows")}
-              </Button>
-            )}
-            {/* D108: flows drawn from the supply tree are wired in Energy / Water Center › Supply */}
-            {hasFlows && flowData?.generated && (
-              <Link to="/$org/energy" params={{ org }} search={{ tab: "supply" } as never} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-sm shadow hover:bg-secondary/80" title={t("map.flowsFromSupplyHelp")}>
-                <Waypoints className="size-4" /> {t("map.flowsFromSupply")}
-              </Link>
-            )}
-            {cameras.some((c) => c.canManage) && (
-              <Button size="sm" variant="secondary" className="shadow" onClick={() => setEditing("cameras")}>
-                <Cctv className="size-4" /> {t("map.placeCameras")}
-              </Button>
-            )}
-          </div>
-        )}
+      </div>
+
+      <div className="pointer-events-none absolute left-1/2 top-14 z-10 flex -translate-x-1/2 flex-col items-center gap-2">
         {editing === "report" && (
           <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-red-600 px-3 py-1 text-xs text-white shadow">
             {t("facilities.map.clickToReport")}
@@ -376,11 +459,11 @@ export function MapDashboard({
           </div>
         )}
         {(placingNode || placingCamera) && <div className="pointer-events-auto rounded-full bg-primary px-3 py-1 text-xs text-primary-foreground shadow">{t("flows.clickToPlace")}</div>}
-        {error && <div className="pointer-events-auto max-w-64 rounded-lg bg-destructive px-3 py-1.5 text-xs text-white shadow">{error}</div>}
+        {error && <div className="pointer-events-auto max-w-80 rounded-lg bg-destructive px-3 py-1.5 text-xs text-white shadow">{error}</div>}
       </div>
 
       {editing === "flows" && flowData && (
-        <aside className="absolute bottom-3 right-3 top-16 z-10 w-80 overflow-y-auto rounded-xl border bg-card p-4 shadow-xl">
+        <aside className="absolute bottom-20 right-3 top-16 z-10 w-80 overflow-y-auto rounded-xl border bg-card p-4 shadow-xl">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-semibold">
               <Waypoints className="size-4 text-primary" /> {t("map.editFlows")}
@@ -408,7 +491,7 @@ export function MapDashboard({
       )}
 
       {editing === "cameras" && (
-        <aside className="absolute bottom-3 right-3 top-16 z-10 w-80 overflow-y-auto rounded-xl border bg-card p-4 shadow-xl">
+        <aside className="absolute bottom-20 right-3 top-16 z-10 w-80 overflow-y-auto rounded-xl border bg-card p-4 shadow-xl">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-semibold">
               <Cctv className="size-4 text-primary" /> {t("map.placeCameras")}
@@ -442,16 +525,78 @@ export function MapDashboard({
         </aside>
       )}
 
-      {building && !editing && (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 flex flex-col gap-2 max-lg:pointer-events-auto lg:inset-3 lg:left-auto lg:top-24 lg:w-[360px] xl:w-[400px] 2xl:w-[480px]">
+      {/* D136: the navigator -- the whole place tree, or the open building's floors and rooms */}
+      {!editing && placeList.length > 0 && !(asset && !inRoot) && (navOpen ? (
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 z-10 flex flex-col max-lg:pointer-events-auto lg:bottom-20 lg:left-3 lg:right-auto lg:top-16 lg:w-[240px] xl:w-[260px] 2xl:w-[280px]">
+          <GlassPanel side="left">
+            <PlaceNav
+              places={placeList}
+              building={rootPlace?.kind === "building" ? rootPlace : null}
+              selected={navPlace?.id ?? null}
+              counts={navCounts}
+              onPick={pickPlace}
+              onBack={() => (closeRoot(), setFocus(null))}
+              onCollapse={() => setNavOpen(false)}
+            />
+          </GlassPanel>
+        </div>
+      ) : (
+        <button type="button" onClick={() => setNavOpen(true)} className="pointer-events-auto absolute bottom-8 left-[88px] z-10 flex h-9 items-center lg:left-3 gap-1.5 rounded-full bg-white px-3 text-sm font-medium text-gray-700 shadow-md hover:bg-gray-50 lg:bottom-auto lg:top-16">
+          <ListTree className="size-4" /> {rootPlace?.kind === "building" ? rootPlace.name : t("map.nav.title")}
+        </button>
+      ))}
+
+      {/* D136: an open building (or place): its numbers and devices; a device opens its charts here */}
+      {rootPlace && navPlace && !editing && (!asset || inRoot) && (
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 z-10 flex flex-col max-lg:pointer-events-auto lg:inset-3 lg:bottom-20 lg:left-auto lg:top-16 lg:w-[300px] xl:w-[330px] 2xl:w-[380px]">
           <GlassPanel side="right">
-            <BuildingPanel b={building} org={org} onClose={() => setBuildingId(null)} />
+            {asset && inRoot ? (
+              <>
+                <div className="flex items-center gap-2 px-4 pt-3">
+                  <button type="button" onClick={() => setSelectedId(null)} className="flex items-center gap-1 rounded-full px-2 py-1 text-xs text-sky-100 hover:bg-white/15">
+                    <ArrowLeft className="size-3.5" /> {navPlace.name}
+                  </button>
+                </div>
+                <SeriesKpis series={data?.series ?? null} loading={loading} error={seriesError} />
+                <SeriesCharts
+                  asset={asset}
+                  siblings={place?.assets ?? [asset]}
+                  placeName={place?.name ?? asset.name}
+                  series={data?.series ?? null}
+                  loading={loading}
+                  error={seriesError}
+                  truncated={data?.truncated ?? false}
+                  requests={data?.requests ?? []}
+                  via={data?.via}
+                  onSelectAsset={setSelectedId}
+                  onClose={() => setSelectedId(null)}
+                />
+                <DeviceCommandsSection org={org} deviceId={asset.deviceId} deviceName={asset.name} className="border-t border-white/15 p-4" />
+              </>
+            ) : (
+              <BuildingDevices
+                org={org}
+                building={rootPlace}
+                pin={building}
+                place={navPlace}
+                places={placeList}
+                assets={shownAssets.filter((a) => a.placeId && pathTo(placeList, a.placeId).some((x) => x.id === rootPlace.id))}
+                live={heatLive.data}
+                pulses={live.pulses}
+                now={live.now}
+                onSelectAsset={setSelectedId}
+                onClose={() => (closeRoot(), setPlanOpen(false))}
+                bdevices={heatOv.data?.devices ?? []}
+                onPlan={planFor ? () => setPlanOpen(!planOpen) : undefined}
+                planOpen={planOpen && !!planFor}
+              />
+            )}
           </GlassPanel>
         </div>
       )}
 
       {request && !editing && (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 flex flex-col gap-2 max-lg:pointer-events-auto lg:inset-3 lg:left-auto lg:top-24 lg:w-[360px] xl:w-[400px] 2xl:w-[480px]">
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 flex flex-col gap-2 max-lg:pointer-events-auto lg:inset-3 lg:bottom-20 lg:left-auto lg:top-16 lg:w-[300px] xl:w-[330px] 2xl:w-[380px]">
           <GlassPanel side="right">
             <RequestPanel r={request} org={org} onClose={() => setRequestId(null)} />
           </GlassPanel>
@@ -459,15 +604,40 @@ export function MapDashboard({
       )}
 
       {camera && !editing && (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 flex flex-col gap-2 max-lg:pointer-events-auto lg:inset-3 lg:left-auto lg:top-24 lg:w-[420px] xl:w-[480px] 2xl:w-[600px]">
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 flex flex-col gap-2 max-lg:pointer-events-auto lg:inset-3 lg:bottom-20 lg:left-auto lg:top-16 lg:w-[340px] xl:w-[380px] 2xl:w-[440px]">
           <GlassPanel side="right">
             <CameraPanel camera={camera} org={org} onClose={() => setCameraId(null)} />
           </GlassPanel>
         </div>
       )}
 
-      {asset && !editing && (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 flex flex-col gap-2 overflow-y-auto max-lg:pointer-events-auto lg:inset-3 lg:flex-row lg:justify-between lg:overflow-visible">
+      {/* D139: the Plan view, between the side panels */}
+      {planOpen && planFor && rootPlace && heatOv.data && !editing && (!asset || inRoot) && (
+        <div className="pointer-events-none absolute inset-x-2 top-16 bottom-1/2 z-20 flex lg:bottom-20 lg:left-[276px] lg:right-[320px] xl:left-[296px] xl:right-[350px] 2xl:left-[316px] 2xl:right-[400px]">
+          <MapPlan
+            ov={heatOv.data}
+            live={heatLive.data}
+            host={planFor.host}
+            plan={planFor.plan}
+            selected={navPlace?.id ?? null}
+            onRoom={(id) => {
+              const p = placeList.find((x) => x.id === id);
+              if (p) {
+                setNavPlaceId(p.id);
+                setSelectedId(null);
+              }
+            }}
+            onDevice={(deviceId) => {
+              const a = assets.find((x) => x.deviceId === deviceId);
+              if (a) setSelectedId(a.id);
+            }}
+            onClose={() => setPlanOpen(false)}
+          />
+        </div>
+      )}
+
+      {asset && !inRoot && !editing && (
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 top-1/2 flex flex-col gap-2 overflow-y-auto max-lg:pointer-events-auto lg:inset-3 lg:bottom-20 lg:top-16 lg:flex-row lg:justify-between lg:overflow-visible">
           <GlassPanel side="left">
             <SeriesCharts
               asset={asset}
@@ -505,38 +675,6 @@ export function MapDashboard({
             <DeviceCommandsSection org={org} deviceId={asset.deviceId} deviceName={asset.name} className="border-t border-white/15 p-4" />
           </GlassPanel>
         </div>
-      )}
-    </div>
-  );
-}
-
-// A building of Places (D40) opened from its map pin: live summary + the way into the app.
-function BuildingPanel({ b, org, onClose }: { b: MapBuilding; org: string; onClose: () => void }) {
-  return (
-    <div className="space-y-3 p-4 text-white">
-      <header className="flex items-start justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-2 text-lg font-semibold">
-            <Building className="size-5" /> {b.name}
-          </h2>
-          <p className="text-xs text-sky-100/90">{t("places.floorsRooms", { f: b.floors, r: b.rooms })} · {t("places.devicesN", { n: b.devices })}</p>
-        </div>
-        <button type="button" onClick={onClose} aria-label={t("common.close")} className="inline-flex size-9 items-center justify-center rounded-full border border-slate-300 bg-slate-900 text-2xl leading-none">
-          ×
-        </button>
-      </header>
-      <div className="grid grid-cols-3 gap-2">
-        {(["temperature", "humidity", "co2", "people", "occupied", "power"] as const).map((k) => (
-          <div key={k} className="rounded-lg border border-white/15 bg-white/5 px-2 py-1.5">
-            <div className="text-[11px] text-white/70">{t(`places.metrics.${k}`)}</div>
-            <div className="font-semibold tabular-nums">{fmtMetric(metricOf(k), b.values[k], t("places.occupied"), t("places.vacant"))}</div>
-          </div>
-        ))}
-      </div>
-      {b.canOpen && (
-        <Link to="/$org/places" params={{ org }} search={{ place: b.id }} className="flex items-center justify-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-sm hover:bg-white/20">
-          <Building className="size-4" /> {t("places.openInApp")}
-        </Link>
       )}
     </div>
   );

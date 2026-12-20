@@ -67,7 +67,9 @@
   "c1_count": {
     "kind": "count",
     "value_type": "int",
-    "verified": true
+    "verified": true,
+    "supply_utility": "any",
+    "supply_role": "total"
   },
   "c1_state": {
     "kind": "bool",
@@ -77,7 +79,9 @@
   "c2_count": {
     "kind": "count",
     "value_type": "int",
-    "verified": true
+    "verified": true,
+    "supply_utility": "any",
+    "supply_role": "total"
   },
   "c2_state": {
     "kind": "bool",
@@ -94,37 +98,49 @@
     "unit": "A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "current_i2": {
     "unit": "A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "current_i3": {
     "unit": "A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "current_i_avg": {
     "unit": "A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "current_in": {
     "unit": "A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "current_loop": {
     "unit": "mA",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "any",
+    "supply_role": "condition"
   },
   "detection_status": {
     "kind": "enum",
@@ -138,6 +154,11 @@
     "verified": true
   },
   "digital_input": {
+    "kind": "bool",
+    "value_type": "bool",
+    "verified": true
+  },
+  "digital_output": {
     "kind": "bool",
     "value_type": "bool",
     "verified": true
@@ -164,31 +185,41 @@
     "unit": "kW·h",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "total"
   },
   "energy_a_plus": {
     "unit": "kW·h",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "total"
   },
   "energy_q_minus": {
     "unit": "kvar·h",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "total"
   },
   "energy_q_plus": {
     "unit": "kvar·h",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "total"
   },
   "energy_s_total": {
     "unit": "kV·A·h",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "total"
   },
   "engine_speed": {
     "unit": "r/min",
@@ -220,13 +251,17 @@
     "unit": "Hz",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "frequency_bus": {
     "unit": "Hz",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "fuel_level": {
     "unit": "%",
@@ -443,94 +478,126 @@
   "power_factor": {
     "kind": "ratio",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "power_factor1": {
     "kind": "ratio",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "power_factor2": {
     "kind": "ratio",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "power_factor3": {
     "kind": "ratio",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "power_p1": {
     "unit": "W",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_p2": {
     "unit": "W",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_p3": {
     "unit": "W",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_p_total": {
     "unit": "W",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_q1": {
     "unit": "var",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_q2": {
     "unit": "var",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_q3": {
     "unit": "var",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_q_total": {
     "unit": "var",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_s1": {
     "unit": "V·A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_s2": {
     "unit": "V·A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_s3": {
     "unit": "V·A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "power_s_total": {
     "unit": "V·A",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "rate"
   },
   "press_count": {
     "kind": "count",
@@ -560,7 +627,9 @@
   "pulse_count": {
     "kind": "count",
     "value_type": "int",
-    "verified": true
+    "verified": true,
+    "supply_utility": "any",
+    "supply_role": "total"
   },
   "pulse_state": {
     "kind": "bool",
@@ -785,55 +854,73 @@
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "any",
+    "supply_role": "condition"
   },
   "voltage_u1": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "voltage_u12": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "voltage_u2": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "voltage_u23": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "voltage_u3": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "voltage_u31": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "voltage_u_ll_avg": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "voltage_u_ln_avg": {
     "unit": "V",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "energy",
+    "supply_role": "condition"
   },
   "water_conv": {
     "unit": "m³",
@@ -845,20 +932,34 @@
     "unit": "m³",
     "kind": "quantity",
     "value_type": "float",
-    "verified": true
+    "verified": true,
+    "supply_utility": "water",
+    "supply_role": "total"
   },
   "water_level": {
     "unit": "m",
     "kind": "quantity",
     "value_type": "float",
     "verified": false,
-    "note": "EM500-SWL: m (x/100). DTL200: depends on the probe mode and range (khomp/dtl200.go); check it against Khomp's manual"
+    "note": "EM500-SWL: m (x/100). DTL200: depends on the probe mode and range (khomp/dtl200.go); check it against Khomp's manual",
+    "supply_utility": "water",
+    "supply_role": "condition"
   },
   "water_pressure": {
     "kind": "raw",
     "value_type": "int",
     "verified": false,
-    "note": "UC511 channel 0x09 type 0x7B: raw value, no scale in milesight/uc511.go; set the unit from Milesight's manual"
+    "note": "UC511 channel 0x09 type 0x7B: raw value, no scale in milesight/uc511.go; set the unit from Milesight's manual",
+    "supply_utility": "water",
+    "supply_role": "condition"
+  },
+  "water_volume": {
+    "unit": "m³",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true,
+    "supply_utility": "water",
+    "supply_role": "total"
   },
   "wind_dir": {
     "unit": "°",

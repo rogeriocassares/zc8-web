@@ -22,12 +22,13 @@ import { oneOf } from "../lib/one-of";
 import { checkLimit } from "../billing/limits";
 import { COST_CURRENCIES, utilityOfEquipmentType, type Utility } from "@zc8/types";
 import { placeFailure, registerEquipment } from "../places/register";
+import { removeDevice } from "../devices/remove";
 import { Elysia, t } from "elysia";
-import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL, ne } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL, ne } from "drizzle-orm";
 import { db, ownerDb } from "../db/client";
 import { member, organization, team, user } from "../db/auth/schema";
 import { projects } from "../db/projects/schema";
-import { assets, deviceModels, devices } from "../db/schema";
+import { assets, deviceModels, devices, modbusChannels, sensors } from "../db/schema";
 import { ITEM_STATUSES, LOCATION_KINDS, items, locations, movements, settings, type Item, type ItemStatus, type MovementKind } from "../db/inventory/schema";
 import { isDenied, resolveAccess } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
@@ -134,11 +135,11 @@ async function userNames(ids: (string | null | undefined)[]) {
 }
 
 type Row = Pick<Item, keyof typeof itemCols>;
-// D126/D127: every item says what it is -- kind (a device, equipment, or another thing), type (the device model's
-// equipment_type / the equipment's own, from the shared list) and utility: the measurement point's (where a device is
-// installed, the points of equipment), else what its type suggests. Equipment lists its measurement points and
-// what measures each (the devices installed at them), and the devices installed on it (a UC100 on a panel).
-export type ItemPoint = { id: string; name: string; utility: Utility | null; measure: "consumption" | "condition"; meters: { id: string; label: string; model: string }[] };
+// D126/D129: every item says what it is -- kind (a device, a meter, a vehicle, equipment, or another thing), type (the
+// device model's equipment_type / the thing's own, from the shared list), what it measures (the supply points its
+// sensors are attributed to; a meter's supply point) and utility: theirs, else what its type suggests. Equipment lists
+// the devices installed on it; a meter the devices wired to it.
+export type ItemKind = "device" | "meter" | "vehicle" | "equipment" | "other";
 async function decorate(ctx: Ctx, rows: Row[]) {
   const names = await userNames(rows.map((r) => r.holderUserId));
   const devIds = rows.map((r) => r.deviceId).filter((x): x is string => !!x);
@@ -153,33 +154,62 @@ async function decorate(ctx: Ctx, rows: Row[]) {
     : [];
   const asts = astIds.length ? await db.select({ id: assets.id, name: assets.asset_name }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, astIds))) : [];
   // equipment: its type, its points, what is installed at them / on it
-  const eqs = eqIds.length ? await db.select({ id: assets.id, type: assets.asset_type }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, eqIds))) : [];
-  const pts = eqIds.length
-    ? await db.select({ id: assets.id, name: assets.asset_name, parent: assets.parent_asset_id, utility: assets.utility, measure: assets.measure }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), eq(assets.category, "point"), inArray(assets.parent_asset_id, eqIds)))
+  const eqs = eqIds.length ? await db.select({ id: assets.id, type: assets.asset_type, category: assets.category, parent: assets.parent_asset_id }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, eqIds))) : [];
+  // D128: a meter's point (where it stands) and the devices wired to it (their inputs read it)
+  const meterIds = eqs.filter((e) => e.category === "meter").map((e) => e.id);
+  const meterAt = meterIds.length ? await db.select({ id: assets.id, name: assets.asset_name, category: assets.category, utility: assets.utility, measure: assets.measure }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, eqs.filter((e) => e.category === "meter" && e.parent).map((e) => e.parent!)))) : [];
+  const wired = meterIds.length
+    ? await db
+        .selectDistinct({ meter: sql<string>`coalesce(${sensors.meter_id}, ${modbusChannels.meter_asset_id})`, id: devices.id, devEui: devices.dev_eui, serial: devices.serial_number, model: devices.device_model })
+        .from(sensors)
+        .innerJoin(devices, eq(devices.id, sensors.device_id))
+        .leftJoin(modbusChannels, eq(modbusChannels.sensor_id, sensors.id))
+        .where(and(eq(sensors.organization_id, ctx.orgId), or(inArray(sensors.meter_id, meterIds), inArray(modbusChannels.meter_asset_id, meterIds))))
     : [];
-  // the points devices are installed at (a pulse counter's utility)
-  const devPoints = devs.map((d) => d.assetId).filter((x): x is string => !!x);
-  const devAt = devPoints.length ? await db.select({ id: assets.id, name: assets.asset_name, category: assets.category, utility: assets.utility, measure: assets.measure }).from(assets).where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, devPoints))) : [];
-  const mountIds = [...pts.map((p) => p.id), ...eqIds];
-  const mounted = mountIds.length
-    ? await db.select({ id: devices.id, at: devices.asset_id, devEui: devices.dev_eui, serial: devices.serial_number, model: devices.device_model }).from(devices).where(and(eq(devices.organization_id, ctx.orgId), inArray(devices.asset_id, mountIds)))
+  // D129: the supply points each device's sensors are attributed to, and each meter's -- "QGBT-A · Panel A", or
+  // "QGBT-A › Circuit 1" for a supply point inside another
+  const sensorAt = devIds.length
+    ? await db.selectDistinct({ device: sensors.device_id, supply: sensors.asset_id }).from(sensors).where(and(eq(sensors.organization_id, ctx.orgId), inArray(sensors.device_id, devIds), isNotNull(sensors.asset_id)))
     : [];
-  const meter = (d: (typeof mounted)[number]) => ({ id: d.id, label: d.devEui ?? d.serial ?? d.id.slice(0, 8), model: d.model });
+  const supplyIds = [...new Set([...sensorAt.map((s) => s.supply!), ...meterAt.filter((p) => p.category === "supply").map((p) => p.id)])];
+  const supplyRows = supplyIds.length
+    ? await db
+        .select({
+          id: assets.id,
+          name: assets.asset_name,
+          code: assets.code,
+          utility: assets.utility,
+          measure: assets.measure,
+          up: sql<string | null>`(select coalesce(i.code, i.asset_name) from public.assets i where i.id = ${assets.parent_asset_id} and i.category = 'supply')`,
+        })
+        .from(assets)
+        .where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.id, supplyIds)))
+    : [];
+  const measOf = (ids: string[]) =>
+    supplyRows
+      .filter((p) => ids.includes(p.id))
+      .map((p) => {
+        const own = p.code ? `${p.code} · ${p.name}` : p.name;
+        return { id: p.id, name: p.up ? `${p.up} › ${own}` : own, utility: (p.utility as Utility | null) ?? null, measure: (p.measure ?? "consumption") as "consumption" | "condition" };
+      });
+  const mounted = eqIds.length
+    ? await db.select({ id: devices.id, at: devices.asset_id, devEui: devices.dev_eui, serial: devices.serial_number, model: devices.device_model }).from(devices).where(and(eq(devices.organization_id, ctx.orgId), inArray(devices.asset_id, eqIds)))
+    : [];
+  const meter = (d: { id: string; devEui: string | null; serial: string | null; model: string }) => ({ id: d.id, label: d.devEui ?? d.serial ?? d.id.slice(0, 8), model: d.model });
   const devMap = new Map(devs.map((d) => [d.id, d]));
   const astMap = new Map(asts.map((a) => [a.id, a.name]));
   const eqMap = new Map(eqs.map((e) => [e.id, e.type]));
-  const atMap = new Map(devAt.map((a) => [a.id, a]));
+  const eqRow = new Map(eqs.map((e) => [e.id, e]));
+  const meterAtMap = new Map(meterAt.map((p) => [p.id, p]));
   const now = Date.now();
   return rows.map((r) => {
     const d = r.deviceId ? devMap.get(r.deviceId) : undefined;
-    const kind = r.deviceId ? ("device" as const) : r.equipmentId ? ("equipment" as const) : ("other" as const);
+    const thing = r.equipmentId ? eqRow.get(r.equipmentId) : undefined;
+    // D128/D129: device, meter, vehicle, equipment, or another thing (a supply point has no item)
+    const kind = r.deviceId ? ("device" as const) : thing ? ((thing.category === "meter" || thing.category === "vehicle" ? thing.category : thing.category === "equipment" ? "equipment" : "other") as ItemKind) : ("other" as const);
+    const meterPoint = thing?.category === "meter" && thing.parent ? meterAtMap.get(thing.parent) : undefined;
     const type = d ? (d.type ?? null) : r.equipmentId ? (eqMap.get(r.equipmentId) ?? null) : null;
-    const at = d?.assetId ? atMap.get(d.assetId) : undefined;
-    // D127: the supply is the point's -- where a device is installed, the points of equipment; the type only suggests
-    const pointUtility = at?.category === "point" ? ((at.utility as Utility | null) ?? null) : null;
-    const points: ItemPoint[] = r.equipmentId
-      ? pts.filter((p) => p.parent === r.equipmentId).map((p) => ({ id: p.id, name: p.name, utility: (p.utility as Utility | null) ?? null, measure: p.measure ?? "consumption", meters: mounted.filter((m) => m.at === p.id).map(meter) }))
-      : [];
+    const measures = d ? measOf(sensorAt.filter((s) => s.device === d.id).map((s) => s.supply!)) : meterPoint?.category === "supply" ? measOf([meterPoint.id]) : [];
     return {
       ...r,
       holder: r.holderUserId ? (names.get(r.holderUserId) ?? null) : (r.holderName ?? null),
@@ -189,11 +219,11 @@ async function decorate(ctx: Ctx, rows: Row[]) {
       canEdit: canEdit(ctx, r.teamId),
       kind,
       type,
-      utility: pointUtility ?? points.find((p) => p.utility)?.utility ?? utilityOfEquipmentType(type),
-      points,
-      onIt: r.equipmentId ? mounted.filter((m) => m.at === r.equipmentId).map(meter) : [],
-      // a device installed at a measurement point: what it measures there
-      measuresAt: at?.category === "point" ? { id: at.id, name: at.name, utility: (at.utility as Utility | null) ?? null, measure: at.measure ?? "consumption" } : null,
+      // the supply is the supply point's; the type only suggests
+      utility: measures.find((m) => m.utility)?.utility ?? utilityOfEquipmentType(type),
+      onIt: r.equipmentId ? [...mounted.filter((m) => m.at === r.equipmentId).map(meter), ...wired.filter((w) => w.meter === r.equipmentId).map(meter)] : [],
+      // D129: the supply points it measures -- a device's attributed sensors, a meter's supply point
+      measures,
     };
   });
 }
@@ -374,7 +404,7 @@ export const inventoryRoutes = new Elysia()
       const tree = await db
         .select({ id: assets.id, name: assets.asset_name, code: assets.code, kind: assets.asset_type, category: assets.category, parentId: assets.parent_asset_id, ancestors: assets.ancestors, mobile: assets.mobile, teamId: assets.team_id })
         .from(assets)
-        .where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.category, ["place", "equipment"])))
+        .where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.category, ["place", "equipment", "supply", "meter", "vehicle"])))
         .orderBy(asc(assets.asset_name));
       const vis = visible(ctx);
       const counts = await db
@@ -392,7 +422,8 @@ export const inventoryRoutes = new Elysia()
         teams: teams.filter((tm) => r.orgAdmin || r.member.has(tm.id)),
         locations: locs.filter((l) => canSee(ctx, l.teamId)).map((l) => ({ ...l, canEdit: canEdit(ctx, l.teamId) })),
         places: tree.filter((x) => x.category === "place"),
-        equipment: tree.filter((x) => x.category === "equipment" && canSee(ctx, x.teamId)),
+        // D128/D129: every thing (equipment, supply points, meters, vehicles) for the pickers and the grouping
+        equipment: tree.filter((x) => x.category !== "place" && canSee(ctx, x.teamId)),
         counts: Object.fromEntries(ITEM_STATUSES.map((st) => [st, counts.find((c) => c.status === st)?.n ?? 0])),
         overdue: counts.reduce((n, c) => n + c.overdue, 0),
         slice: ctx.slice?.[0] ?? null,
@@ -415,7 +446,8 @@ export const inventoryRoutes = new Elysia()
       if (query.overdue === "1") conds.push(and(eq(items.status, "in_use"), lt(items.dueAt, new Date())));
       // D126: what kind of thing
       if (query.kind === "device") conds.push(sql`${items.deviceId} is not null`);
-      else if (query.kind === "equipment") conds.push(sql`${items.equipmentId} is not null`);
+      else if (query.kind === "meter" || query.kind === "vehicle" || query.kind === "equipment")
+        conds.push(sql`${items.equipmentId} in (select id from public.assets where category = ${query.kind})`);
       else if (query.kind === "other") conds.push(and(isNull(items.deviceId), isNull(items.equipmentId)));
       const q = query.q?.trim();
       if (q) {
@@ -646,6 +678,13 @@ export const inventoryRoutes = new Elysia()
         set.status = 403;
         return { error: "only org owners/admins and the team's leads can delete its items" };
       }
+      // D143: a device's item is the device -- deleting it deletes the device and its network-server copies too
+      if (row.deviceId) {
+        const r = await removeDevice(ctx.orgId, row.deviceId);
+        if (!r.ok) return (set.status = r.status), { error: r.error };
+        await db.delete(items).where(eq(items.id, row.id)); // already gone with the device; a no-op then
+        return { ok: true, removed: r.removed };
+      }
       await db.delete(items).where(eq(items.id, row.id));
       return { ok: true };
     },
@@ -673,7 +712,7 @@ export const inventoryRoutes = new Elysia()
         return { error: bad };
       }
       // D100: a device's item is installed by installing its device, in one place only (PUT
-      // /api/registry/v0.1/devices/:id/installation: who, why, measurement point); the database then updates this item.
+      // /api/registry/v0.1/devices/:id/installation: who, why, supply point); the database then updates this item.
       if (row.deviceId && (body.kind === "install" || (body.kind === "return" && row.status === "installed"))) {
         set.status = 400;
         return { error: "a device is installed, moved or removed with its installation (PUT /api/registry/v0.1/devices/:id/installation)" };

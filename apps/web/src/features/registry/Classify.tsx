@@ -4,11 +4,13 @@ import { registryFetch } from "./api";
 import type { Asset } from "./types";
 import type { Status } from "./RegistryPage";
 import { t } from "@/i18n";
+import { typeLabel } from "@/features/inventory/type-label";
+import { SUPPLY_TYPES } from "./supply-api";
 
 // D101: the nodes made before places / points / equipment were told apart (D93/D94) wait for an org owner/admin to say
 // what each is. They used to be classified in Devices › Places & equipment; now a notice on the device table lists
-// them while any are left. Classified, each is edited in its app (places: Places, equipment: Inventory,
-// measurement points: the place or equipment they are in).
+// them while any are left. Classified, each is edited in its app (places and supply points: Places, meters, vehicles
+// and equipment: Inventory).
 export function ToClassify({ assets, onDone, setStatus }: { assets: Asset[]; onDone: () => Promise<void> | void; setStatus: (s: Status) => void }) {
   const [open, setOpen] = useState(false);
   const left = assets.filter((a) => !a.category);
@@ -32,12 +34,12 @@ export function ToClassify({ assets, onDone, setStatus }: { assets: Asset[]; onD
   );
 }
 
-// D93/D94: what a node is -- a place (Places), a measurement point (what a meter measures, where) or
-// equipment (Inventory); org owners/admins classify the ones made before that split.
-type Category = "place" | "point" | "equipment";
+// D93/D129: what a node is -- a place or a supply point (Places), a meter, a vehicle or equipment (Inventory); org
+// owners/admins classify the ones made before that split.
+type Category = "place" | "supply" | "meter" | "vehicle" | "equipment";
 function CategoryBadge({ a, canClassify, onDone, setStatus }: { a: Asset; canClassify: boolean; onDone: () => Promise<void> | void; setStatus: (s: Status) => void }) {
   const [open, setOpen] = useState(false);
-  const [category, setCategory] = useState<Category>(a.parent_asset_id ? "point" : "equipment");
+  const [category, setCategory] = useState<Category>(a.parent_asset_id ? "supply" : "equipment");
   const [type, setType] = useState(a.asset_type ?? "");
   const [mobile, setMobile] = useState(false);
   if (a.category) return <span className="rounded-full bg-muted px-2 text-xs text-muted-foreground">{t(`registry.category.${a.category}`)}{a.mobile ? ` · ${t("registry.category.mobile")}` : ""}</span>;
@@ -51,7 +53,9 @@ function CategoryBadge({ a, canClassify, onDone, setStatus }: { a: Asset; canCla
   return (
     <span className="mt-1 flex flex-wrap items-center gap-1 text-xs">
       <select className="rounded border px-1 py-0.5" value={category} onChange={(e) => setCategory(e.target.value as Category)}>
-        <option value="point" disabled={!a.parent_asset_id}>{t("registry.category.point")}</option>
+        <option value="supply" disabled={!a.parent_asset_id}>{t("registry.category.supply")}</option>
+        <option value="meter">{t("registry.category.meter")}</option>
+        <option value="vehicle">{t("registry.category.vehicle")}</option>
         <option value="equipment">{t("registry.category.equipment")}</option>
         <option value="place">{t("registry.category.place")}</option>
       </select>
@@ -64,8 +68,15 @@ function CategoryBadge({ a, canClassify, onDone, setStatus }: { a: Asset; canCla
             </option>
           ))}
         </select>
-      ) : category === "point" ? (
-        <input className="w-28 rounded border px-1 py-0.5" placeholder={t("registry.category.pointTypePlaceholder")} value={type} onChange={(e) => setType(e.target.value)} />
+      ) : category === "supply" ? (
+        <select className="rounded border px-1 py-0.5" value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="">—</option>
+          {SUPPLY_TYPES.map((x) => (
+            <option key={x.code} value={x.code}>
+              {typeLabel(x.code)}
+            </option>
+          ))}
+        </select>
       ) : (
         <>
           <input className="w-28 rounded border px-1 py-0.5" placeholder={t("inventory.equipment.typePlaceholder")} value={type} onChange={(e) => setType(e.target.value)} />

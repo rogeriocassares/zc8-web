@@ -117,6 +117,9 @@ var lnsParsers = map[string]lnsParser{
 	"AM103": func(model, submodel string, payload []byte, deviceID, provider string, port uint64, ts time.Time) []record.SensorDataRecord {
 		return milesight.Decode(model, submodel, payload, deviceID, provider, ts)
 	},
+	"EM320_TH": func(model, submodel string, payload []byte, deviceID, provider string, port uint64, ts time.Time) []record.SensorDataRecord {
+		return milesight.Decode(model, submodel, payload, deviceID, provider, ts)
+	},
 	"AM308": func(model, submodel string, payload []byte, deviceID, provider string, port uint64, ts time.Time) []record.SensorDataRecord {
 		return milesight.Decode(model, submodel, payload, deviceID, provider, ts)
 	},

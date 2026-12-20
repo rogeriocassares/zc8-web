@@ -5,7 +5,9 @@ import { DJI_CONTROLLER_NAMES, controllersFor, isChargerModel, type DjiControlle
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { API_URL, apiFetch } from "@/lib/api";
-import { lnsCall, lnsCatalogQuery, lnsServersQuery, thingParkCatalogQuery, type LnsServer } from "@/lib/lns";
+import { defaultProfileFor, lnsCall, lnsCatalogQuery, lnsServersQuery, thingParkCatalogQuery, type LnsServer, type LorawanVersion } from "@/lib/lns";
+import { KeyFields, VersionSelect } from "./LorawanKeys";
+import { emptyKeys, keysBody, keysValid, type KeyDraft } from "./lorawan-keys";
 import { registryFetch } from "@/features/registry/api";
 import { builtInSensorsFor } from "@/features/registry/builtInSensors";
 import type { Asset, Device } from "@/features/registry/types";
@@ -298,15 +300,30 @@ function RegistryDevice({ m, c, busy, submit }: { m: CatalogModel; c: Common; bu
 // ── ChirpStack ──────────────────────────────────────────────────────────────────────────────────
 function ChirpStackDevice({ org, server, register, busy, submit }: { org: string; server: LnsServer; register: Register; busy: boolean; submit: Submit }) {
   const cat = useQuery(lnsCatalogQuery(org, server.id));
-  const [f, setF] = useState({ devEui: "", name: "", applicationId: "", deviceProfileId: "", appKey: "" });
-  const otaa = cat.data?.deviceProfiles.find((p) => p.id === f.deviceProfileId)?.supportsOtaa;
+  const [f, setF] = useState({ devEui: "", name: "", applicationId: "", deviceProfileId: "" });
+  const [version, setVersion] = useState<LorawanVersion>("1.0.3");
+  const [k, setK] = useState<KeyDraft>(emptyKeys);
+  // the default profile for the version + activation (Integrations › Network servers) unless another one is picked
+  const dflt = defaultProfileFor(server, version, k.activation);
+  const [pick, setPick] = useState(false);
+  const apps = cat.data?.applications ?? [];
+  const appId = f.applicationId || (apps.length === 1 ? apps[0]!.id : "");
+  const valid = hex(16).test(f.devEui) && f.name.trim() && appId && keysValid(k) && (f.deviceProfileId || (!pick && dflt));
   return (
     <form
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
         void submit(async () => {
-          const r = await lnsCall<{ warning?: string }>(org, "POST", `/servers/${server.id}/devices`, { ...f, appKey: f.appKey || undefined, register });
+          const r = await lnsCall<{ warning?: string }>(org, "POST", `/servers/${server.id}/devices`, {
+            devEui: f.devEui,
+            name: f.name,
+            applicationId: appId,
+            ...(f.deviceProfileId ? { deviceProfileId: f.deviceProfileId } : {}),
+            lorawanVersion: version,
+            ...keysBody(k),
+            register,
+          });
           return r?.warning ?? t("newDevice.createdOn", { name: f.name, server: server.name });
         });
       }}
@@ -318,17 +335,30 @@ function ChirpStackDevice({ org, server, register, busy, submit }: { org: string
         <F label={t("lns.name")}>
           <input required className={input} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </F>
-        <F label={t("lns.col.application")}>
-          <select required className={input} value={f.applicationId} onChange={(e) => setF({ ...f, applicationId: e.target.value })}>
-            <option value="">{cat.isPending ? t("common.loading") : "…"}</option>
-            {cat.data?.applications.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </F>
-        <F label={t("lns.col.profile")}>
+        {apps.length !== 1 && (
+          <F label={t("lns.col.application")}>
+            <select required className={input} value={f.applicationId} onChange={(e) => setF({ ...f, applicationId: e.target.value })}>
+              <option value="">{cat.isPending ? t("common.loading") : "…"}</option>
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </F>
+        )}
+      </div>
+      <KeyFields value={k} onChange={setK} />
+      <VersionSelect value={version} onChange={setVersion} />
+      {!pick && dflt ? (
+        <p className="text-xs text-muted-foreground">
+          {t("tpDefaults.usingDefault", { name: dflt.name })}{" "}
+          <button type="button" className="text-primary underline" onClick={() => setPick(true)}>
+            {t("tpDefaults.change")}
+          </button>
+        </p>
+      ) : (
+        <F label={t("lns.col.profile")} hint={dflt ? undefined : t("lnsKeys.noDefault")}>
           <select required className={input} value={f.deviceProfileId} onChange={(e) => setF({ ...f, deviceProfileId: e.target.value })}>
             <option value="">…</option>
             {cat.data?.deviceProfiles.map((p) => (
@@ -338,14 +368,9 @@ function ChirpStackDevice({ org, server, register, busy, submit }: { org: string
             ))}
           </select>
         </F>
-        {otaa && (
-          <F label={t("lns.create.appKey")} wide>
-            <input type="password" autoComplete="off" pattern="[0-9a-fA-F]{32}" className={`${input} font-mono`} value={f.appKey} onChange={(e) => setF({ ...f, appKey: e.target.value.trim() })} placeholder="32 hex" />
-          </F>
-        )}
-      </div>
+      )}
       <p className="text-xs text-muted-foreground">{t("newDevice.chirpstackHint")}</p>
-      <Actions busy={busy} label={t("newDevice.createOn", { server: server.name })} />
+      <Actions busy={busy} disabled={!valid} label={t("newDevice.createOn", { server: server.name })} />
     </form>
   );
 }
@@ -388,8 +413,13 @@ function ThingParkDevice({ org, server, register, busy, submit }: { org: string;
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const cat = useQuery(thingParkCatalogQuery(org, server.id, search));
-  const [f, setF] = useState({ devEui: "", name: "", profileId: "", profileName: "", appKey: "", appEui: "", connectionId: "" });
-  const valid = hex(16).test(f.devEui) && hex(32).test(f.appKey) && (!f.appEui || hex(16).test(f.appEui)) && f.name.trim() && f.profileId;
+  const [f, setF] = useState({ devEui: "", name: "", profileId: "", profileName: "", connectionId: "" });
+  const [version, setVersion] = useState<LorawanVersion>("1.0.3");
+  const [k, setK] = useState<KeyDraft>(emptyKeys);
+  // the default for the LoRaWAN version (Integrations › Network servers) unless another profile / connection is chosen here
+  const dflt = defaultProfileFor(server, version, "otaa");
+  const [pick, setPick] = useState(false);
+  const valid = hex(16).test(f.devEui) && keysValid(k) && f.name.trim() && (f.profileId || (!pick && dflt));
   return (
     <form
       className="space-y-3"
@@ -399,10 +429,10 @@ function ThingParkDevice({ org, server, register, busy, submit }: { org: string;
           const r = await lnsCall<{ warning?: string }>(org, "POST", `/servers/${server.id}/thingpark/devices`, {
             devEui: f.devEui,
             name: f.name,
-            profileId: f.profileId,
-            profileName: f.profileName || undefined,
-            appKey: f.appKey,
-            ...(f.appEui ? { appEui: f.appEui } : {}),
+            ...(f.profileId ? { profileId: f.profileId, profileName: f.profileName || undefined } : {}),
+            lorawanVersion: version,
+            appKey: k.appKey,
+            ...(k.joinEui ? { appEui: k.joinEui } : {}),
             ...(f.connectionId ? { connectionIds: [f.connectionId] } : {}),
             register,
           });
@@ -410,20 +440,25 @@ function ThingParkDevice({ org, server, register, busy, submit }: { org: string;
         });
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2">
         <F label="DevEUI">
           <input required className={`${input} font-mono`} value={f.devEui} onChange={(e) => setF({ ...f, devEui: e.target.value.trim() })} placeholder="16 hex" />
         </F>
         <F label={t("lns.name")}>
           <input required className={input} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </F>
-        <F label="AppKey">
-          <input required type="password" autoComplete="off" className={`${input} font-mono`} value={f.appKey} onChange={(e) => setF({ ...f, appKey: e.target.value.trim() })} placeholder="32 hex" />
-        </F>
-        <F label={t("tpCreate.appEui")}>
-          <input className={`${input} font-mono`} value={f.appEui} onChange={(e) => setF({ ...f, appEui: e.target.value.trim() })} />
-        </F>
       </div>
+      <KeyFields value={k} onChange={setK} abpDisabled={t("lnsKeys.abpThingPark")} />
+      <VersionSelect value={version} onChange={setVersion} />
+      {!pick && dflt ? (
+        <p className="text-xs text-muted-foreground">
+          {t("tpDefaults.usingDefault", { name: `${dflt.name}${server.tpDefaultConnectionName ? ` · ${server.tpDefaultConnectionName}` : ""}` })}{" "}
+          <button type="button" className="text-primary underline" onClick={() => setPick(true)}>
+            {t("tpDefaults.change")}
+          </button>
+        </p>
+      ) : (
+      <>
       <div className="space-y-1">
         <span className="text-xs font-medium text-muted-foreground">{t("tpCreate.profile")}</span>
         <div className="flex gap-2">
@@ -471,6 +506,8 @@ function ThingParkDevice({ org, server, register, busy, submit }: { org: string;
           </select>
         </F>
       </div>
+      </>
+      )}
       <Actions busy={busy} disabled={!valid} label={t("newDevice.createOn", { server: server.name })} />
     </form>
   );

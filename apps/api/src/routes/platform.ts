@@ -16,17 +16,19 @@
 // then replaces free, and the owner is invited by email as "owner". The operator stays a member
 // until removed from the org's admin page -- Better Auth always makes the creator a member.
 import { Elysia, t } from "elysia";
-import { and, asc, count, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { ownerDb as db } from "../db/client";
 import { auth } from "../lib/auth";
 import { member, organization } from "../db/auth/schema";
 import { projects } from "../db/projects/schema";
-import { deviceModelSensors, deviceModels, deviceVendors, devices, sensorTypes } from "../db/schema";
+import { deviceModelSensors, deviceModels, deviceVendors, devices, meterConfigs, meterModels, sensorTypes } from "../db/schema";
+import { meterModelList } from "./meters";
+import { PROFILES, profileByCode } from "../modbus/profiles";
 import { plans, subscription } from "../db/billing/schema";
 import { CHARGED_METRICS } from "../billing/usage";
 import { slugify } from "../lib/slug";
 import { setOrgPlan as setPlan, syncPlanApps } from "../billing/limits";
-import { DATA_CLASS_CODES, EQUIPMENT_TYPE_CODES } from "@zc8/types";
+import { DATA_CLASS_CODES, EQUIPMENT_TYPE_CODES, roleOfEquipmentType, utilityOfEquipmentType } from "@zc8/types";
 import { APP_SLUGS, RESERVED_ORG_SLUGS } from "@zc8/types";
 import { oneOf } from "../lib/one-of";
 import { adminRefusal } from "../access/platform-admin";
@@ -244,6 +246,61 @@ export const platformRoutes = new Elysia()
       };
     },
     { detail: { summary: "Device catalog", tags: ["platform"] } },
+  )
+  // D130: the meter catalog -- models of meters (they measure, send nothing): what reads them and how. Register profiles
+  // come only from src/modbus/profiles.json (the UC100 workbook); a model points at one by code.
+  .put(
+    "/api/platform/meter-models/:code",
+    async ({ request, set, params, body }) => {
+      const ctx = await requirePlatformAdmin(request, set);
+      if ("error" in ctx) return ctx;
+      const code = params.code.toLowerCase().replace(/[^a-z0-9_]/g, "");
+      if (!code) return (set.status = 400), { error: "a model code: letters, digits and _" };
+      const [vendor] = await db.select().from(deviceVendors).where(eq(deviceVendors.code, body.vendor));
+      if (!vendor) return (set.status = 400), { error: `unknown vendor "${body.vendor}" (add it above)` };
+      if (roleOfEquipmentType(body.equipmentType) !== "meter") return (set.status = 400), { error: `${body.equipmentType} is not a meter type (energy_meter, hydrometer, gas_meter...)` };
+      if (body.modbusProfile && !profileByCode(body.modbusProfile)) return (set.status = 400), { error: `no register profile "${body.modbusProfile}" (profiles come from the UC100 workbook)` };
+      if (body.modbusProfile && body.interface !== "rs485") return (set.status = 400), { error: "a register profile is for an RS-485 meter" };
+      const values = { vendor_id: vendor.id, model: body.model.trim(), equipment_type: body.equipmentType, utility: body.utility ?? utilityOfEquipmentType(body.equipmentType), interface: body.interface, modbus_profile: body.modbusProfile ?? null, serial: body.serial ?? null, liters_per_pulse: body.interface === "pulse" && body.litersPerPulse ? String(body.litersPerPulse) : null, note: body.note?.trim() || null, updated_at: new Date() };
+      await db.insert(meterModels).values({ code, ...values }).onConflictDoUpdate({ target: meterModels.code, set: values });
+      return { ok: true, code };
+    },
+    {
+      params: t.Object({ code: t.String({ minLength: 2, maxLength: 60 }) }),
+      body: t.Object({
+        vendor: t.String({ minLength: 2 }),
+        model: t.String({ minLength: 1, maxLength: 120 }),
+        equipmentType: t.String({ maxLength: 60 }),
+        utility: t.Optional(t.Union([oneOf(["energy", "water", "gas"]), t.Null()])),
+        interface: oneOf(["rs485", "pulse", "analog", "mbus"]),
+        modbusProfile: t.Optional(t.Union([t.String({ maxLength: 60 }), t.Null()])),
+        serial: t.Optional(t.Union([t.Object({ baudRate: t.Integer({ minimum: 1200, maximum: 115200 }), dataBits: t.Integer({ minimum: 7, maximum: 8 }), stopBits: t.Integer({ minimum: 1, maximum: 2 }), parity: t.Integer({ minimum: 0, maximum: 2 }) }), t.Null()])),
+        litersPerPulse: t.Optional(t.Union([t.Number({ exclusiveMinimum: 0, maximum: 1_000_000 }), t.Null()])),
+        note: t.Optional(t.Union([t.String({ maxLength: 500 }), t.Null()])),
+      }),
+      detail: { summary: "Add or change a meter model (D130)", tags: ["platform"] },
+    },
+  )
+  .delete(
+    "/api/platform/meter-models/:code",
+    async ({ request, set, params }) => {
+      const ctx = await requirePlatformAdmin(request, set);
+      if ("error" in ctx) return ctx;
+      const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(meterConfigs).where(eq(meterConfigs.model_code, params.code));
+      if ((used?.n ?? 0) > 0) return (set.status = 409), { error: `${used!.n} meters are of this model: change theirs first` };
+      await db.delete(meterModels).where(eq(meterModels.code, params.code));
+      return { ok: true };
+    },
+    { params: t.Object({ code: t.String({ maxLength: 60 }) }), detail: { summary: "Remove a meter model no meter uses (D130)", tags: ["platform"] } },
+  )
+  .get(
+    "/api/platform/meter-models",
+    async ({ request, set }) => {
+      const ctx = await requirePlatformAdmin(request, set);
+      if ("error" in ctx) return ctx;
+      return { models: await meterModelList(), profiles: PROFILES.map((p) => ({ code: p.code, vendor: p.vendor, model: p.model })) };
+    },
+    { detail: { summary: "The meter catalog and the register profiles a model can use (D130)", tags: ["platform"] } },
   )
   .post(
     "/api/platform/catalog/vendors",

@@ -10,6 +10,7 @@ import type { Asset, AssetLocation } from "@zc8/assets/types";
 import { db } from "../db/client";
 import type { GeoPolygon } from "../db/schema";
 import { inRing } from "../places/locate";
+import { lastStatesOf } from "../live/last";
 import type { DeviceScope } from "../access/app-view";
 
 type Row = {
@@ -18,6 +19,7 @@ type Row = {
   coords: { latitude?: number; longitude?: number } | null;
   map_icon: string | null;
   ancestors: string[] | null;
+  mobile: boolean;
   device_id: string;
   dev_eui: string | null;
   team_id: string | null;
@@ -30,7 +32,7 @@ type Row = {
 // restricted to other teams never reach the map; a team's view keeps its grant's devices.
 async function rows(orgId: string, assetId?: string, scope?: DeviceScope | null): Promise<Row[]> {
   const res = (await db.execute(sql`
-    select a.id as asset_id, a.asset_name, a.asset_coords as coords, a.map_icon, a.ancestors,
+    select a.id as asset_id, a.asset_name, a.asset_coords as coords, a.map_icon, a.ancestors, a.mobile,
            d.id as device_id, d.dev_eui, d.team_id, d.visibility, s.id as sensor_id, s.sensor_type
     from public.sensors s
     join public.devices d on d.id = s.device_id
@@ -38,6 +40,7 @@ async function rows(orgId: string, assetId?: string, scope?: DeviceScope | null)
     where a.organization_id = ${orgId} and s.allow and d.allow
       ${assetId ? sql`and a.id = ${assetId}` : sql``}
     order by a.asset_name, s.sensor_type`)) as unknown as Row[];
+  for (const r of res) r.ancestors = uuidList(r.ancestors);
   if (!scope) return res;
   const parents = new Map(
     ((await db.execute(sql`select id, parent_asset_id from public.assets where organization_id = ${orgId}`)) as unknown as { id: string; parent_asset_id: string | null }[]).map((a) => [a.id, a.parent_asset_id]),
@@ -49,6 +52,10 @@ async function rows(orgId: string, assetId?: string, scope?: DeviceScope | null)
   };
   return res.filter((r) => scope.sees({ id: r.device_id, team_id: r.team_id, visibility: r.visibility }, chain(r.asset_id)));
 }
+
+// A uuid[] comes back from a raw db.execute in its text form ("{a,b}"), not as an array: read it as one (D135 -- before,
+// every device placed by its place tree broke the map's ancestor query, so places' positions never reached the map).
+const uuidList = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : typeof v === "string" ? v.replace(/[{}"]/g, "").split(",").filter(Boolean) : []);
 
 type Up = { name: string; coords: { lat: number; lng: number } | null; ring: [number, number][] | null };
 const coordsOf = (raw: unknown) => {
@@ -107,7 +114,13 @@ export function spreadInside(ring: [number, number][], n: number): { lat: number
   return { lat: cy, lng: cx };
 }
 
-function build(list: Row[], ups: Map<string, Up>): { assets: Asset[]; locations: Record<string, AssetLocation> } {
+// D136: the place kinds of an org's place tree, to tell each map asset the place it is in and its building
+async function placeKinds(orgId: string): Promise<Map<string, string>> {
+  const res = (await db.execute(sql`select id, asset_type from public.assets where organization_id = ${orgId} and category = 'place'`)) as unknown as { id: string; asset_type: string | null }[];
+  return new Map(res.map((r) => [r.id, r.asset_type ?? ""]));
+}
+
+function build(list: Row[], ups: Map<string, Up>, kinds?: Map<string, string>): { assets: Asset[]; locations: Record<string, AssetLocation> } {
   const byId = new Map<string, Asset>();
   const locations: Record<string, AssetLocation> = {};
   const shared = new Map<string, number>(); // outlined ancestor -> assets placed in it so far
@@ -115,6 +128,14 @@ function build(list: Row[], ups: Map<string, Up>): { assets: Asset[]; locations:
     let a = byId.get(r.asset_id);
     if (!a) {
       a = { id: r.asset_id, name: r.asset_name, deviceId: r.device_id, devEui: r.dev_eui ?? undefined, sensors: [] };
+      if (kinds) {
+        // nearest first: itself, then its ancestors (stored root first)
+        const chain = [r.asset_id, ...[...(r.ancestors ?? [])].reverse()];
+        const placeId = chain.find((id) => kinds.has(id));
+        const buildingId = chain.find((id) => kinds.get(id) === "building");
+        if (placeId) a.placeId = placeId;
+        if (buildingId) a.buildingId = buildingId;
+      }
       byId.set(r.asset_id, a);
       const icon = r.map_icon ? { icon: r.map_icon } : {};
       const own = coordsOf(r.coords);
@@ -142,13 +163,70 @@ function build(list: Row[], ups: Map<string, Up>): { assets: Asset[]; locations:
   return { assets: [...byId.values()], locations };
 }
 
-export async function listMapAssets(orgId: string, scope: DeviceScope | null = null) {
+// D128: a vehicle (a mobile asset) is where the newest GPS fix of the devices installed in it says (LAST); with none,
+// it stays at its home place (the ancestors' position above).
+const GPS_FRESH_MS = 24 * 3_600_000;
+async function withGps(orgSlug: string | undefined, list: Row[], out: ReturnType<typeof build>) {
+  const mobile = list.filter((r) => r.mobile);
+  if (!orgSlug || !mobile.length) return out;
+  const last = await lastStatesOf(orgSlug, [...new Set(mobile.map((r) => r.device_id))]).catch(() => null);
+  if (!last) return out;
+  const now = Date.now();
+  for (const r of mobile) {
+    const st = last.get(r.device_id);
+    const lat = st?.values.get("latitude"), lng = st?.values.get("longitude");
+    if (!lat || !lng || now - lat.t > GPS_FRESH_MS) continue;
+    const prev = out.locations[r.asset_id] as (AssetLocation & { t?: number }) | undefined;
+    if (prev?.t && prev.t >= lat.t) continue;
+    out.locations[r.asset_id] = { lat: lat.v, lng: lng.v, via: "GPS", ...(r.map_icon ? { icon: r.map_icon } : {}), t: lat.t } as AssetLocation;
+  }
+  return out;
+}
+
+export async function listMapAssets(orgId: string, scope: DeviceScope | null = null, orgSlug?: string) {
   const list = await rows(orgId, undefined, scope);
-  return build(list, await ancestorsOf(orgId, list));
+  const [ups, kinds] = await Promise.all([ancestorsOf(orgId, list), placeKinds(orgId)]);
+  return withGps(orgSlug, list, build(list, ups, kinds));
 }
 
 export async function getMapAsset(orgId: string, assetId: string, scope: DeviceScope | null = null): Promise<Asset | undefined> {
   if (!/^[0-9a-f-]{36}$/i.test(assetId)) return undefined;
   const list = await rows(orgId, assetId, scope);
   return build(list, await ancestorsOf(orgId, list)).assets[0];
+}
+
+// D135: where the place tree puts these assets (supply points on the flow map) -- the same rule as a device's marker:
+// own coordinate, else the nearest located ancestor's, else a spot inside the nearest outline. Spots inside an outline
+// start far along its spiral so they don't land on the device markers spread there.
+export async function placePositions(orgId: string, ids: string[]): Promise<Map<string, { lat: number; lng: number; via?: string }>> {
+  const out = new Map<string, { lat: number; lng: number; via?: string }>();
+  if (!ids.length) return out;
+  const raw = (await db.execute(sql`
+    select id as asset_id, asset_coords as coords, ancestors from public.assets
+    where organization_id = ${orgId} and id = any(${sql.raw(`array[${ids.map((i) => `'${i.replace(/[^0-9a-f-]/gi, "")}'`).join(",")}]::uuid[]`)})`)) as unknown as Row[];
+  const list: Row[] = raw.map((r) => ({ ...r, ancestors: uuidList(r.ancestors) }));
+  const ups = await ancestorsOf(orgId, list);
+  const shared = new Map<string, number>();
+  for (const r of list) {
+    const own = coordsOf(r.coords);
+    if (own) {
+      out.set(r.asset_id, own);
+      continue;
+    }
+    for (const id of [...(r.ancestors ?? [])].reverse()) {
+      const up = ups.get(id);
+      if (!up) continue;
+      if (up.coords) {
+        out.set(r.asset_id, { ...up.coords, via: up.name });
+        break;
+      }
+      if (up.ring) {
+        const n = shared.get(id) ?? 0;
+        shared.set(id, n + 1);
+        out.set(r.asset_id, { ...spreadInside(up.ring, 24 + n), via: up.name });
+        break;
+      }
+    }
+  }
+  return out;
 }

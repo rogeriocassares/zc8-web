@@ -49,7 +49,7 @@ describe.skipIf(!url)("one installation path", () => {
 });
 
 describe.skipIf(!url)("installing a device", () => {
-  test("at a new point, then moved: the route really moves it (floor-plan pins follow)", async () => {
+  test("at a new supply point (a panel, a circuit in it), then moved: the route really moves it", async () => {
     const pg = new SQL(url!, { max: 1 });
     const org = Bun.randomUUIDv7(), owner = Bun.randomUUIDv7();
     const slug = `zz-inst-${org.slice(-6)}`;
@@ -60,30 +60,26 @@ describe.skipIf(!url)("installing a device", () => {
       const guard = await import("../src/access/guard");
       mock.module("../src/access/guard", () => ({ ...guard, resolveAccess: async () => ({ kind: "user", userId: owner, orgId: org, orgSlug: slug, role: "owner" }) }));
       const { ownerDb } = await import("../src/db/client");
-      const { registerPlace, registerPoint } = await import("../src/places/register");
+      const { registerPlace, registerSupplyPoint } = await import("../src/places/register");
       const site = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "site", name: "Campus" } as never))) as { id: string };
       const bldg = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "building", name: "Block A", parentId: site.id } as never))) as { id: string };
-      const p1 = await ownerDb.transaction((tx) => registerPoint(tx as never, { orgId: org, name: "Main inlet", parentId: site.id }));
+      const p1 = await ownerDb.transaction((tx) => registerSupplyPoint(tx as never, { orgId: org, name: "Main inlet", parentId: site.id }));
       const [model] = await pg`select code from device_models limit 1`;
       const [dev] = await pg`insert into devices (organization_id, device_model, device_type) values (${org}, ${model.code}, 'ip') returning id`;
       const { registry: registryRoutes } = await import("../src/routes/registry");
       const put = (body: unknown) => registryRoutes.handle(new Request(`http://localhost/api/registry/v0.1/devices/${dev.id}/installation`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
       expect((await put({ asset_id: p1.id })).status).toBe(200);
       expect((await pg`select asset_id from devices where id = ${dev.id}`)[0].asset_id).toBe(p1.id);
-      // a new point inside the building, made by the same call
-      expect((await put({ asset_id: bldg.id, point: { name: "Block A · Energy" } })).status).toBe(200);
-      const [at] = await pg`select a.asset_name, a.parent_asset_id from devices d join assets a on a.id = d.asset_id where d.id = ${dev.id}`;
-      expect(at).toMatchObject({ asset_name: "Block A · Energy", parent_asset_id: bldg.id });
-      // D127: a preset point in a tank -- made with what it measures and its supply, then reused by name (no duplicate)
-      const { registerEquipment } = await import("../src/places/register");
-      const tank = (await ownerDb.transaction((tx) => registerEquipment(tx as never, { orgId: org, name: "Tank 1", type: "water_tank", parentId: bldg.id, via: "registry" } as never))) as { id: string };
-      expect((await put({ asset_id: tank.id, point: { name: "Level", measure: "condition", utility: "water" } })).status).toBe(200);
-      const [lvl] = await pg`select a.id, a.measure, a.utility from devices d join assets a on a.id = d.asset_id where d.id = ${dev.id}`;
-      expect(lvl).toMatchObject({ measure: "condition", utility: "water" });
-      expect((await put({ asset_id: null })).status).toBe(200);
-      expect((await put({ asset_id: tank.id, point: { name: "level", measure: "condition" } })).status).toBe(200);
-      expect((await pg`select asset_id from devices where id = ${dev.id}`)[0].asset_id).toBe(lvl.id);
-      expect((await pg`select count(*)::int n from assets where parent_asset_id = ${tank.id} and category = 'point'`)[0].n).toBe(1);
+      // D129: a new supply point made by the same call -- in a place (a panel), or in a supply point (a circuit in it)
+      expect((await put({ asset_id: bldg.id, supply: { name: "Panel A", type: "electrical_panel", code: "qd a" } })).status).toBe(200);
+      const [at] = await pg`select a.id, a.category, a.code, a.utility, a.parent_asset_id from devices d join assets a on a.id = d.asset_id where d.id = ${dev.id}`;
+      expect(at).toMatchObject({ category: "supply", code: "QD-A", utility: "energy", parent_asset_id: bldg.id });
+      expect((await put({ asset_id: at.id, supply: { name: "Circuit 1", type: "circuit" } })).status).toBe(200);
+      const [c1] = await pg`select a.parent_asset_id from devices d join assets a on a.id = d.asset_id where d.id = ${dev.id}`;
+      expect(c1.parent_asset_id).toBe(at.id);
+      // a supply point is of a supply type, and is made in a place or a supply point
+      expect((await put({ asset_id: bldg.id, supply: { name: "H", type: "hydrometer" } })).status).toBe(400);
+      expect((await put({ asset_id: null, supply: { name: "Nowhere" } })).status).toBe(400);
     } finally {
       // devices first: their delete trigger logs an inventory movement, which needs the org
       await pg`delete from devices where organization_id = ${org}`;

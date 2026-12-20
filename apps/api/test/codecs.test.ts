@@ -3,7 +3,8 @@
 // field order, little-endian u16/u32, sign<<4 | quantity, as those functions write them.
 import { describe, expect, test } from "bun:test";
 import { collectionInterval, reportInterval, uc100, uc100Channel, uc100ChannelName, uc100RemoveChannel, uc100Serial, uc300, uc300Output, uc300OutputPulse, uc300TimeZone } from "../src/lns/codecs/milesight";
-import { encodeMeasurementPage, planRotation } from "../src/lns/codecs";
+import { codecFor, encodeMeasurementPage, planRotation } from "../src/lns/codecs";
+import { uc511Valve } from "../src/lns/codecs/milesight";
 import { pack } from "../src/lns/codecs/types";
 
 const hex = (a: number[]) => Buffer.from(a).toString("hex");
@@ -28,6 +29,54 @@ describe("milesight frames", () => {
   test("parameters are validated", () => {
     expect(() => uc100Channel({ channel_id: 33, slave_id: 1, register_address: 1, register_type: 1, quantity: 1, sign: 0 })).toThrow();
     expect(() => uc300.actions.find((a) => a.name === "gpio_output_1")!.encode({ status: 2 })).toThrow();
+  });
+});
+
+// D133: every other Milesight model, each frame as its reference encoder (Milesight-IoT/SensorDecoders
+// <series>/<model>/<model>-encoder.js) writes it for the same input.
+describe("milesight models (D133)", () => {
+  const frame = (model: string, action: string, p: Record<string, unknown> = {}) => hex(codecFor(model)!.actions.find((a) => a.name === action)!.encode(p));
+  test("common commands follow each model's encoder", () => {
+    for (const m of ["am103", "am308", "at101", "em300_di", "em320_th", "em500_smtc", "em500_swl", "uc501", "uc511", "vs121", "vs135", "vs370", "vs373", "ws101", "ws101_sos", "ws101_scene"]) {
+      expect(codecFor(m)?.fPort).toBe(85);
+      expect(frame(m, "reboot")).toBe("ff10ff");
+    }
+    expect(frame("em300_di", "report_status")).toBe("ff28ff");
+    expect(frame("vs370", "report_status")).toBe("ff2801"); // report type 1 = periodic
+    expect(frame("am308", "query_status")).toBe("ff2c00");
+    expect(frame("em500_swl", "sync_time")).toBe("ff4a00");
+    expect(frame("vs370", "sync_time")).toBe("ff4aff");
+    expect(frame("em320_th", "report_interval", { seconds: 600 })).toBe("ff035802");
+    expect(frame("em320_th", "collection_interval", { seconds: 300 })).toBe("ff022c01");
+    expect(frame("at101", "report_interval", { minutes: 20 })).toBe("ff8e001400");
+    expect(frame("vs370", "report_interval", { minutes: 20 })).toBe("ff8e011400");
+    expect(frame("vs121", "report_interval", { seconds: 600 })).toBe("ff03580200");
+    expect(frame("am103", "clear_history")).toBe("ff2701");
+    expect(frame("uc511", "clear_history")).toBe("ff27ff");
+    expect(frame("vs135", "stop_transmit")).toBe("fd6dff");
+  });
+  test("model-specific commands", () => {
+    expect(frame("em300_di", "clear_counter")).toBe("ff4e0100");
+    expect(frame("em300_di", "stop_counter")).toBe("ff4e0101");
+    expect(frame("em300_di", "start_counter")).toBe("ff4e0102");
+    expect(frame("em300_di", "set_counter", { value: 1200 })).toBe("ff9201b0040000");
+    expect(frame("am308", "stop_buzzer")).toBe("ff3d00");
+    expect(frame("uc501", "gpio_output_1", { status: 1 })).toBe("0301ffff");
+    expect(frame("uc501", "gpio_output_2", { status: 0 })).toBe("0400ffff");
+    expect(frame("vs121", "clear_cumulative_count")).toBe("ff51ff");
+    expect(frame("vs121", "clear_all_cumulative_count")).toBe("f9d801");
+    expect(frame("vs135", "clear_total_count")).toBe("ff51ff");
+    expect(frame("vs373", "digital_output", { status: 1 })).toBe("f94e01");
+    expect(frame("vs373", "release_alarm")).toBe("ff64ff");
+    expect(frame("uc511", "clear_valve_2_pulse")).toBe("ff4e0200");
+  });
+  test("uc511 valve task", () => {
+    // valve 1 open for 60 s: ctrl = 0 | 1<<5 | 1<<7 = 0xa0, sequence 0 (force), duration 3c0000, pulses 0
+    expect(hex(uc511Valve(1, 1, 60))).toBe("ff1da0003c000000000000");
+    // valve 2 close, no time rule: ctrl = 1
+    expect(hex(uc511Valve(2, 0, 0))).toBe("ff1d0100000000" + "00000000");
+    expect(() => uc511Valve(3, 1, 0)).toThrow();
+    expect(() => frame("ws101", "report_interval", { seconds: 30 })).toThrow();
   });
 });
 
@@ -115,6 +164,19 @@ describe("kron ks-3000 commands", () => {
     expect(all.G11).toBeUndefined(); // ten fill the list: no terminator
     expect(ks3000MqttCoil("080", "123456")).toEqual({ "999-999": { id: "123456", COIL: "080" } });
     expect(ks3000MqttTopic("0000001")).toBe("ks-01/0000001/reply");
+  });
+  test("the relay and the pulse inputs (LoRa rev 1.6 §6-§7, MQTT rev 3.2 §7.2)", async () => {
+    const { ks3000LoraRelay, ks3000MqttRelay, ks3000MqttSelect } = await import("../src/lns/codecs/kron");
+    const txt = (b: number[]) => Buffer.from(b).toString("ascii");
+    expect(txt(ks3000LoraRelay({ state: 1 }))).toBe("COIL:031ON");
+    expect(txt(ks3000LoraRelay({ state: 0 }))).toBe("COIL:031OFF");
+    expect(() => ks3000LoraRelay({ state: 2 })).toThrow();
+    const on = ks3000MqttRelay({ state: 1 }, "0000001");
+    expect(on.topic).toBe("ks-01/0000001/reply");
+    expect(JSON.parse(on.payload)["999-999"]).toMatchObject({ sd1: "1", id: expect.stringMatching(/^\d{6}$/) });
+    expect(JSON.parse(ks3000MqttRelay({ state: 0 }, "0000001").payload)["999-999"].sd1).toBe("0");
+    // EDP-1 / EDP-2 counters at LoRa addresses 94 / 96 -> input registers 30095 / 30097
+    expect(ks3000MqttSelect(["c1_count", "c2_count", "digital_output"], "123456")["999-999"]).toMatchObject({ G1: "30095", G2: "30097", G3: "30114" });
   });
   test("the KS-3000 codec pages a selection into CFG commands", async () => {
     const { codecFor, planRotation } = await import("../src/lns/codecs");
