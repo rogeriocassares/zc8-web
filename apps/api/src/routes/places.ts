@@ -33,7 +33,7 @@ import { team } from "../db/auth/schema";
 import { projects } from "../db/projects/schema";
 import { assets, devices, MAPPED_PLACE_KINDS, PLACE_KINDS, sensors, type GeoPolygon } from "../db/schema";
 import { normalizeBoundary, normalizePlaceCode, PlaceError, placeFailure, placeParentProblem, registerPlace } from "../places/register";
-import { BOOKING_MODES, placeDetails, placements, plans, SPACE_KINDS, SPACE_USES, type PlaceKind, type Rect } from "../db/buildings/schema";
+import { BOOKING_MODES, placeDetails, type PlaceMapView, placements, plans, SPACE_KINDS, SPACE_USES, type PlaceKind, type Rect } from "../db/buildings/schema";
 import { isDenied, resolveAccess, type Access } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
 import { chain, managerRows, manages, managesAny, type Mgr } from "../places/access";
@@ -178,6 +178,7 @@ async function snapshot(ctx: Ctx) {
       level: x?.level ?? null,
       number: x?.number ?? null,
       numbering: x?.numbering ?? null,
+      mapView: x?.mapView ?? null,
       areaM2: x?.areaM2 ?? null,
       capacity: x?.capacity ?? null,
       use: x?.use ?? null,
@@ -586,6 +587,34 @@ export const placesRoutes = new Elysia()
       return { ok: true };
     },
     { params },
+  )
+  // D144: the organization's map view of a place, saved from the sensor map (one per mode; null clears that mode)
+  .put(
+    "/api/orgs/:org/places/:id/map-view",
+    async ({ request, set, params, body }) => {
+      const ctx = await access(request, set, params.org);
+      if ("error" in ctx) return ctx;
+      const cur = await onePlace(ctx.a.orgId, params.id);
+      if (!cur) return (set.status = 404), { error: "place not found" };
+      if (!(await canEditPlace(ctx, cur.asset))) return (set.status = 403), { error: "only org owners/admins, the leads of the owning team or the place's managers set its map view" };
+      const [row] = await db.select({ v: placeDetails.mapView }).from(placeDetails).where(eq(placeDetails.assetId, params.id));
+      const next: PlaceMapView = { ...(row?.v ?? {}) };
+      for (const m of ["2d", "3d"] as const) {
+        if (body[m] === null) delete next[m];
+        else if (body[m]) next[m] = body[m] as never;
+      }
+      const mapView = Object.keys(next).length ? next : null;
+      await db.insert(placeDetails).values({ assetId: params.id, organizationId: ctx.a.orgId, mapView }).onConflictDoUpdate({ target: placeDetails.assetId, set: { mapView, updatedAt: new Date() } });
+      return { ok: true, mapView };
+    },
+    {
+      params: t.Object({ org: t.String(), id: t.String({ format: "uuid" }) }),
+      body: t.Object({
+        "2d": t.Optional(t.Nullable(t.Object({ lat: t.Number({ minimum: -90, maximum: 90 }), lng: t.Number({ minimum: -180, maximum: 180 }), zoom: t.Number({ minimum: 0, maximum: 22 }) }))),
+        "3d": t.Optional(t.Nullable(t.Object({ lat: t.Number({ minimum: -90, maximum: 90 }), lng: t.Number({ minimum: -180, maximum: 180 }), altitude: t.Number({ minimum: -500, maximum: 9000 }), range: t.Number({ minimum: 1, maximum: 2e7 }), tilt: t.Number({ minimum: 0, maximum: 90 }), heading: t.Number({ minimum: -360, maximum: 360 }) }))),
+      }),
+      detail: { summary: "Set the organization's sensor-map view of a place (D144)", tags: ["places"] },
+    },
   )
   .put(
     "/api/orgs/:org/places/plans/:id",

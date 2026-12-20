@@ -8,7 +8,7 @@ import { subjectToken } from "@zc8/types";
 import { Button } from "@/components/ui/button";
 import { meContextQuery } from "@/lib/me-context";
 import { tvCall, mapStreamsQuery, type MapStream } from "@/lib/tvs";
-import { mapBuildingsQuery, outlinesQuery, pathTo, type Place } from "@/lib/places";
+import { mapBuildingsQuery, outlinesQuery, pathTo, placesCall, type Place } from "@/lib/places";
 import { flowUid, flowValuesQuery, flowsQuery, saveFlows, type EnergyMetric, type FlowDesign } from "@/lib/flows";
 import { StreamFeed } from "@/features/tvs/StreamFeed";
 import { PIN_HEX, facilitiesMapQuery, type MapPin as RequestPin } from "@/lib/facilities";
@@ -23,7 +23,7 @@ import { DeviceCommandsSection } from "@/features/devices/DeviceCommands";
 import { AssetMap } from "./AssetMap";
 import { LayerChips, type LayerKey, type Layers } from "./LayerPanel";
 import { PlaceNav } from "./PlaceNav";
-import { placeFocus, type MapFocus } from "./place-focus";
+import { orgOpeningFocus, placeFocus, viewerHasDefault, type MapFocus } from "./place-focus";
 import { BuildingDevices } from "./BuildingDevices";
 import { MapPlan } from "./MapPlan";
 import { heatSpots } from "./heat";
@@ -228,6 +228,23 @@ export function MapDashboard({
     setRequestId(null);
     flyTo(p.id);
   };
+  // D144: the map opens on the organization's view (its first site's saved view) unless this viewer set their own default
+  const [opened, setOpened] = useState(false);
+  if (!opened && placeList.length) {
+    setOpened(true);
+    const f = viewerHasDefault() ? null : orgOpeningFocus(placeList);
+    if (f) setFocus({ ...f, key: -1, instant: true }); // set while rendering, once the places arrive
+  }
+  // D144: the picked place's map view -- its editors save the camera as the organization's view of it
+  const placeView = navPlace?.canEdit
+    ? {
+        name: navPlace.code ? `${navPlace.code} · ${navPlace.name}` : navPlace.name,
+        onSave: async (mode: "2d" | "3d", view: object) => {
+          await placesCall(org, "PUT", `/${navPlace.id}/map-view`, { [mode]: view });
+          await queryClient.invalidateQueries({ queryKey: placesOverviewQuery(org).queryKey });
+        },
+      }
+    : null;
   // D139: the engineering plan of the picked place, or of the nearest place above it that has one (a room -> its floor)
   const planFor = useMemo(() => {
     if (!navPlace || !heatOv.data) return null;
@@ -353,6 +370,7 @@ export function MapDashboard({
             }
           }}
           focus={focus}
+          placeView={editing ? null : placeView}
           buildingCounts={buildingCounts}
           requests={layers.requests && editing !== "report" ? requestPins : []}
           selectedRequestId={requestId}

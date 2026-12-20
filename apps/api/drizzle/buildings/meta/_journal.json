@@ -50,6 +50,13 @@
       "when": 1796500000180,
       "tag": "0006_place_numbering",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796500000190,
+      "tag": "0007_place_map_view",
+      "breakpoints": true
     }
   ]
 }

@@ -41,6 +41,7 @@ import { lnsDevices, lnsGateways } from "../db/lns/schema";
 import { lastStatesOf } from "../live/last";
 import { queryLatest } from "./timeseries";
 import { oneOf } from "../lib/one-of";
+import { readerConflict } from "../measure/meter-reader";
 
 const ASSET_SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const DEVICE_TYPES = ["lorawan", "ip"] as const;
@@ -796,6 +797,8 @@ export const registry = new Elysia()
       if (body.meter_id) {
         const [m] = await db.select({ c: assets.category }).from(assets).where(and(eq(assets.id, body.meter_id), eq(assets.organization_id, access.orgId)));
         if (m?.c !== "meter") return (set.status = 400), { error: "meter_id must be a meter" };
+        const busy = await readerConflict(db, body.meter_id, d.id);
+        if (busy) return (set.status = 409), { error: busy };
       }
       return db.transaction(async (tx) => {
         await tx.execute(sql`select set_config('zc8.install_by', ${access.userId}, true), set_config('zc8.install_note', ${body.note?.trim() || "wired"}, true)`);

@@ -45,6 +45,7 @@ RaceStudio CSV/TSV):
 - synced charts and the GPS track;
 - laps from a start/finish beacon, a lap table with best and Δ;
 - lap overlay by distance and a delta-time trace against a reference lap.
+- **Simulated session (D145):** with no data from the car yet, *Simulate a session* generates an FSAE run in the browser -- an autocross-like loop, 8 laps from a standing start, with GPS, speed, rpm, gear, throttle, brake, steering, g-forces, coolant, oil pressure and battery -- under the team/vehicle name you type (remembered in your browser). It is never stored and is always tagged **Simulated data**.
 
 The analysis runs in the browser.
 

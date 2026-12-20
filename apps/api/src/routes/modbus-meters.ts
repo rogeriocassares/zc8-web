@@ -24,6 +24,7 @@ import { PROFILES, PlanError, planMeter, profileByCode, settingsChannels, type P
 import { PlaceError, registerEquipment } from "../places/register";
 import { attributeDevice } from "../measure/attribute";
 import { CommandError, applySettings } from "../lns/engine";
+import { readerConflict } from "../measure/meter-reader";
 
 type Set = { status?: number | string };
 const fail = (set: Set, status: number, error: string) => {
@@ -85,6 +86,8 @@ async function addMeterTx(tx: Tx, ctx: Ctx, body: AddBody, p: NonNullable<Return
   if (meterId) {
     const [m] = await tx.select({ c: assets.category }).from(assets).where(and(eq(assets.id, meterId), eq(assets.organization_id, a.orgId)));
     if (m?.c !== "meter" && m?.c !== "equipment") throw new PlanError("meterId must be a meter");
+    const busy = await readerConflict(tx, meterId, device.id);
+    if (busy) throw new PlanError(busy);
   } else if (body.meterName?.trim()) {
     // D128: a meter (its type from the profile), standing at the supply point it measures, else where the UC100 is
     const m = await registerEquipment(tx as never, { orgId: a.orgId, name: body.meterName, type: p.equipmentType, parentId: body.supplyId ?? device.asset_id ?? null, via: "registry", createdBy: a.userId, note: `${p.model} on ${device.dev_eui ?? device.id} (slave ${body.slaveId})` });
@@ -294,6 +297,8 @@ export const meterReaderRoutes = new Elysia()
         .innerJoin(deviceBuses, eq(deviceBuses.id, modbusChannels.device_bus_id))
         .innerJoin(sensors, eq(sensors.id, modbusChannels.sensor_id))
         .where(and(eq(deviceBuses.device_id, ctx.device.id), eq(modbusChannels.modbus_slave_id, m.slave)));
+      const busy = await readerConflict(db, params.meterId, ctx.device.id);
+      if (busy) return fail(set, 409, busy);
       if (rows.some((r) => r.meterId && r.meterId !== params.meterId)) return fail(set, 409, `slave id ${m.slave} on this UC100 is another meter: change this meter's slave id or detach that one`);
       if (rows.length) return { mode: "adopt", slaveId: m.slave, profile: m.profile.code, sensorTypes: [...new Set(rows.map((r) => r.sensorType))] };
       const [cfg] = await db.select({ ratings: meterConfigs.ratings }).from(meterConfigs).where(eq(meterConfigs.meter_id, params.meterId));
@@ -323,6 +328,8 @@ export const meterReaderRoutes = new Elysia()
       let result: { mode: "adopt" | "new"; sensors: number };
       try {
         result = await db.transaction(async (tx) => {
+          const busy = await readerConflict(tx, params.meterId, device.id);
+          if (busy) throw new PlanError(busy);
           const rows = await tx
             .select({ id: modbusChannels.id, sensorId: modbusChannels.sensor_id, meterId: modbusChannels.meter_asset_id })
             .from(modbusChannels)

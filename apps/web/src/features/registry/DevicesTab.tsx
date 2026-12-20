@@ -374,7 +374,7 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
       {canAdmin && editingDevice.device_type === "lorawan" && editingDevice.dev_eui && <DeviceNetworkServer org={org} deviceId={editingDevice.id} />}
       {editingReader ? (
         <>
-          <ReaderInstalledAt deviceId={editingDevice.id} />
+          <ReaderInstalledAt deviceId={editingDevice.id} rs485={editingDevice.device_model === "uc100" || editingDevice.equipment_type === "modbus_gateway"} />
           {editingDevice.device_model === "uc100" ? <ModbusMeters org={org} deviceId={editingDevice.id} assets={assets} homeId={editingDevice.asset_id ?? null} /> : <DeviceMeasures deviceId={editingDevice.id} canEdit />}
         </>
       ) : (

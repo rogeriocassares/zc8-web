@@ -79,6 +79,9 @@ describe.skipIf(!url)("measurement model (D128/D129)", () => {
 
       // the KS-3000's pulse input EDP-1 (c1_count) wired to the hydrometer: water at the entrance; its energy stays at the panel
       await pg`insert into sensors (organization_id, device_id, sensor_type) values (${org}, ${ks2}, 'c1_count')`;
+      // D144: a meter has ONE reader -- the EM300's pulse input still counts it: refused until that one is unwired
+      expect((await call(`/devices/${ks2}/inputs/edp1`, "PUT", { meter_id: hydro.id })).status).toBe(409);
+      expect((await call(`/devices/${em}/inputs/pulse`, "PUT", { meter_id: null })).status).toBe(200);
       expect((await call(`/devices/${ks2}/inputs/edp1`, "PUT", { meter_id: hydro.id })).status).toBe(200);
       const ks2Rows = await attributed(ks2);
       expect([of(ks2Rows, "c1_count"), of(ks2Rows, "energy_a_plus")]).toEqual([entrance.id, panel.id]);

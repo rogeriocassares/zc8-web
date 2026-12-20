@@ -22,7 +22,7 @@ description: O app Dispositivos, o Mapa de sensores, Ao vivo, Alertas e Relatór
 aeronave. **Comandos** para dispositivos LoRaWAN saem um downlink por uplink, e cada um é conferido pelo
 uplink seguinte.
 
-**O formulário do dispositivo (D141):** todo dispositivo mostra sua identidade e, em LoRaWAN, seu servidor de rede; credencial NATS só para dispositivos que falam com o NATS diretamente (não LoRaWAN). Um dispositivo que só lê medidores -- um UC100, um contador de pulsos -- fica instalado **com seus medidores**: seu formulário são os medidores que ele lê (*Medidores no barramento RS-485*, ou as entradas de pulso) e onde eles estão; seus sensores e canais vêm deles. Os demais dispositivos mantêm a instalação, com sensores e canais Modbus recolhidos.
+**O formulário do dispositivo (D141):** todo dispositivo mostra sua identidade e, em LoRaWAN, seu servidor de rede; credencial NATS só para dispositivos que falam com o NATS diretamente (não LoRaWAN). Um dispositivo que só lê medidores -- um UC100, um contador de pulsos -- fica instalado **com seus medidores**: seu formulário são os medidores que ele lê (*Medidores no barramento RS-485*, ou as entradas de pulso) e onde eles estão; seus sensores e canais vêm deles. **Instalado em (D144)** é um medidor, nunca um lugar: escolha um medidor que ninguém lê ainda e ligue-o ali. Um medidor tem **um só leitor** (o UC100 é o mestre Modbus, seus medidores os escravos -- dois mestres no mesmo medidor colidem no barramento); um leitor pode ler vários medidores. Os demais dispositivos mantêm a instalação, com sensores e canais Modbus recolhidos.
 
 ## Mapa de sensores
 
@@ -53,6 +53,8 @@ Os dispositivos do prédio aberto voltam a aparecer no mapa, espalhados dentro d
 esquerda é a **árvore de Lugares** inteira (com busca); clicar num lugar **leva o mapa até ele** (seu contorno, seu pino
 ou o lugar acima mais próximo que tenha um) e abre seu prédio, ou o próprio lugar fora de prédios. O painel pode ser
 escondido e trazido de volta pelo botão **Lugares**. Quando o lugar escolhido -- ou o andar ou prédio acima dele -- tem uma planta de engenharia (enviada em Lugares), um botão **Planta** a abre sobre o mapa, entre os painéis: salas coloridas por uma métrica (só as que ele tem), dispositivos sobre ela; uma sala abre essa sala, um dispositivo seus gráficos. Na camada **Energia** as linhas mostram **Potência** (kW) ou **Corrente @ Tensão** (*50 A @ 220 V*: a soma das fases, senão a corrente média; a tensão fase-neutro, senão fase-fase).
+
+**Vistas dos lugares e viagens (D144):** um site ou prédio pode ter a **vista da organização** -- quem pode editar o lugar o escolhe, enquadra (2D ou 3D, com inclinação e direção) e clica em **Salvar como vista de {lugar}** (canto inferior direito); todos passam a voar até ali com essa câmera, e o mapa abre na vista do primeiro site. **Definir padrão** continua sendo só seu (neste navegador) e vale mais que a vista de abertura da organização. O mapa **viaja** entre lugares: perto, desloca e aproxima num só movimento; para um site distante, sobe, atravessa e desce (no 3D, sobe sobre o ponto médio e desce no lugar).
 
 ## Ao vivo
 

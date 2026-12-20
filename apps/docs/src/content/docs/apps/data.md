@@ -21,7 +21,7 @@ description: The Devices app, the Sensor map, Live, Alerts and Reports — how d
 Device **kinds**: end device, gateway, camera, recorder (its channels are child devices) and aircraft.
 **Commands** to LoRaWAN devices go out one downlink per uplink, and each is checked by the next uplink.
 
-**The device form (D141):** every device shows its identity and, on LoRaWAN, its network server; a NATS credential only for devices that talk to NATS themselves (not LoRaWAN). A device that only reads meters -- a UC100, a pulse counter -- is installed **with its meters**: its form is the meters it reads (*Meters on the RS-485 bus*, or the pulse inputs) and where they stand; its sensors and channels come from them. Other devices keep their installation, with sensors and Modbus channels folded away.
+**The device form (D141):** every device shows its identity and, on LoRaWAN, its network server; a NATS credential only for devices that talk to NATS themselves (not LoRaWAN). A device that only reads meters -- a UC100, a pulse counter -- is installed **with its meters**: its form is the meters it reads (*Meters on the RS-485 bus*, or the pulse inputs) and where they stand; its sensors and channels come from them. **Installed at (D144)** is a meter, never a place: pick a meter nobody reads yet and attach it there. A meter has **one reader** (the UC100 is the Modbus master, its meters the slaves -- two masters on one meter collide on the bus); a reader may read many meters. Other devices keep their installation, with sensors and Modbus channels folded away.
 
 ## Sensor map
 
@@ -50,6 +50,8 @@ The open building's devices show on the map again, spread inside it. With no bui
 whole **Places tree** (with a search); clicking a place **flies the map to it** (its outline, its pin, or the nearest
 place above it with one) and opens its building, or the place itself outside buildings. The panel can be hidden and
 brought back with the **Places** button. When the picked place -- or the floor or building above it -- has an engineering plan (uploaded in Places), a **Plan** button opens it over the map, between the panels: rooms coloured by a metric (only the ones it has), devices on it; a room opens that room, a device its charts. On the **Energy** layer the lines show **Power** (kW) or **Current @ Voltage** (*50 A @ 220 V*: the phases summed, else the average current; the line-to-neutral voltage, else line-to-line).
+
+**Place views and travelling (D144):** a site or building can have the **organization's view** -- whoever may edit the place picks it, frames it (2D or 3D, tilt and heading included) and clicks **Save as {place}'s view** (bottom right); everyone then flies there with that camera, and the map opens on the first site's view. **Set default** stays your own (this browser) and wins over the organization's opening view. The map **travels** between places: nearby it pans and zooms in in one move; to a site far away it rises, crosses and comes down (in 3D, up over the midpoint and down onto the place).
 
 ## Live
 

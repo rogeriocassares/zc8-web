@@ -42,7 +42,12 @@ export type Place = {
   booking: BookingMode;
   canEdit: boolean;
   canManageBookings: boolean;
+  // D144: the organization's sensor-map view of this place, one per mode (set from the map)
+  mapView?: PlaceMapView | null;
 };
+export type MapView2D = { lat: number; lng: number; zoom: number };
+export type MapView3D = { lat: number; lng: number; altitude: number; range: number; tilt: number; heading: number };
+export type PlaceMapView = { "2d"?: MapView2D; "3d"?: MapView3D };
 export const BOOKING_MODES = ["off", "open", "approval"] as const;
 export type BookingMode = (typeof BOOKING_MODES)[number];
 export type BDevice = {

@@ -67,6 +67,7 @@ describe.skipIf(!url)("meters on a UC100 (local database)", () => {
     const { registerDevice } = await import("../src/devices/register");
     const made: string[] = [];
     let uc: { id: string } | null = null;
+    let uc2: { id: string } | null = null;
     try {
       const building = await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org.id, kind: "building", name: "test meters building (D109)" }));
       made.push(building.id);
@@ -164,6 +165,14 @@ describe.skipIf(!url)("meters on a UC100 (local database)", () => {
       expect(adopt.status).toBe(201);
       expect(adopt.body.mode).toBe("adopt");
       expect((await pg`select count(*)::int n from modbus_channels where meter_asset_id = ${ng2.id}`)[0].n).toBe(adopt.body.sensors);
+      // D144: one reader per meter (one Modbus master on its bus): another UC100 is refused, from either side
+      uc2 = await ownerDb.transaction((tx) => registerDevice(tx as never, { orgId: org.id, model: "uc100", via: "devices", createdBy: null, devEui: "ffff0000d1440002", skipLimit: true }));
+      const second = await rd("POST", `/${ng.id}/reader/plan`, { deviceId: uc2.id });
+      expect(second.status).toBe(409);
+      expect(String(second.body.error)).toContain("one reader");
+      expect((await rd("POST", `/${ng.id}/reader`, { deviceId: uc2.id, send: false })).status).toBe(400);
+      const viaAdd = await modbusMeterRoutes.handle(new Request(`http://localhost/api/orgs/${org.slug}/devices/${uc2.id}/modbus-meters`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ profile: "kron_multk_ng", slaveId: 3, meterId: ng.id }) }));
+      expect(viaAdd.status).toBe(400);
       // the same slave id taken by another meter is refused
       const clash = await ownerDb.transaction((tx) => registerEquipment(tx as never, { orgId: org.id, name: "test clash (D140)", type: "energy_meter", parentId: inlet.id, via: "inventory" }));
       made.push(clash.id);
@@ -210,6 +219,7 @@ describe.skipIf(!url)("meters on a UC100 (local database)", () => {
       expect(after.desired.modbus_channels.map((c: { slave_id: number }) => c.slave_id).every((s: number) => s === 2)).toBe(true);
     } finally {
       if (uc) await pg`delete from devices where id = ${uc.id}`;
+      if (uc2) await pg`delete from devices where id = ${uc2.id}`;
       for (const id of made.reverse()) await pg`delete from assets where id = ${id}`;
       await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }

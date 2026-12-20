@@ -4,7 +4,7 @@
 // channel). Laps come from GPS: each pass close to the start/finish beacon closes a lap.
 
 export type Channel = { name: string; t: Float64Array; v: Float64Array };
-export type Session = { label: string; t0: number; t1: number; channels: Map<string, Channel> };
+export type Session = { label: string; t0: number; t1: number; channels: Map<string, Channel>; simulated?: boolean }; // simulated: D145
 export type Lap = { n: number; start: number; end: number; time: number };
 
 // Channels shown first when present (logged CAN names, then common export names).

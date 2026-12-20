@@ -46,6 +46,7 @@ Uma área de trabalho com dois apps.
 - gráficos sincronizados e o traçado GPS;
 - voltas a partir de um marco de largada/chegada, tabela de voltas com a melhor e o Δ;
 - sobreposição de voltas por distância e um traço de diferença de tempo contra uma volta de referência.
+- **Sessão simulada (D145):** sem dados do carro ainda, *Simular uma sessão* gera uma corrida FSAE no navegador -- um circuito tipo autocross, 8 voltas com largada parada, com GPS, velocidade, rpm, marcha, acelerador, freio, volante, forças g, arrefecimento, pressão de óleo e bateria -- com o nome de equipe/veículo que você digitar (lembrado no seu navegador). Nunca é guardada e sempre aparece marcada como **Dados simulados**.
 
 A análise roda no navegador.
 

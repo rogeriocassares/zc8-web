@@ -99,7 +99,7 @@ export function ModbusMeters({ org, deviceId, assets, homeId, presetMeter }: { o
       </ul>
       {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
       {adding && profiles.data && (
-        <AddMeter
+        <AddMeter deviceId={deviceId}
           base={base}
           profiles={profiles.data}
           assets={assets}
@@ -117,7 +117,7 @@ export function ModbusMeters({ org, deviceId, assets, homeId, presetMeter }: { o
   );
 }
 
-function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, presetMeter, onDone }: { base: string; profiles: Profile[]; assets: Asset[]; homeId: string | null; busSerial?: Meters["serial"]; usedSlaves: Set<number>; presetMeter?: string; onDone: (ok: boolean) => void }) {
+function AddMeter({ deviceId, base, profiles, assets, homeId, busSerial, usedSlaves, presetMeter, onDone }: { deviceId: string; base: string; profiles: Profile[]; assets: Asset[]; homeId: string | null; busSerial?: Meters["serial"]; usedSlaves: Set<number>; presetMeter?: string; onDone: (ok: boolean) => void }) {
   const [code, setCode] = useState(profiles[0]!.code);
   const p = profiles.find((x) => x.code === code)!;
   const [slave, setSlave] = useState(() => {
@@ -146,7 +146,8 @@ function AddMeter({ base, profiles, assets, homeId, busSerial, usedSlaves, prese
   };
   const rs485Meters = (meters.data ?? []).filter((m) => {
     const mm = models.data?.find((x) => x.code === m.model);
-    return !mm || mm.interface === "rs485";
+    // D144: a meter has one reader -- one read by another device isn't offered
+    return (!mm || mm.interface === "rs485") && m.readBy.every((r) => r.deviceId === deviceId);
   });
   const [custom, setCustom] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
@@ -332,7 +333,7 @@ function Associate({ org, deviceId, slaveId, onDone }: { org: string; deviceId: 
   const meters = useQuery(metersQuery);
   const models = useQuery(meterModelsQuery);
   const [busy, setBusy] = useState(false);
-  const rs485 = (meters.data ?? []).filter((mt) => models.data?.find((x) => x.code === mt.model)?.interface === "rs485" && !mt.readBy.some((r) => r.deviceId === deviceId));
+  const rs485 = (meters.data ?? []).filter((mt) => models.data?.find((x) => x.code === mt.model)?.interface === "rs485" && !mt.readBy.length); // D144: one reader per meter
   async function pick(meterId: string) {
     if (!meterId) return;
     const mt = rs485.find((x) => x.id === meterId);

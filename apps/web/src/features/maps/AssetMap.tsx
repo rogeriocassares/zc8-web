@@ -28,7 +28,8 @@ import { cn } from "@/lib/utils";
 import { AssetMarker } from "./AssetMarker";
 import { AssetMarkerGlyph } from "./AssetMarkerGlyph";
 import { t } from "@/i18n";
-import type { MapFocus } from "./place-focus";
+import { VIEW_STORAGE_KEY, type MapFocus } from "./place-focus";
+import { fly2D, fly3D } from "./fly";
 
 // The sensor map's scene (DECISIONS.md D28): sensor places (clustered by zoom, shining on live
 // readings), cameras, water/energy flows and live vehicles, in 2D and in 3D. 3D markers float
@@ -71,6 +72,8 @@ export interface AssetMapProps {
   focus?: MapFocus | null;
   // D136: devices grouped into each building's pin (shown as a count on it)
   buildingCounts?: Map<string, number>;
+  // D144: the picked place's map view, kept by the organization: its editors save the current camera as that view
+  placeView?: { name: string; onSave: (mode: "2d" | "3d", view: View2D | View3D) => Promise<void> } | null;
 }
 
 type ViewMode = "2d" | "3d";
@@ -126,8 +129,7 @@ const DEFAULT_VIEW_3D: View3D = {
 };
 const DEFAULT_VIEW_2D: View2D = { ...CAMPUS_CENTER, zoom: 16 };
 
-// A posição padrão é por navegador (localStorage), não global para todos os usuários
-const VIEW_STORAGE_KEY = "zc8:mapDefaultView";
+// A viewer's default view is per browser (localStorage); the organization's views are per place (D144, placeView)
 
 function loadStoredView<T>(mode: ViewMode, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -195,6 +197,9 @@ function ViewControls({
   onTiltChange,
   onSaveView,
   saved,
+  placeView,
+  placeSaved,
+  onSavePlace,
 }: {
   mode: ViewMode;
   onModeChange: (mode: ViewMode) => void;
@@ -202,11 +207,25 @@ function ViewControls({
   onTiltChange: (tilt: number) => void;
   onSaveView: () => void;
   saved: boolean;
+  placeView?: { name: string } | null;
+  placeSaved: "idle" | "saving" | "saved" | "failed";
+  onSavePlace: () => void;
 }) {
   return (
     // D137: bottom-right corner (left of Google's zoom buttons), out of the way of the layer chips across the top
     <div className="absolute bottom-6 right-16 z-10 flex flex-col-reverse items-end gap-2">
       <div className="flex items-center gap-2">
+        {placeView && (
+          <button
+            type="button"
+            onClick={onSavePlace}
+            disabled={placeSaved === "saving"}
+            title={t("maps.savePlaceViewHelp", { place: placeView.name })}
+            className="max-w-[220px] truncate rounded-full bg-white/90 px-3 py-1.5 text-xs font-medium text-gray-600 shadow-md backdrop-blur transition-colors hover:bg-gray-100"
+          >
+            {placeSaved === "saved" ? t("maps.placeViewSaved") : placeSaved === "failed" ? t("maps.placeViewFailed") : t("maps.savePlaceView", { place: placeView.name })}
+          </button>
+        )}
         <button
           type="button"
           onClick={onSaveView}
@@ -367,6 +386,15 @@ export function AssetMap(props: AssetMapProps) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onSelectAsset, onSelectCamera, onSelectRequest]);
 
+  const [placeSaved, setPlaceSaved] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const handleSavePlace = () => {
+    if (!props.placeView) return;
+    setPlaceSaved("saving");
+    props.placeView
+      .onSave(mode, mode === "3d" ? liveView3D.current : liveView2D.current)
+      .then(() => setPlaceSaved("saved"), () => setPlaceSaved("failed"))
+      .finally(() => setTimeout(() => setPlaceSaved("idle"), 2000));
+  };
   const handleSaveView = () => {
     saveStoredView(mode, mode === "3d" ? liveView3D.current : liveView2D.current);
     setSaved(true);
@@ -415,7 +443,7 @@ export function AssetMap(props: AssetMapProps) {
           </div>
         )}
         <BaseToggle base={base} mode={mode} onSwitch={switchBase} />
-        <ViewControls mode={mode} onModeChange={(m) => (m === "3d" && no3d ? undefined : setMode(m))} tilt={tilt} onTiltChange={setTilt} onSaveView={handleSaveView} saved={saved} />
+        <ViewControls mode={mode} onModeChange={(m) => (m === "3d" && no3d ? undefined : setMode(m))} tilt={tilt} onTiltChange={setTilt} onSaveView={handleSaveView} saved={saved} placeView={props.placeView} placeSaved={placeSaved} onSavePlace={handleSavePlace} />
 
         {mode === "3d" ? (
           <Map3D
@@ -527,18 +555,14 @@ function Layers2D(p: LayerProps) {
   useEffect(() => {
     const f = p.focus;
     if (!map || !f || f.key === skipKey2d.current) return;
-    // D141: one move -- the zoom that fits its outline (never closer than the place's own), worked out first, then pan and
-    // zoom in once (fitBounds + a correction zoomed in and back out)
+    // D141/D144: a saved view as saved; an outline fits (never closer than the place's own zoom); then ONE flight (fly.ts)
     const div = map.getDiv();
-    const target = f.bounds ? Math.min(f.zoom, zoomToFit(f.bounds, div.clientWidth, div.clientHeight, 160)) : f.zoom;
-    map.panTo({ lat: f.lat, lng: f.lng });
-    const zoomIn = () => {
-      once.remove();
-      clearTimeout(timer);
-      if (map.getZoom() !== target) map.setZoom(target);
-    };
-    const once = map.addListener("idle", zoomIn);
-    const timer = setTimeout(zoomIn, 900); // already centred: no "idle" comes
+    const target = f.exact || !f.bounds ? f.zoom : Math.min(f.zoom, zoomToFit(f.bounds, div.clientWidth, div.clientHeight, 160));
+    if (f.instant) {
+      map.moveCamera({ center: { lat: f.lat, lng: f.lng }, zoom: target });
+      return;
+    }
+    return fly2D(map, { lat: f.lat, lng: f.lng }, target);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, p.focus?.key]);
 
@@ -822,13 +846,17 @@ function Focus3D({ focus }: { focus?: MapFocus | null }) {
   const skip = useRef(focus?.key);
   useEffect(() => {
     if (!map3d || !focus || focus.key === skip.current) return;
-    const range = (5e7 / 2 ** focus.zoom) * 2.2; // a building (zoom 17): ~840 m away
-    const fly = (map3d as unknown as { flyCameraTo?: (o: unknown) => void }).flyCameraTo;
+    // D144: the place's saved camera exactly; else one from its 2D zoom at the known ground altitude (a saved view above
+    // it, else where the camera is now)
     const here = map3d.center as { altitude?: number } | null | undefined;
-    const tilt = Math.min(60, Math.max(40, map3d.tilt ?? 55));
-    const camera = { center: { lat: focus.lat, lng: focus.lng, altitude: here?.altitude ?? 0 }, range, tilt, heading: map3d.heading ?? 0 };
-    if (fly) fly.call(map3d, { endCamera: camera, durationMillis: 1500 });
-    else Object.assign(map3d, camera);
+    const camera = focus.view3d
+      ? { center: { lat: focus.view3d.lat, lng: focus.view3d.lng, altitude: focus.view3d.altitude }, range: focus.view3d.range, tilt: focus.view3d.tilt, heading: focus.view3d.heading }
+      : { center: { lat: focus.lat, lng: focus.lng, altitude: focus.altitude ?? here?.altitude ?? 0 }, range: (5e7 / 2 ** focus.zoom) * 2.2, tilt: Math.min(60, Math.max(40, map3d.tilt ?? 55)), heading: map3d.heading ?? 0 };
+    if (focus.instant) {
+      Object.assign(map3d, camera);
+      return;
+    }
+    return fly3D(map3d as never, camera);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map3d, focus?.key]);
   return null;

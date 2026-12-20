@@ -1,6 +1,6 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Flag, FolderOpen, GripVertical, Info, ListChecks, Timer, Upload, X } from "lucide-react";
+import { Check, FlaskConical, Flag, FolderOpen, GripVertical, Info, ListChecks, Timer, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { fetchChannels, fetchRaceData, fetchSessions, type RaceSession } from "@/lib/race";
@@ -28,6 +28,7 @@ import {
 } from "./data";
 import { SignalChart, type Trace } from "@/components/charts/SignalChart";
 import { TrackMap } from "./TrackMap";
+import { simulateSession } from "./simulate";
 
 // Race analysis (/{org}/{team}/race; DECISIONS.md D26): i2 Pro / Catapult-style analysis of a
 // vehicle's logged CAN telemetry or an imported log file -- synced gesture charts, GPS track map,
@@ -37,6 +38,7 @@ const PALETTE = ["#38bdf8", "#f97316", "#a78bfa", "#22c55e", "#f43f5e", "#eab308
 const SPEED = ["gps_speed", "ground_speed", "speed", "vehicle_speed"];
 const RPM = ["engine_rpm", "rpm"];
 const MAX_LOAD_MS = 3 * 3_600_000;
+const SIM_NAME_KEY = "zc8:raceSimName";
 
 function unitOf(name: string) {
   if (/speed/.test(name)) return "km/h";
@@ -66,6 +68,23 @@ function Loader({ org, onLoad }: { org: string; onLoad: (s: Session) => void }) 
   const [picked, setPicked] = useState<RaceSession | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
+  // D145: the simulated team's name, per browser (never in the code)
+  const [simName, setSimName] = useState(() => {
+    try {
+      return localStorage.getItem(SIM_NAME_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const simulate = () => {
+    const name = simName.trim() || t("race.sim.defaultName");
+    try {
+      localStorage.setItem(SIM_NAME_KEY, simName.trim());
+    } catch {
+      // not remembered
+    }
+    onLoad(simulateSession(name, { seed: Math.floor(Math.random() * 1e9) }));
+  };
 
   const readFile = (file: File) => {
     setFileError(null);
@@ -144,6 +163,22 @@ function Loader({ org, onLoad }: { org: string; onLoad: (s: Session) => void }) 
             </label>
             <p className="max-w-sm text-xs text-muted-foreground">{t("race.fileHelp")}</p>
             {fileError && <p className="text-sm text-destructive">{fileError}</p>}
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 shadow-xs lg:col-span-2">
+          <h2 className="mb-1 flex items-center gap-2 font-semibold">
+            <FlaskConical className="size-4 text-amber-600" /> {t("race.sim.title")}
+          </h2>
+          <p className="mb-3 text-sm text-muted-foreground">{t("race.sim.help")}</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs text-muted-foreground">{t("race.sim.name")}</span>
+              <input value={simName} onChange={(e) => setSimName(e.target.value)} placeholder={t("race.sim.defaultName")} className="h-9 w-64 rounded-md border bg-background px-2" />
+            </label>
+            <Button onClick={simulate}>
+              <FlaskConical /> {t("race.sim.run")}
+            </Button>
           </div>
         </section>
       </div>
@@ -322,6 +357,11 @@ function Analysis({ session, onClose }: { session: Session; onClose: () => void 
       <header className="flex flex-wrap items-center gap-2">
         <Flag className="size-5 text-primary" />
         <h1 className="font-semibold">{session.label}</h1>
+        {session.simulated && (
+          <span title={t("race.sim.tagHelp")} className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white">
+            <FlaskConical className="size-3.5" /> {t("race.sim.tag")}
+          </span>
+        )}
         <span className="text-xs text-muted-foreground">
           {t("race.summary", { laps: laps.length, best: fmtLap(best.time), ch: session.channels.size })}
         </span>

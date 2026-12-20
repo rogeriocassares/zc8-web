@@ -25,13 +25,17 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-export function MeterReaders({ meterId, canEdit }: { meterId: string; canEdit: boolean }) {
+// D144: one reader per meter (the UC100 is the Modbus master, the meters its slaves: two masters collide on the bus), so
+// a meter that has its reader offers no other until it is detached. `fixedDevice`: opened from that device (its form's
+// Installed at), the device is already chosen.
+export function MeterReaders({ meterId, canEdit, fixedDevice }: { meterId: string; canEdit: boolean; fixedDevice?: string }) {
   const qc = useQueryClient();
   const { org } = useParams({ strict: false }) as { org?: string };
   const meters = useQuery(metersQuery);
   const models = useQuery(meterModelsQuery);
   const devices = useQuery(devicesQuery);
-  const [deviceId, setDeviceId] = useState("");
+  const [picked, setDeviceId] = useState("");
+  const deviceId = fixedDevice ?? picked;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Attached | null>(null);
@@ -105,11 +109,12 @@ export function MeterReaders({ meterId, canEdit }: { meterId: string; canEdit: b
           {done.job ? t("meterReaders.sent", { label: done.job.label }) : done.warning ? t("meterReaders.notSent", { why: done.warning }) : t("meterReaders.upToDate")}
         </p>
       )}
-      {canEdit && (
+      {canEdit && m.readBy.length > 0 && !done && <p className="text-muted-foreground">{t("meterReaders.oneReader")}</p>}
+      {canEdit && !m.readBy.length && (
         <div className="grid gap-2 rounded border border-dashed p-2">
           {!model && <p className="text-amber-700 dark:text-amber-400">{t("meterReaders.needModel")}</p>}
           {rs485 && !m.slaveId && <p className="text-amber-700 dark:text-amber-400">{t("meterReaders.needSlave")}</p>}
-          {model && (
+          {model && !fixedDevice && (
             <label className="grid gap-0.5">
               <span className="text-muted-foreground">{rs485 ? t("meterReaders.pickUc100", { slave: m.slaveId ?? "?" }) : t("meterReaders.pickPulse")}</span>
               <select className="h-8 rounded border bg-background px-2" value={deviceId} onChange={(e) => (setDeviceId(e.target.value), setDone(null))}>

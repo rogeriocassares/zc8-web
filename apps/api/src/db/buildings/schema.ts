@@ -37,6 +37,10 @@ export const BOOKING_STATUSES = ["confirmed", "pending", "rejected", "cancelled"
 export const SPACE_USES = ["classroom", "lab", "office", "meeting", "auditorium", "library", "hallway", "restroom", "kitchen", "restaurant", "storage", "technical", "sports", "parking", "garden", "crop_field", "event", "other"] as const;
 export type Rect = { x: number; y: number; w: number; h: number };
 
+export type MapView2D = { lat: number; lng: number; zoom: number };
+export type MapView3D = { lat: number; lng: number; altitude: number; range: number; tilt: number; heading: number };
+export type PlaceMapView = { "2d"?: MapView2D; "3d"?: MapView3D };
+
 export const placeDetails = buildings.table(
   "place_details",
   {
@@ -55,6 +59,9 @@ export const placeDetails = buildings.table(
     number: text("number"),
     // D125: a building's (or site's) code formats for its floors and rooms; null = PLACE_NUMBERING_DEFAULT
     numbering: jsonb("numbering").$type<PlaceNumbering | null>(),
+    // D144: the organization's map view of this place (a site, a building...): where the sensor map flies when it is picked,
+    // one per mode; set from the map by the place's editors (PUT /api/orgs/:org/places/:id/map-view)
+    mapView: jsonb("map_view").$type<PlaceMapView | null>(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
