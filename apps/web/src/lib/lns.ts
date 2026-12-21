@@ -205,13 +205,16 @@ export const LNS_MAC_VERSIONS = ["LORAWAN_1_0_0", "LORAWAN_1_0_1", "LORAWAN_1_0_
 export const LNS_REG_PARAMS = ["A", "B", "RP002_1_0_0", "RP002_1_0_1", "RP002_1_0_2", "RP002_1_0_3", "RP002_1_0_4", "RP002_1_0_5"] as const;
 
 // A registry device's network server link (and the same DevEUI mirrored elsewhere) -- Devices › edit › Network server.
-export type LorawanVersion = "1.0.3" | "1.0.4";
+export type LorawanVersion = "1.0.0" | "1.0.3" | "1.0.4";
+export type LorawanClass = "A" | "C";
 export type Activation = "otaa" | "abp";
-export type ProfileSlot = `${LorawanVersion}:${Activation}`;
-export const PROFILE_SLOTS: ProfileSlot[] = ["1.0.3:otaa", "1.0.3:abp", "1.0.4:otaa", "1.0.4:abp"];
-// The default device profile for a version + activation (ThingPark: else its single default)
-export const defaultProfileFor = (s: LnsServer | undefined, v: LorawanVersion, a: Activation) =>
-  s?.defaultProfiles?.[`${v}:${a}`] ?? (s?.provider === "thingpark" && s.tpDefaultProfileId ? { id: s.tpDefaultProfileId, name: s.tpDefaultProfileName ?? s.tpDefaultProfileId } : undefined);
+// "{version}:{activation}" = class A, "...:c" = class C (a network server's profile decides the class)
+export type ProfileSlot = `${LorawanVersion}:${Activation}` | `${LorawanVersion}:${Activation}:c`;
+export const PROFILE_SLOTS: ProfileSlot[] = ["1.0.0:abp", "1.0.0:abp:c", "1.0.3:otaa", "1.0.3:otaa:c", "1.0.3:abp", "1.0.3:abp:c", "1.0.4:otaa", "1.0.4:otaa:c", "1.0.4:abp", "1.0.4:abp:c"];
+export const slotOf = (v: LorawanVersion, a: Activation, c: LorawanClass = "A"): ProfileSlot => (c === "C" ? `${v}:${a}:c` : `${v}:${a}`);
+// The default device profile for a version + activation + class (ThingPark class A: else its single default)
+export const defaultProfileFor = (s: LnsServer | undefined, v: LorawanVersion, a: Activation, c: LorawanClass = "A") =>
+  s?.defaultProfiles?.[slotOf(v, a, c)] ?? (c === "A" && s?.provider === "thingpark" && s.tpDefaultProfileId ? { id: s.tpDefaultProfileId, name: s.tpDefaultProfileName ?? s.tpDefaultProfileId } : undefined);
 // A device's keys as zc8 keeps them: what is set, never a value
 export type KeyStatus = { activation: Activation; joinEui: string | null; devAddr: string | null; updatedAt: string } | null;
 export type DeviceKeysBody = { activation: "otaa"; appKey: string; joinEui?: string } | { activation: "abp"; devAddr: string; nwkSKey: string; appSKey: string };
@@ -220,7 +223,7 @@ export const createStandardProfiles = (org: string, server: string, region: stri
   lnsCall<{ created: string[] }>(org, "POST", `/servers/${server}/standard-profiles`, { region });
 export const updateDeviceProfile = (org: string, server: string, profileId: string, body: Partial<{ name: string; region: string; macVersion: string; regParamsRevision: string; supportsOtaa: boolean; supportsClassC: boolean; uplinkInterval: number }>) =>
   lnsCall(org, "PATCH", `/servers/${server}/device-profiles/${profileId}`, body);
-export const createThingParkConnection = (org: string, server: string) => lnsCall<{ name: string; matchedAsId: boolean }>(org, "POST", `/servers/${server}/thingpark/connection`);
+export const createThingParkConnection = (org: string, server: string, via: "nats" | "broker" = "nats") => lnsCall<{ name: string; matchedAsId: boolean }>(org, "POST", `/servers/${server}/thingpark/connection`, { via });
 export type LnsDeviceLink = { keys: KeyStatus; devEui: string | null; link: { id: string; serverId: string; serverName: string; provider: LnsProvider; lastSeenAt: string | null } | null; alsoOn: { serverId: string; serverName: string; provider: LnsProvider }[] };
 export const lnsDeviceLinkQuery = (org: string, deviceId: string) =>
   queryOptions({ queryKey: ["lns", org, "registry-device", deviceId], queryFn: async () => json<LnsDeviceLink>(await apiFetch(`${base(org)}/registry-devices/${deviceId}`)) });

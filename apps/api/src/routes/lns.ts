@@ -95,13 +95,17 @@ function keysFromBody(b: { activation?: "otaa" | "abp"; appKey?: string; appEui?
 }
 // The device profile for a LoRaWAN version and activation on this network server: the default set for that combination
 // (Integrations › Network servers), else ThingPark's single default.
-function defaultProfile(s: typeof lnsServers.$inferSelect, version: string | undefined, activation: "otaa" | "abp") {
-  const hit = s.defaultProfiles?.[`${version ?? "1.0.3"}:${activation}`];
+// Default device profiles are keyed "{version}:{activation}" (class A) and "{version}:{activation}:c" (class C): a
+// network server's profile decides the device's class (ChirpStack: supportsClassC; ThingPark: its class A / class C
+// profiles), so one profile can't serve both.
+function defaultProfile(s: typeof lnsServers.$inferSelect, version: string | undefined, activation: "otaa" | "abp", cls?: "A" | "C") {
+  const hit = s.defaultProfiles?.[`${version ?? "1.0.3"}:${activation}${cls === "C" ? ":c" : ""}`];
   if (hit) return hit;
-  if (s.provider === "thingpark" && s.tpDefaultProfileId) return { id: s.tpDefaultProfileId, name: s.tpDefaultProfileName ?? s.tpDefaultProfileId };
+  if (cls !== "C" && s.provider === "thingpark" && s.tpDefaultProfileId) return { id: s.tpDefaultProfileId, name: s.tpDefaultProfileName ?? s.tpDefaultProfileId };
   return null;
 }
-const LORAWAN_VERSION = t.Optional(oneOf(["1.0.3", "1.0.4"]));
+const LORAWAN_VERSION = t.Optional(oneOf(["1.0.0", "1.0.3", "1.0.4"]));
+const LORAWAN_CLASS = t.Optional(oneOf(["A", "C"]));
 
 // A zc8 registry device for a LoRaWAN DevEUI, with the model's catalog sensors.
 async function registerDevice(orgId: string, userId: string, b: { devEui: string; model: string; serial?: string; assetId?: string | null; teamId?: string | null }, via: RegisteredVia = "lorawan") {
@@ -302,7 +306,7 @@ export const lnsRoutes = new Elysia()
         tpDefaultConnectionName: t.Optional(t.Union([t.String({ maxLength: 200 }), t.Null()])),
         // the default device profile per "version:activation" ("1.0.3:otaa"...): {id: external id, name}
         // null clears that one
-        defaultProfiles: t.Optional(t.Record(t.String({ pattern: "^1\\.0\\.[34]:(otaa|abp)$" }), t.Nullable(t.Object({ id: t.String({ minLength: 1, maxLength: 200 }), name: t.String({ maxLength: 200 }) })))),
+        defaultProfiles: t.Optional(t.Record(t.String({ pattern: "^1\\.0\\.[034]:(otaa|abp)(:c)?$" }), t.Nullable(t.Object({ id: t.String({ minLength: 1, maxLength: 200 }), name: t.String({ maxLength: 200 }) })))),
       }),
       detail: { summary: "Update a network-server connection", tags: ["lns"] },
     },
@@ -542,7 +546,7 @@ export const lnsRoutes = new Elysia()
       if (activation === "abp" && !keys) return fail(set, 400, "ABP needs the DevAddr, NwkSKey and AppSKey");
       const [app] = await db.select().from(lnsApplications).where(and(eq(lnsApplications.id, body.applicationId), eq(lnsApplications.serverId, s.id)));
       // the form's profile, else the default for this LoRaWAN version + activation
-      const dflt = body.deviceProfileId ? null : defaultProfile(s, body.lorawanVersion, activation);
+      const dflt = body.deviceProfileId ? null : defaultProfile(s, body.lorawanVersion, activation, body.lorawanClass);
       const [prof] = body.deviceProfileId
         ? await db.select().from(lnsDeviceProfiles).where(and(eq(lnsDeviceProfiles.id, body.deviceProfileId), eq(lnsDeviceProfiles.serverId, s.id)))
         : dflt
@@ -596,6 +600,7 @@ export const lnsRoutes = new Elysia()
         applicationId: t.String({ format: "uuid" }),
         deviceProfileId: t.Optional(t.String({ format: "uuid" })),
         lorawanVersion: LORAWAN_VERSION,
+        lorawanClass: LORAWAN_CLASS,
         activation: t.Optional(oneOf(["otaa", "abp"])),
         appKey: t.Optional(KEY128),
         joinEui: t.Optional(DEV_EUI),
@@ -680,7 +685,7 @@ export const lnsRoutes = new Elysia()
       // documented), so it isn't sent -- create ABP devices on ChirpStack, or OTAA here
       if (body.activation === "abp") return fail(set, 400, "ABP devices can't be created on ThingPark from zc8 yet (its API fields for ABP keys aren't verified): use OTAA, or ChirpStack");
       // the form's profile / connection, else the default for this LoRaWAN version (Integrations › Network servers)
-      const dflt = defaultProfile(s, body.lorawanVersion, "otaa");
+      const dflt = defaultProfile(s, body.lorawanVersion, "otaa", body.lorawanClass);
       const profileId = body.profileId || dflt?.id;
       const profileName = body.profileId ? body.profileName : dflt?.name;
       const connectionIds = body.connectionIds?.length ? body.connectionIds : s.tpDefaultConnectionId ? [s.tpDefaultConnectionId] : undefined;
@@ -726,6 +731,7 @@ export const lnsRoutes = new Elysia()
         profileId: t.Optional(t.String({ maxLength: 200 })),
         profileName: t.Optional(t.String({ maxLength: 200 })),
         lorawanVersion: LORAWAN_VERSION,
+        lorawanClass: LORAWAN_CLASS,
         activation: t.Optional(oneOf(["otaa", "abp"])),
         appKey: KEY128,
         appEui: t.Optional(DEV_EUI),
@@ -867,9 +873,11 @@ export const lnsRoutes = new Elysia()
     },
     { params: idP, body: t.Object({ activation: oneOf(["otaa", "abp"]), appKey: t.Optional(KEY128), joinEui: t.Optional(DEV_EUI), ...ABP_BODY }), detail: { summary: "Keep a LoRaWAN device's keys (encrypted, write-only)", tags: ["lns"] } },
   )
-  // ChirpStack: the four standard device profiles for a region -- LoRaWAN 1.0.3 (Regional Parameters 1.0.3 rev A) and
-  // 1.0.4 (RP002-1.0.3), each OTAA and ABP, class A -- made when missing (matched by name), mirrored, and set as the
-  // defaults for those combinations. Nothing existing is changed.
+  // ChirpStack: the standard device profiles for a region -- LoRaWAN 1.0.0 ABP (Regional Parameters A), 1.0.3 (RP 1.0.3
+  // rev A) and 1.0.4 (RP002-1.0.3) OTAA and ABP, each once for class A and once for class C (supportsClassC: ChirpStack
+  // then treats a 1.0.x device as class C and sends its downlinks at once, so a class A sensor must not use it) -- made
+  // when missing (matched by name; a slot already set to one of the tenant's profiles is left alone), mirrored, and set as
+  // the defaults for those slots when empty. Nothing existing is changed.
   .post(
     "/api/orgs/:org/lns/servers/:id/standard-profiles",
     async ({ request, set, params, body }) => {
@@ -881,9 +889,14 @@ export const lnsRoutes = new Elysia()
       if (!s.tenantId) return fail(set, 400, "pick the ChirpStack tenant first");
       const region = body.region ?? "AU915";
       const combos = [
-        { version: "1.0.3", mac: "LORAWAN_1_0_3", rp: "A" },
-        { version: "1.0.4", mac: "LORAWAN_1_0_4", rp: "RP002_1_0_3" },
-      ].flatMap((v) => (["otaa", "abp"] as const).map((a) => ({ ...v, activation: a, name: `zc8 ${region} LoRaWAN ${v.version} ${a.toUpperCase()} class A` })));
+        { version: "1.0.0", mac: "LORAWAN_1_0_0", rp: "A", activations: ["abp"] as const },
+        { version: "1.0.3", mac: "LORAWAN_1_0_3", rp: "A", activations: ["otaa", "abp"] as const },
+        { version: "1.0.4", mac: "LORAWAN_1_0_4", rp: "RP002_1_0_3", activations: ["otaa", "abp"] as const },
+      ].flatMap((v) =>
+        v.activations.flatMap((a) =>
+          (["A", "C"] as const).map((cls) => ({ ...v, activation: a, cls, name: `zc8 ${region} LoRaWAN ${v.version} ${a.toUpperCase()} class ${cls}` })),
+        ),
+      );
       const cs = clientFor(s);
       let existing;
       try {
@@ -894,10 +907,13 @@ export const lnsRoutes = new Elysia()
       const defaults = { ...(s.defaultProfiles ?? {}) };
       const made: string[] = [];
       for (const c of combos) {
+        const slot = `${c.version}:${c.activation}${c.cls === "C" ? ":c" : ""}`;
+        // a slot already pointing at one of the tenant's profiles keeps it: no zc8 twin of a profile made by hand
+        if (defaults[slot] && existing.some((p) => p.id === defaults[slot]!.id) && !existing.some((p) => p.name === c.name)) continue;
         let id = existing.find((p) => p.name === c.name)?.id;
         if (!id) {
           try {
-            id = await cs.createDeviceProfile(s.tenantId, { name: c.name, region, macVersion: c.mac, regParamsRevision: c.rp, supportsOtaa: c.activation === "otaa", uplinkInterval: 3600 });
+            id = await cs.createDeviceProfile(s.tenantId, { name: c.name, region, macVersion: c.mac, regParamsRevision: c.rp, supportsOtaa: c.activation === "otaa", supportsClassC: c.cls === "C", uplinkInterval: 3600 });
           } catch (err) {
             return csError(set, err);
           }
@@ -907,12 +923,12 @@ export const lnsRoutes = new Elysia()
           .insert(lnsDeviceProfiles)
           .values({ organizationId: ctx.org.id, serverId: s.id, externalId: id, name: c.name })
           .onConflictDoUpdate({ target: [lnsDeviceProfiles.serverId, lnsDeviceProfiles.externalId], set: { name: c.name, syncedAt: new Date() } });
-        defaults[`${c.version}:${c.activation}`] ??= { id, name: c.name };
+        defaults[slot] ??= { id, name: c.name };
       }
       await db.update(lnsServers).set({ defaultProfiles: defaults }).where(eq(lnsServers.id, s.id));
       return { ok: true, created: made, defaults };
     },
-    { params: idP, body: t.Object({ region: t.Optional(oneOf(["AU915", "US915", "EU868", "AS923"])) }), detail: { summary: "Create the standard ChirpStack device profiles (1.0.3/1.0.4 x OTAA/ABP) and set them as defaults", tags: ["lns"] } },
+    { params: idP, body: t.Object({ region: t.Optional(oneOf(["AU915", "US915", "EU868", "AS923"])) }), detail: { summary: "Create the standard ChirpStack device profiles (1.0.0 ABP, 1.0.3/1.0.4 OTAA/ABP; class A and class C) and set them as defaults", tags: ["lns"] } },
   )
   // ChirpStack: change one of its device profiles (by zc8's mirror row id).
   .patch(
@@ -937,7 +953,7 @@ export const lnsRoutes = new Elysia()
       body: t.Object({
         name: t.Optional(t.String({ minLength: 1, maxLength: 100 })),
         region: t.Optional(oneOf(["AU915", "US915", "EU868", "AS923"])),
-        macVersion: t.Optional(oneOf(["LORAWAN_1_0_2", "LORAWAN_1_0_3", "LORAWAN_1_0_4", "LORAWAN_1_1_0"])),
+        macVersion: t.Optional(oneOf(["LORAWAN_1_0_0", "LORAWAN_1_0_1", "LORAWAN_1_0_2", "LORAWAN_1_0_3", "LORAWAN_1_0_4", "LORAWAN_1_1_0"])),
         regParamsRevision: t.Optional(oneOf(["A", "B", "RP002_1_0_0", "RP002_1_0_1", "RP002_1_0_2", "RP002_1_0_3", "RP002_1_0_4"])),
         supportsOtaa: t.Optional(t.Boolean()),
         supportsClassC: t.Optional(t.Boolean()),
@@ -946,38 +962,49 @@ export const lnsRoutes = new Elysia()
       detail: { summary: "Change a ChirpStack device profile", tags: ["lns"] },
     },
   )
-  // ThingPark: create its MQTT connection to zc8 from here (ThingPark X IoT Flow) -- a new NATS MQTT password is generated
-  // and sent straight to ThingPark (never shown), with zc8's uplink / downlink topics; the connection then becomes the
-  // default for devices created from zc8. Needs zc8's public MQTT address over TLS (Platform settings: nats.mqttUrl).
+  // ThingPark: create its MQTT connection to zc8 from here (ThingPark X IoT Flow) and make it the default for devices
+  // created from zc8. Two targets:
+  //  - via "nats" (default): zc8's own NATS MQTT -- a new NATS MQTT password is generated and sent straight to ThingPark
+  //    (never shown), with zc8's uplink / downlink topics. Needs zc8's public MQTT address over TLS (nats.mqttUrl).
+  //  - via "broker": the broker this connection's MQTT events already read (lns.servers.mqtt_url, the "own broker" form;
+  //    services/input/lns subscribes to it): ThingPark publishes there on the same topics, with that broker's login
+  //    (none saved = "public"/"public", for an open broker). For an install ThingPark can't reach yet.
   .post(
     "/api/orgs/:org/lns/servers/:id/thingpark/connection",
-    async ({ request, set, params }) => {
+    async ({ request, set, params, body }) => {
       const ctx = await requireOrgAdmin(request, set, params.org);
       if ("error" in ctx) return ctx;
       const s = await server(ctx.org.id, params.id);
       if (s?.provider !== "thingpark") return fail(set, 404, "ThingPark connection not found");
-      const url = new URL(natsMqttUrl());
+      const viaBroker = body?.via === "broker";
+      if (viaBroker && (!s.mqttUrl || !s.mqttTopic || !s.mqttDownlinkTopic)) return fail(set, 400, "save this connection's own MQTT broker (address and topics) first");
+      const url = new URL(viaBroker ? s.mqttUrl! : natsMqttUrl());
       if (url.protocol !== "mqtts:" && url.protocol !== "ssl:" && url.protocol !== "tls:")
-        return fail(set, 400, `ThingPark reaches zc8's MQTT over TLS: set a public mqtts:// address in Platform settings (nats.mqttUrl) -- now ${url.protocol}//${url.hostname}`);
+        return fail(set, 400, viaBroker ? `ThingPark connects over TLS: use an mqtts:// broker address -- now ${url.protocol}//${url.hostname}` : `ThingPark reaches zc8's MQTT over TLS: set a public mqtts:// address in Platform settings (nats.mqttUrl) -- now ${url.protocol}//${url.hostname}`);
       const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
       const topics = natsTopics(ctx.org.id, s.id);
-      const name = `zc8 · ${s.name}`;
+      const name = viaBroker ? `zc8 · ${s.name} · ${url.hostname}` : `zc8 · ${s.name}`;
+      const login = viaBroker
+        ? { username: s.mqttUsername || "public", password: s.mqttPasswordEnc ? decryptSecret(s.mqttPasswordEnc) : "public" }
+        : { username: `zc8-${hex(s.id).slice(-8)}`, password: `zl1_${hex(s.id)}_${secret}` };
       let created: { id: string | null };
       try {
         created = await thingParkFor(s).createMqttConnection({
           name,
           hostName: `${url.hostname}:${url.port || "8883"}`,
-          username: `zc8-${hex(s.id).slice(-8)}`,
-          password: `zl1_${hex(s.id)}_${secret}`,
-          uplinkTopicPattern: topics.uplinkTopic,
-          downlinkTopicPattern: topics.downlinkTopic.replace(/\+$/, "{DevEUI}"),
-          description: "zc8: uplinks published to zc8's NATS MQTT, downlinks read from it",
+          ...login,
+          uplinkTopicPattern: viaBroker ? s.mqttTopic!.replace(/\+$/, "{DevEUI}") : topics.uplinkTopic,
+          downlinkTopicPattern: (viaBroker ? s.mqttDownlinkTopic! : topics.downlinkTopic).replace(/\+$/, "{DevEUI}"),
+          description: viaBroker ? `zc8: uplinks published to ${url.hostname}, read by zc8` : "zc8: uplinks published to zc8's NATS MQTT, downlinks read from it",
         });
       } catch (err) {
         return csError(set, err);
       }
-      // the password now in ThingPark is the one nats-auth accepts (only its hash is kept); the old one stops working
-      await db.update(lnsServers).set({ mqttTokenSha256: new Bun.CryptoHasher("sha256").update(secret).digest("hex"), mqttTokenCreatedAt: new Date(), tpConnectionCreatedAt: new Date() }).where(eq(lnsServers.id, s.id));
+      // NATS: the password now in ThingPark is the one nats-auth accepts (only its hash is kept); the old one stops working
+      await db
+        .update(lnsServers)
+        .set(viaBroker ? { tpConnectionCreatedAt: new Date() } : { mqttTokenSha256: new Bun.CryptoHasher("sha256").update(secret).digest("hex"), mqttTokenCreatedAt: new Date(), tpConnectionCreatedAt: new Date() })
+        .where(eq(lnsServers.id, s.id));
       // devices name their connection by the Wireless API's AS id: find the one ThingPark made for it (by name)
       let asId: string | null = null;
       try {
@@ -987,9 +1014,13 @@ export const lnsRoutes = new Elysia()
       }
       if (asId || created.id) await db.update(lnsServers).set({ tpDefaultConnectionId: asId ?? created.id, tpDefaultConnectionName: name }).where(eq(lnsServers.id, s.id));
       set.status = 201;
-      return { ok: true, connectionId: created.id, defaultConnectionId: asId ?? created.id, name, matchedAsId: !!asId };
+      return { ok: true, connectionId: created.id, defaultConnectionId: asId ?? created.id, name, matchedAsId: !!asId, via: viaBroker ? "broker" : "nats" };
     },
-    { params: idP, detail: { summary: "Create ThingPark's MQTT connection to zc8 (IoT Flow), with a new NATS MQTT password sent only to ThingPark", tags: ["lns"] } },
+    {
+      params: idP,
+      body: t.Optional(t.Object({ via: t.Optional(oneOf(["nats", "broker"] as const)) })),
+      detail: { summary: "Create ThingPark's MQTT connection (IoT Flow) to zc8's NATS MQTT (a new password sent only to ThingPark) or to this connection's own broker", tags: ["lns"] },
+    },
   )
   // Move a LoRaWAN device to another network server (ChirpStack <-> ThingPark, or between two of one kind) -- or, with
   // copyOnly, re-create it there as a standby copy while zc8 keeps sending through the current one: it is created
@@ -1022,7 +1053,7 @@ export const lnsRoutes = new Elysia()
         try {
           if (target.provider === "thingpark") {
             if (keys.activation === "abp") return fail(set, 400, "ABP devices can't be created on ThingPark from zc8 yet (its API fields for ABP keys aren't verified)");
-            const dflt = defaultProfile(target, body.lorawanVersion, "otaa");
+            const dflt = defaultProfile(target, body.lorawanVersion, "otaa", body.lorawanClass);
             const profileId = body.thingpark?.profileId || dflt?.id;
             const profileName = body.thingpark?.profileId ? body.thingpark.profileName : dflt?.name;
             if (!profileId) return fail(set, 400, "pick the ThingPark device profile, or set the default one (Integrations › Network servers)");
@@ -1043,7 +1074,7 @@ export const lnsRoutes = new Elysia()
             // the application: the one picked, else the server's only one; the profile: the one picked, else the default
             const apps = await db.select().from(lnsApplications).where(eq(lnsApplications.serverId, target.id));
             const app = body.chirpstack?.applicationId ? apps.find((x) => x.id === body.chirpstack!.applicationId) : apps.length === 1 ? apps[0] : undefined;
-            const dflt = body.chirpstack?.deviceProfileId ? null : defaultProfile(target, body.lorawanVersion, keys.activation);
+            const dflt = body.chirpstack?.deviceProfileId ? null : defaultProfile(target, body.lorawanVersion, keys.activation, body.lorawanClass);
             const [prof] = body.chirpstack?.deviceProfileId
               ? await db.select().from(lnsDeviceProfiles).where(and(eq(lnsDeviceProfiles.id, body.chirpstack.deviceProfileId), eq(lnsDeviceProfiles.serverId, target.id)))
               : dflt
@@ -1076,6 +1107,7 @@ export const lnsRoutes = new Elysia()
         // create it there as a standby copy, without moving zc8's link (a later Move to it needs no keys)
         copyOnly: t.Optional(t.Boolean()),
         lorawanVersion: LORAWAN_VERSION,
+        lorawanClass: LORAWAN_CLASS,
         activation: t.Optional(oneOf(["otaa", "abp"])),
         appKey: t.Optional(KEY128),
         appEui: t.Optional(DEV_EUI),

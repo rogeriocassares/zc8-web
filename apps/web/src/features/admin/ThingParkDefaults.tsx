@@ -2,23 +2,31 @@
 // -- LoRaWAN MAC version, regional parameters and class only; a generic one for the region is enough, since payloads
 // are decoded in zc8 -- and the connection that sends the uplinks to zc8. New device and Move then only ask for the
 // device's DevEUI, name and keys. Both come from the account's own catalog (searched here, never typed). One profile per
-// LoRaWAN version (1.0.3 / 1.0.4): a ThingPark profile describes the radio, so OTAA and ABP devices share it.
+// LoRaWAN version (1.0.3 / 1.0.4) and class: a ThingPark profile describes the radio -- class A and class C are separate
+// generic profiles -- so OTAA and ABP devices share it; New device / Move pick by version + class.
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
-import { genericProfilesQuery, lnsCall, thingParkCatalogQuery, type LnsServer, type LorawanVersion } from "@/lib/lns";
+import { genericProfilesQuery, lnsCall, slotOf, thingParkCatalogQuery, type LnsServer, type LorawanClass, type LorawanVersion } from "@/lib/lns";
 
 const field = "h-8 rounded border bg-background px-2 text-sm";
 
-// a profile as the default for one LoRaWAN version (OTAA and ABP); 1.0.3 also stays the connection's single default
-const forVersion = (v: LorawanVersion, p: { id: string; name: string }) => ({
-  defaultProfiles: { [`${v}:otaa`]: p, [`${v}:abp`]: p },
-  ...(v === "1.0.3" ? { tpDefaultProfileId: p.id, tpDefaultProfileName: p.name } : {}),
+// a profile as the default for one LoRaWAN version + class (OTAA and ABP); 1.0.3 class A also stays the connection's
+// single default
+const forVersion = (v: LorawanVersion, c: LorawanClass, p: { id: string; name: string }) => ({
+  defaultProfiles: { [slotOf(v, "otaa", c)]: p, [slotOf(v, "abp", c)]: p },
+  ...(v === "1.0.3" && c === "A" ? { tpDefaultProfileId: p.id, tpDefaultProfileName: p.name } : {}),
 });
 const VERSIONS: LorawanVersion[] = ["1.0.3", "1.0.4"];
-// no default for that version any more (OTAA and ABP); 1.0.3 also clears the connection's single default
-const clearVersion = (v: LorawanVersion) => ({ defaultProfiles: { [`${v}:otaa`]: null, [`${v}:abp`]: null }, ...(v === "1.0.3" ? { tpDefaultProfileId: null, tpDefaultProfileName: null } : {}) });
+const SLOTS = VERSIONS.flatMap((v) => (["A", "C"] as const).map((c) => ({ v, c })));
+// no default for that version + class any more (OTAA and ABP); 1.0.3 class A also clears the connection's single default
+const clearVersion = (v: LorawanVersion, c: LorawanClass) => ({
+  defaultProfiles: { [slotOf(v, "otaa", c)]: null, [slotOf(v, "abp", c)]: null },
+  ...(v === "1.0.3" && c === "A" ? { tpDefaultProfileId: null, tpDefaultProfileName: null } : {}),
+});
+// the class written in a generic profile's name ("... - class C"); A when it says nothing
+const classOf = (p: { id: string; name: string }): LorawanClass => (/class\s*c\b/i.test(p.name) || /Generic\s*C\./i.test(p.id) ? "C" : "A");
 // the LoRaWAN version written in a profile's id or name ("..._1.0.3a_A", "LoRaWAN 1.0.4")
 const versionOf = (p: { id: string; name: string }) => `${p.id} ${p.name}`.match(/1\.0\.[0-4]|1\.1/)?.[0] ?? null;
 
@@ -54,18 +62,18 @@ export function ThingParkDefaults({ org, server }: { org: string; server: LnsSer
       <h4 className="font-medium">{t("tpDefaults.title")}</h4>
       <p className="text-xs text-muted-foreground">{t("tpDefaults.help")}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-        {VERSIONS.map((v) => {
-          const p = server.defaultProfiles?.[`${v}:otaa`] ?? (v === "1.0.3" && server.tpDefaultProfileId ? { id: server.tpDefaultProfileId, name: server.tpDefaultProfileName ?? "" } : undefined);
+        {SLOTS.map(({ v, c }) => {
+          const p = server.defaultProfiles?.[slotOf(v, "otaa", c)] ?? (v === "1.0.3" && c === "A" && server.tpDefaultProfileId ? { id: server.tpDefaultProfileId, name: server.tpDefaultProfileName ?? "" } : undefined);
           return (
-            <div key={v} className="contents">
-              <dt className="text-muted-foreground">{t("tpDefaults.profileFor", { v })}</dt>
+            <div key={`${v}${c}`} className="contents">
+              <dt className="text-muted-foreground">{t("tpDefaults.profileFor", { v, c })}</dt>
               <dd className="flex items-center gap-2">
                 {p ? (
                   <>
                     <span className="min-w-0 truncate">
                       {p.name} <span className="font-mono text-muted-foreground">({p.id})</span>
                     </span>
-                    <button type="button" disabled={busy} onClick={() => void save(clearVersion(v))} className="shrink-0 text-muted-foreground underline hover:text-destructive">
+                    <button type="button" disabled={busy} onClick={() => void save(clearVersion(v, c))} className="shrink-0 text-muted-foreground underline hover:text-destructive">
                       {t("tpDefaults.clear")}
                     </button>
                   </>
@@ -101,7 +109,7 @@ export function ThingParkDefaults({ org, server }: { org: string; server: LnsSer
       {cls && generic.isPending && <p className="text-xs text-muted-foreground">{t("tpDefaults.loading")}</p>}
       {cls && generic.isError && <p className="text-xs text-destructive">{(generic.error as Error).message}</p>}
       {cls && generic.data && (
-        <GenericList data={generic.data} server={server} busy={busy} onUse={(v, p) => void save(forVersion(v, p))} />
+        <GenericList data={generic.data} server={server} busy={busy} onUse={(v, p) => void save(forVersion(v, classOf(p), p))} />
       )}
       <div className="flex flex-wrap gap-2">
         <input className={`${field} min-w-48 flex-1`} placeholder={t("tpCreate.profileSearch")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("tpCreate.profileSearch")} />
@@ -132,8 +140,8 @@ export function ThingParkDefaults({ org, server }: { org: string; server: LnsSer
           </select>
           <div className="flex flex-wrap justify-end gap-2">
             {VERSIONS.map((v) => (
-              <Button key={v} type="button" size="sm" variant="outline" disabled={busy || !profile} onClick={() => profile && void save(forVersion(v, profile))}>
-                {t("tpDefaults.useFor", { v })}
+              <Button key={v} type="button" size="sm" variant="outline" disabled={busy || !profile} onClick={() => profile && void save(forVersion(v, classOf(profile), profile))}>
+                {t("tpDefaults.useFor", { v, c: profile ? classOf(profile) : "A" })}
               </Button>
             ))}
             <Button type="button" size="sm" disabled={busy || !connection} onClick={() => connection && void save({ tpDefaultConnectionId: connection.id, tpDefaultConnectionName: connection.name })}>
@@ -179,10 +187,10 @@ function GenericList({ data, server, busy, onUse }: { data: Generic; server: Lns
                 {p.name} <span className="font-mono text-muted-foreground">{p.id}</span>
               </span>
               {VERSIONS.map((v) => {
-                const on = server.defaultProfiles?.[`${v}:otaa`]?.id === p.id;
+                const on = server.defaultProfiles?.[slotOf(v, "otaa", classOf(p))]?.id === p.id;
                 return (
                   <Button key={v} type="button" size="xs" variant={on ? "default" : "outline"} disabled={busy || on} onClick={() => onUse(v, p)}>
-                    {t("tpDefaults.useFor", { v })}
+                    {t("tpDefaults.useFor", { v, c: classOf(p) })}
                   </Button>
                 );
               })}

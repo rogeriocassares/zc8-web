@@ -2,7 +2,7 @@
 // device view's Keys and Move. zc8 keeps them encrypted and never shows them again (only which activation and the
 // JoinEUI / DevAddr, which are identifiers), so a later move to another network server needs nothing typed.
 import { t } from "@/i18n";
-import type { LorawanVersion } from "@/lib/lns";
+import type { LorawanClass, LorawanVersion } from "@/lib/lns";
 import type { KeyDraft } from "./lorawan-keys";
 
 const field = "h-8 rounded border bg-background px-2 text-sm";
@@ -49,14 +49,26 @@ export function KeyFields({ value, onChange, abpDisabled }: { value: KeyDraft; o
   );
 }
 
-export function VersionSelect({ value, onChange }: { value: LorawanVersion; onChange: (v: LorawanVersion) => void }) {
+export function VersionSelect({ value, onChange, cls, onClass }: { value: LorawanVersion; onChange: (v: LorawanVersion) => void; cls?: LorawanClass; onClass?: (c: LorawanClass) => void }) {
   return (
-    <label className="flex items-center gap-2 text-xs">
-      <span className="text-muted-foreground">{t("lnsKeys.version")}</span>
-      <select className={field} value={value} onChange={(e) => onChange(e.target.value as LorawanVersion)}>
-        <option value="1.0.3">LoRaWAN 1.0.3</option>
-        <option value="1.0.4">LoRaWAN 1.0.4</option>
-      </select>
-    </label>
+    <div className="flex flex-wrap items-center gap-3">
+      <label className="flex items-center gap-2 text-xs">
+        <span className="text-muted-foreground">{t("lnsKeys.version")}</span>
+        <select className={field} value={value} onChange={(e) => onChange(e.target.value as LorawanVersion)}>
+          <option value="1.0.0">LoRaWAN 1.0.0</option>
+          <option value="1.0.3">LoRaWAN 1.0.3</option>
+          <option value="1.0.4">LoRaWAN 1.0.4</option>
+        </select>
+      </label>
+      {onClass && (
+        <label className="flex items-center gap-2 text-xs">
+          <span className="text-muted-foreground">{t("lnsKeys.class")}</span>
+          <select className={field} value={cls ?? "A"} onChange={(e) => onClass(e.target.value as LorawanClass)}>
+            <option value="A">{t("lnsKeys.classA")}</option>
+            <option value="C">{t("lnsKeys.classC")}</option>
+          </select>
+        </label>
+      )}
+    </div>
   );
 }

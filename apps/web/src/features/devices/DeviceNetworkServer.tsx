@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
-import { defaultProfileFor, lnsCall, lnsCatalogQuery, lnsDeviceLinkQuery, lnsServersQuery, saveDeviceKeys, thingParkCatalogQuery, type KeyStatus, type LnsServer, type LorawanVersion } from "@/lib/lns";
+import { defaultProfileFor, lnsCall, lnsCatalogQuery, lnsDeviceLinkQuery, lnsServersQuery, saveDeviceKeys, thingParkCatalogQuery, type KeyStatus, type LnsServer, type LorawanClass, type LorawanVersion } from "@/lib/lns";
 import { KeyFields, VersionSelect } from "./LorawanKeys";
 import { emptyKeys, keysBody, keysValid, type KeyDraft } from "./lorawan-keys";
 
@@ -143,6 +143,7 @@ function MoveForm({ org, deviceId, targets, alsoOn, kept, onCancel, onDone, onEr
   const tp = useQuery({ ...thingParkCatalogQuery(org, serverId, search), enabled: !!target && isTp && !there && search.length >= 2 });
   const [f, setF] = useState({ applicationId: "", deviceProfileId: "", profileId: "", profileName: "", connectionId: "", ack: false });
   const [version, setVersion] = useState<LorawanVersion>("1.0.3");
+  const [cls, setCls] = useState<LorawanClass>("A");
   // the kept keys, unless new ones are typed here (they are kept from then on)
   const [typeKeys, setTypeKeys] = useState(!kept);
   const [k, setK] = useState<KeyDraft>(emptyKeys);
@@ -150,7 +151,7 @@ function MoveForm({ org, deviceId, targets, alsoOn, kept, onCancel, onDone, onEr
   const activation = typeKeys ? k.activation : (kept?.activation ?? "otaa");
   const abpOnTp = isTp && activation === "abp";
   const keysOk = there || (typeKeys ? keysValid(k) : !!kept);
-  const dflt = defaultProfileFor(target, version, activation);
+  const dflt = defaultProfileFor(target, version, activation, cls);
   const apps = cs.data?.applications ?? [];
   const placeOk = there || (isTp ? !!f.profileId || !!dflt : (!!f.applicationId || apps.length === 1) && (!!f.deviceProfileId || !!dflt));
   const ready = !!target && keysOk && placeOk && f.ack && !(mode === "copy" && there) && !(abpOnTp && !there);
@@ -162,6 +163,7 @@ function MoveForm({ org, deviceId, targets, alsoOn, kept, onCancel, onDone, onEr
         serverId,
         ...(mode === "copy" ? { copyOnly: true } : {}),
         lorawanVersion: version,
+        lorawanClass: cls,
         ...(there || !typeKeys ? {} : keysBody(k)),
         ...(!there && isTp ? { thingpark: { ...(f.profileId ? { profileId: f.profileId, profileName: f.profileName || undefined } : {}), ...(f.connectionId ? { connectionIds: [f.connectionId] } : {}) } } : {}),
         ...(!there && !isTp ? { chirpstack: { ...(f.applicationId ? { applicationId: f.applicationId } : {}), ...(f.deviceProfileId ? { deviceProfileId: f.deviceProfileId } : {}) } } : {}),
@@ -207,7 +209,7 @@ function MoveForm({ org, deviceId, targets, alsoOn, kept, onCancel, onDone, onEr
           )}
           {typeKeys && <KeyFields value={k} onChange={setK} />}
           {abpOnTp && <p className="text-xs text-amber-700 dark:text-amber-300">{t("lnsKeys.abpThingPark")}</p>}
-          <VersionSelect value={version} onChange={setVersion} />
+          <VersionSelect value={version} onChange={setVersion} cls={cls} onClass={setCls} />
           {dflt && !f.profileId && !f.deviceProfileId ? (
             <p className="text-xs text-muted-foreground">{t("tpDefaults.usingDefault", { name: `${dflt.name}${isTp && target?.tpDefaultConnectionName ? ` · ${target.tpDefaultConnectionName}` : ""}` })}</p>
           ) : null}

@@ -5,7 +5,7 @@ import { DJI_CONTROLLER_NAMES, controllersFor, isChargerModel, type DjiControlle
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { API_URL, apiFetch } from "@/lib/api";
-import { defaultProfileFor, lnsCall, lnsCatalogQuery, lnsServersQuery, thingParkCatalogQuery, type LnsServer, type LorawanVersion } from "@/lib/lns";
+import { defaultProfileFor, lnsCall, lnsCatalogQuery, lnsServersQuery, thingParkCatalogQuery, type LnsServer, type LorawanClass, type LorawanVersion } from "@/lib/lns";
 import { KeyFields, VersionSelect } from "./LorawanKeys";
 import { emptyKeys, keysBody, keysValid, type KeyDraft } from "./lorawan-keys";
 import { registryFetch } from "@/features/registry/api";
@@ -302,9 +302,10 @@ function ChirpStackDevice({ org, server, register, busy, submit }: { org: string
   const cat = useQuery(lnsCatalogQuery(org, server.id));
   const [f, setF] = useState({ devEui: "", name: "", applicationId: "", deviceProfileId: "" });
   const [version, setVersion] = useState<LorawanVersion>("1.0.3");
+  const [cls, setCls] = useState<LorawanClass>("A");
   const [k, setK] = useState<KeyDraft>(emptyKeys);
-  // the default profile for the version + activation (Integrations › Network servers) unless another one is picked
-  const dflt = defaultProfileFor(server, version, k.activation);
+  // the default profile for the version + activation + class (Integrations › Network servers) unless another one is picked
+  const dflt = defaultProfileFor(server, version, k.activation, cls);
   const [pick, setPick] = useState(false);
   const apps = cat.data?.applications ?? [];
   const appId = f.applicationId || (apps.length === 1 ? apps[0]!.id : "");
@@ -321,6 +322,7 @@ function ChirpStackDevice({ org, server, register, busy, submit }: { org: string
             applicationId: appId,
             ...(f.deviceProfileId ? { deviceProfileId: f.deviceProfileId } : {}),
             lorawanVersion: version,
+            lorawanClass: cls,
             ...keysBody(k),
             register,
           });
@@ -349,7 +351,7 @@ function ChirpStackDevice({ org, server, register, busy, submit }: { org: string
         )}
       </div>
       <KeyFields value={k} onChange={setK} />
-      <VersionSelect value={version} onChange={setVersion} />
+      <VersionSelect value={version} onChange={setVersion} cls={cls} onClass={setCls} />
       {!pick && dflt ? (
         <p className="text-xs text-muted-foreground">
           {t("tpDefaults.usingDefault", { name: dflt.name })}{" "}
@@ -415,9 +417,10 @@ function ThingParkDevice({ org, server, register, busy, submit }: { org: string;
   const cat = useQuery(thingParkCatalogQuery(org, server.id, search));
   const [f, setF] = useState({ devEui: "", name: "", profileId: "", profileName: "", connectionId: "" });
   const [version, setVersion] = useState<LorawanVersion>("1.0.3");
+  const [cls, setCls] = useState<LorawanClass>("A");
   const [k, setK] = useState<KeyDraft>(emptyKeys);
-  // the default for the LoRaWAN version (Integrations › Network servers) unless another profile / connection is chosen here
-  const dflt = defaultProfileFor(server, version, "otaa");
+  // the default for the LoRaWAN version + class (Integrations › Network servers) unless another profile / connection is chosen here
+  const dflt = defaultProfileFor(server, version, "otaa", cls);
   const [pick, setPick] = useState(false);
   const valid = hex(16).test(f.devEui) && keysValid(k) && f.name.trim() && (f.profileId || (!pick && dflt));
   return (
@@ -431,6 +434,7 @@ function ThingParkDevice({ org, server, register, busy, submit }: { org: string;
             name: f.name,
             ...(f.profileId ? { profileId: f.profileId, profileName: f.profileName || undefined } : {}),
             lorawanVersion: version,
+            lorawanClass: cls,
             appKey: k.appKey,
             ...(k.joinEui ? { appEui: k.joinEui } : {}),
             ...(f.connectionId ? { connectionIds: [f.connectionId] } : {}),
@@ -449,7 +453,7 @@ function ThingParkDevice({ org, server, register, busy, submit }: { org: string;
         </F>
       </div>
       <KeyFields value={k} onChange={setK} abpDisabled={t("lnsKeys.abpThingPark")} />
-      <VersionSelect value={version} onChange={setVersion} />
+      <VersionSelect value={version} onChange={setVersion} cls={cls} onClass={setCls} />
       {!pick && dflt ? (
         <p className="text-xs text-muted-foreground">
           {t("tpDefaults.usingDefault", { name: `${dflt.name}${server.tpDefaultConnectionName ? ` · ${server.tpDefaultConnectionName}` : ""}` })}{" "}

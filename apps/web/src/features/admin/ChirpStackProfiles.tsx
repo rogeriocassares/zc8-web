@@ -58,11 +58,11 @@ export function ChirpStackProfiles({ org, server }: { org: string; server: LnsSe
       </div>
       <div className="grid gap-1 sm:grid-cols-2">
         {PROFILE_SLOTS.map((slot) => {
-          const [v, a] = slot.split(":");
+          const [v, a, c] = slot.split(":");
           const cur = server.defaultProfiles?.[slot];
           return (
             <label key={slot} className="grid gap-0.5">
-              <span className="text-xs text-muted-foreground">{t("csProfiles.slot", { v: v!, a: a!.toUpperCase() })}</span>
+              <span className="text-xs text-muted-foreground">{t("csProfiles.slot", { v: v!, a: a!.toUpperCase(), c: c ? "C" : "A" })}</span>
               <select
                 className={field}
                 value={cur?.id ?? ""}
@@ -139,7 +139,7 @@ function ProfileEditor({ profile, busy, onCancel, onSave }: { profile: LnsProfil
         ))}
       </select>
       <select className={field} value={f.macVersion} onChange={(e) => setF({ ...f, macVersion: e.target.value })} aria-label={t("csProfiles.mac")}>
-        {LNS_MAC_VERSIONS.filter((m) => m !== "LORAWAN_1_0_0" && m !== "LORAWAN_1_0_1").map((m) => (
+        {LNS_MAC_VERSIONS.map((m) => (
           <option key={m}>{m}</option>
         ))}
       </select>

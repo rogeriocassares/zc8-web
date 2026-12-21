@@ -480,6 +480,28 @@ function EventsForm({ org, server, onSaved }: { org: string; server: LnsServer; 
                 </li>
                 <li>{t("lnsAdmin.mqtt.tpQos")}</li>
               </ul>
+              {server.mqttUrl && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                    onClick={async () => {
+                      setMsg(null);
+                      try {
+                        const r = await createThingParkConnection(org, server.id, "broker");
+                        setMsg(t("lnsAdmin.mqtt.created", { name: r.name }));
+                        onSaved();
+                      } catch (err) {
+                        setMsg((err as Error).message);
+                      }
+                    }}
+                  >
+                    {t("lnsAdmin.mqtt.create")}
+                  </Button>
+                  <span className="text-muted-foreground">{t("lnsAdmin.mqtt.createHelp")}</span>
+                </div>
+              )}
             </div>
           )}
           <label className="flex items-center gap-2 text-sm">
