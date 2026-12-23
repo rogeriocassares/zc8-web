@@ -226,6 +226,15 @@ export class ChirpStack {
     }
   }
 
+  // D153: rename a device -- ChirpStack's Update takes the whole device, so read it and write it back with only the name changed.
+  async renameDevice(devEui: string, name: string) {
+    const r = await this.call("api.DeviceService", "Get", w(new dev.GetDeviceRequest(), (x) => x.setDevEui(devEui)), dev.GetDeviceResponse);
+    const device = r.getDevice();
+    if (!device) throw new ChirpStackError(`device ${devEui} not found`, 5);
+    device.setName(name);
+    await this.call("api.DeviceService", "Update", w(new dev.UpdateDeviceRequest(), (x) => x.setDevice(device)), emptyDecoder);
+  }
+
   // D143: delete a device (its keys and queue go with it in ChirpStack). Gone already = done.
   async deleteDevice(devEui: string) {
     try {

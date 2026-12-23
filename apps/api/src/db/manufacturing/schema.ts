@@ -8,7 +8,7 @@
 //
 // Editing (lines, steps, the assets themselves) = org owners/admins and the team's leads; members view.
 import { sql } from "drizzle-orm";
-import { foreignKey, index, integer, pgSchema, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, foreignKey, index, integer, pgSchema, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { organization, team } from "../auth/schema";
 import { assets } from "../schema";
 
@@ -24,6 +24,8 @@ export const lines = manufacturingSchema.table(
     description: text("description"),
     // Display order of the lines on the page.
     sort: integer("sort").notNull().default(0),
+    // D148: runs on the built-in simulator (the web computes its readings; nothing stored) -- tagged "Simulated data".
+    simulated: boolean("simulated").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

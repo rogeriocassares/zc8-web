@@ -402,7 +402,7 @@ export const inventoryRoutes = new Elysia()
       const locs = await db.select().from(locations).where(eq(locations.organizationId, ctx.orgId)).orderBy(asc(locations.name));
       // D93: the place tree (Places) for storage and asset pickers, and the org's equipment
       const tree = await db
-        .select({ id: assets.id, name: assets.asset_name, code: assets.code, kind: assets.asset_type, category: assets.category, parentId: assets.parent_asset_id, ancestors: assets.ancestors, mobile: assets.mobile, teamId: assets.team_id })
+        .select({ id: assets.id, name: assets.asset_name, code: assets.code, kind: assets.asset_type, category: assets.category, parentId: assets.parent_asset_id, ancestors: assets.ancestors, mobile: assets.mobile, teamId: assets.team_id, utility: assets.utility })
         .from(assets)
         .where(and(eq(assets.organization_id, ctx.orgId), inArray(assets.category, ["place", "equipment", "supply", "meter", "vehicle"])))
         .orderBy(asc(assets.asset_name));
@@ -684,6 +684,22 @@ export const inventoryRoutes = new Elysia()
         if (!r.ok) return (set.status = r.status), { error: r.error };
         await db.delete(items).where(eq(items.id, row.id)); // already gone with the device; a no-op then
         return { ok: true, removed: r.removed };
+      }
+      // D155: a meter / vehicle / equipment's item is that thing -- deleting the item deletes it too (else the item came back
+      // with its next change: "delete didn't work"); refused while something is installed on it or measures through it
+      if (row.equipmentId) {
+        try {
+          await db.transaction(async (tx) => {
+            await tx.delete(assets).where(and(eq(assets.organization_id, ctx.orgId), eq(assets.id, row.equipmentId!)));
+            await tx.delete(items).where(eq(items.id, row.id));
+          });
+        } catch (err) {
+          const code = (err as { cause?: { errno?: string } }).cause?.errno;
+          if (code !== "23503") throw err;
+          set.status = 409;
+          return { error: "something is still installed on it, inside it or measuring through it (a device, a sensor, equipment): remove that first" };
+        }
+        return { ok: true };
       }
       await db.delete(items).where(eq(items.id, row.id));
       return { ok: true };

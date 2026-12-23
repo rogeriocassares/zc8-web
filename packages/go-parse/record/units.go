@@ -255,6 +255,26 @@ var Units = map[string]UnitInfo{
 	"wl_setpoint":      {Kind: KindQuantity, ValueType: "float", Verified: true, Note: "in the rig's own unit (wl_level mm, wl_angle °, wl_chamber_temp °C)"},
 	"wl_effort":        q("%"),
 	"wl_epoch":         k(KindID, "int"),
+
+	// Milesight sensors from the GMS cabinet (D153), units from each model's decoder.js / codec.json
+	"sound_level":     q("dB"), // WS302: x/10, weighted (dBA by default)
+	"sound_level_eq":  q("dB"),
+	"sound_level_max": q("dB"),
+	"tilt_x":          degree, // EM320-TILT: (int16 >> 1) / 100
+	"tilt_y":          degree,
+	"tilt_z":          degree,
+	"daylight":        boolean,
+	"door_open":       boolean,
+	"water_leak":      boolean,
+	"switch_status":   boolean,
+	"power_outage":    boolean,
+	"current_total": {Unit: "A·h", Kind: KindQuantity, ValueType: "float", Verified: false,
+		Note: "CT101 total_current / 100; Milesight's codec publishes no unit"},
+	"distance":    q("mm"),
+	"radar_rssi":  q("dBm"), // EM410-RDL: int16 / 100
+	"target_temp": q("°C"),
+	"hvac_on":     boolean,
+	"hvac_mode":   enum,
 }
 
 // personalTypes: the sensor types whose readings describe people (D89 retention class "personal").

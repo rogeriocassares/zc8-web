@@ -6,17 +6,24 @@ import {
   ArrowUp,
   Bot,
   Box,
+  ChartColumn,
   ChevronLeft,
   ChevronRight,
   Cog,
+  CookingPot,
+  Cylinder,
   Factory,
+  Flame,
+  FlaskConical,
   GripVertical,
   Layers,
+  Milk,
   Package,
   PackagePlus,
   Pencil,
   Plus,
   ScanEye,
+  Snowflake,
   Trash2,
   Waypoints,
   Wrench,
@@ -25,6 +32,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { TeamViewBar } from "@/components/TeamViewBar";
 import { meContextQuery } from "@/lib/me-context";
+import { useNow } from "@/lib/testbench";
 import {
   BLOCK_TYPES,
   blockState,
@@ -38,6 +46,8 @@ import {
   type ManufacturingSnapshot,
 } from "@/lib/industry";
 import { fmtDateTime, fmtNumber, t, type MessageKey } from "@/i18n";
+import { LineDashboard } from "./LineDashboard";
+import { SIM_METRIC_UNIT, simulateBlock, type BlockSim, type SimMetric } from "./simulate";
 
 // Manufacturing (/{org}/industry, was Industry Process until D80; ?team= = a team's view; DECISIONS.md D35, an org app since D43):
 // the org's production lines, each run by a team. Each
@@ -46,6 +56,8 @@ import { fmtDateTime, fmtNumber, t, type MessageKey } from "@/i18n";
 // the palette into a line, reorder them by dragging (or with the arrow buttons), create and edit
 // assets and the devices on them. Members see the lines live, read-only. The same assets are
 // editable in the Devices app's Assets table under the same rule.
+// D148: a line marked simulated runs on the built-in simulator (./simulate.ts, computed here, nothing stored): its
+// blocks' state and readings and its dashboard (LineDashboard) are simulated, always under the "Simulated data" tag.
 
 const TYPE_ICON: Record<string, LucideIcon> = {
   robot: Bot,
@@ -57,6 +69,11 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   machine: Cog,
   buffer: Layers,
   plant: Factory,
+  tank: Cylinder,
+  mixer: CookingPot,
+  pasteurizer: Flame,
+  chiller: Snowflake,
+  filler: Milk,
 };
 const iconFor = (type: string | null) => (type && TYPE_ICON[type]) || Box;
 function TypeIcon({ type, className }: { type: string | null; className: string }) {
@@ -81,6 +98,10 @@ function headline(values: Record<string, number>) {
   return k ? `${k} ${fmtNumber(v!, { maximumFractionDigits: 2 })}` : null;
 }
 
+// A reading's name: the simulator's process values are translated, device readings show their sensor type.
+const valueLabel = (k: string) => (k === "power_p_total" ? `${t("manufacturing.sim.power")} (kW)` : k in SIM_METRIC_UNIT ? `${t(`manufacturing.sim.metric.${k}` as MessageKey)} (${SIM_METRIC_UNIT[k as SimMetric]})` : k);
+const valueOf = (k: string, v: number) => (k === "power_p_total" ? v / 1000 : v);
+
 type Drag = { assetId: string; from: { lineId: string; index: number } | null };
 const DRAG_MIME = "application/x-zc8-block";
 
@@ -94,6 +115,8 @@ export function Manufacturing({ org, team }: { org: string; team: string | undef
   const [selected, setSelected] = useState<string | null>(null);
   const [assetForm, setAssetForm] = useState<{ id: string | null } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [closedBoards, setClosedBoards] = useState<Set<string>>(new Set());
+  const now = useNow(30_000); // D148: simulated lines tick with the live refresh
 
   const fail = (e: unknown) => setMessage((e as Error).message);
   const refresh = () => qc.invalidateQueries({ queryKey: ["industry", org] });
@@ -119,7 +142,11 @@ export function Manufacturing({ org, team }: { org: string; team: string | undef
 
   const assetById = new Map(data.assets.map((a) => [a.id, a]));
   const devicesOn = (assetId: string) => data.devices.filter((d) => d.assetId === assetId);
-  const stateOf = (assetId: string) => blockState(devicesOn(assetId).map((d) => d.id), live);
+  // D148: a block on a simulated line is the simulator's there (its devices are not read for that line).
+  const simulatedBlocks = new Set(data.lines.filter((l) => l.simulated).flatMap((l) => l.steps));
+  const simOf = (assetId: string): BlockSim | null => (simulatedBlocks.has(assetId) ? simulateBlock(assetId, assetById.get(assetId)?.type ?? null, now) : null);
+  const stateOf = (assetId: string, simulated = simulatedBlocks.has(assetId)) =>
+    simulated ? simulateBlock(assetId, assetById.get(assetId)?.type ?? null, now).state : blockState(devicesOn(assetId).map((d) => d.id), live);
   const placed = new Set(data.lines.flatMap((l) => l.steps));
   const canEditAll = data.canManage && editing;
   const canEdit = canEditAll; // the side panel (palette, asset form); lines check their own right
@@ -166,6 +193,11 @@ export function Manufacturing({ org, team }: { org: string; team: string | undef
       if (!name?.trim() || name === l.name) return;
       const description = prompt(t("manufacturing.lineDescription"), l.description ?? "") ?? l.description;
       await manufacturingCall(org, team, "PATCH", `/lines/${l.id}`, { name: name.trim(), description: description?.trim() || null }).catch(fail);
+      void refresh();
+    },
+    simulate: async (l: IndustryLine, simulated: boolean) => {
+      qc.setQueryData<ManufacturingSnapshot>(key, (old) => (old ? { ...old, lines: old.lines.map((x) => (x.id === l.id ? { ...x, simulated } : x)) } : old));
+      await manufacturingCall(org, team, "PATCH", `/lines/${l.id}`, { simulated }).catch(fail);
       void refresh();
     },
     remove: async (l: IndustryLine) => {
@@ -233,11 +265,31 @@ export function Manufacturing({ org, team }: { org: string; team: string | undef
             <article key={line.id} className="rounded-lg border bg-card">
               <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
                 <h2 className="font-medium">{line.name}</h2>
+                {line.simulated && (
+                  <span title={t("manufacturing.sim.tagHelp")} className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+                    <FlaskConical className="size-3" aria-hidden /> {t("manufacturing.sim.tag")}
+                  </span>
+                )}
                 {line.team && <span className="rounded-full border px-2 py-px text-[11px] text-muted-foreground">{teamName(line.team)}</span>}
                 {line.description && <span className="text-xs text-muted-foreground">{line.description}</span>}
                 <span className="text-xs text-muted-foreground">· {t("manufacturing.nBlocks", { n: line.steps.length })}</span>
+                {line.simulated && !canEdit && line.steps.length > 0 && (
+                  <Button
+                    variant={closedBoards.has(line.id) ? "outline" : "secondary"}
+                    size="sm"
+                    className="ml-auto h-7"
+                    aria-expanded={!closedBoards.has(line.id)}
+                    onClick={() => setClosedBoards((s) => (s.has(line.id) ? new Set([...s].filter((x) => x !== line.id)) : new Set([...s, line.id])))}
+                  >
+                    <ChartColumn className="size-4" /> {t("manufacturing.sim.dashboard")}
+                  </Button>
+                )}
                 {canEdit && (
                   <div className="ml-auto flex items-center gap-1">
+                    <label className="mr-1 flex items-center gap-1.5 text-xs text-muted-foreground" title={t("manufacturing.sim.toggle")}>
+                      <input type="checkbox" checked={line.simulated} onChange={(e) => void lineOps.simulate(line, e.target.checked)} />
+                      <FlaskConical className="size-3.5" aria-hidden /> {t("manufacturing.sim.on")}
+                    </label>
                     <Button variant="ghost" size="icon" className="size-7" disabled={li === 0} onClick={() => void lineOps.move(li, -1)} aria-label={t("manufacturing.lineUp")}>
                       <ArrowUp className="size-4" />
                     </Button>
@@ -264,8 +316,12 @@ export function Manufacturing({ org, team }: { org: string; team: string | undef
                       <Block
                         asset={a}
                         step={i + 1}
-                        state={stateOf(assetId)}
-                        devices={devicesOn(assetId).map((d) => ({ id: d.id, text: `${d.model.toUpperCase()} · ${d.label}`, reading: live?.[d.id] ? headline(live[d.id]!.values) : null }))}
+                        state={stateOf(assetId, line.simulated)}
+                        devices={
+                          line.simulated
+                            ? [{ id: "sim", text: t("manufacturing.sim.device"), reading: headline(simulateBlock(assetId, a.type, now).values) }]
+                            : devicesOn(assetId).map((d) => ({ id: d.id, text: `${d.model.toUpperCase()} · ${d.label}`, reading: live?.[d.id] ? headline(live[d.id]!.values) : null }))
+                        }
                         editing={canEdit}
                         selected={selected === assetId}
                         onSelect={() => setSelected(selected === assetId ? null : assetId)}
@@ -287,6 +343,16 @@ export function Manufacturing({ org, team }: { org: string; team: string | undef
                 })}
                 {canEdit && <Slot wide={line.steps.length === 0} onDrop={(d) => drop(d, line.id, line.steps.length)} />}
               </div>
+              {line.simulated && !canEdit && line.steps.length > 0 && !closedBoards.has(line.id) && (
+                <LineDashboard
+                  lineId={line.id}
+                  blocks={line.steps.flatMap((id) => {
+                    const a = assetById.get(id);
+                    return a ? [{ id, name: a.name, type: a.type }] : [];
+                  })}
+                  now={now}
+                />
+              )}
             </article>
             );
           })}
@@ -304,6 +370,7 @@ export function Manufacturing({ org, team }: { org: string; team: string | undef
                 asset={selectedAsset}
                 devices={devicesOn(selectedAsset.id)}
                 live={live}
+                sim={simOf(selectedAsset.id)}
                 onClose={() => setSelected(null)}
               />
             )}
@@ -462,7 +529,7 @@ function Block(props: {
   );
 }
 
-function BlockDetail({ asset, devices, live, onClose }: { asset: IndustryAsset; devices: ManufacturingSnapshot["devices"]; live: IndustryLive | undefined; onClose: () => void }) {
+function BlockDetail({ asset, devices, live, sim, onClose }: { asset: IndustryAsset; devices: ManufacturingSnapshot["devices"]; live: IndustryLive | undefined; sim: BlockSim | null; onClose: () => void }) {
   return (
     <div className="rounded-lg border bg-card">
       <div className="flex items-center justify-between border-b px-3 py-2">
@@ -472,7 +539,28 @@ function BlockDetail({ asset, devices, live, onClose }: { asset: IndustryAsset; 
         </button>
       </div>
       <div className="flex flex-col gap-3 p-3 text-sm">
-        {devices.length === 0 && <p className="text-xs text-muted-foreground">{t("manufacturing.noDevices")}</p>}
+        {sim && (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 font-medium">
+                <FlaskConical className="size-3.5 text-amber-600" aria-hidden /> {t("manufacturing.sim.device")}
+              </span>
+              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                <span className={`size-2 rounded-full ${STATE_STYLE[sim.state].dot}`} />
+                {t(`manufacturing.state.${sim.state}`)}
+              </span>
+            </div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
+              {Object.entries(sim.values).map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="truncate text-muted-foreground">{valueLabel(k)}</dt>
+                  <dd className="text-right tabular-nums">{fmtNumber(valueOf(k, v), { maximumFractionDigits: 1 })}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+        {devices.length === 0 && !sim && <p className="text-xs text-muted-foreground">{t("manufacturing.noDevices")}</p>}
         {devices.map((d) => {
           const l = live?.[d.id];
           return (

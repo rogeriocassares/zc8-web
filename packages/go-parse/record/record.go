@@ -342,6 +342,32 @@ type SensorTypes struct {
 	PeopleCount    string // people_count
 	PeopleCountMax string // people_count_max
 
+	// ── Milesight sensors added from the GMS cabinet (D153) ───────────────
+	// Sound level (WS302): the A/C/Z-weighted level with the device's time weighting, its Leq and its max over the
+	// period -- which weighting is the device's setting, not part of the reading (the decoder name says it: LAF, LAeq).
+	SoundLevel    string // sound_level      dB
+	SoundLevelEq  string // sound_level_eq   dB
+	SoundLevelMax string // sound_level_max  dB
+	// Tilt (EM320-TILT): angle of each axis from the device's zero plane.
+	TiltX     string // tilt_x  °
+	TiltY     string // tilt_y  °
+	TiltZ     string // tilt_z  °
+	Daylight  string // daylight       bool: true=bright false=dim (WS202's light sensor, no lux)
+	DoorOpen  string // door_open      bool: true=open (magnetic contact: WS301, EM300-MCS)
+	WaterLeak string // water_leak     bool: true=leak (EM300-SLD)
+	// SwitchStatus: a switched output's state as the device reports it (WS558 lines 1-8 = DeviceIndex, WS501, a
+	// smart socket WS513/WS523): true=on. Not DigitalOutput (a controller's generic DO).
+	SwitchStatus string // switch_status  bool, DeviceIndex = the line (1-8)
+	PowerOutage  string // power_outage   bool: true = the socket lost its mains (WS523)
+	// CurrentTotal: CT101's cumulative current (Milesight calls it total_current, /100, unit not published).
+	CurrentTotal string // current_total  A·h (unverified)
+	Distance     string // distance       mm (EM400 TLD/UDL/MUD, EM410-RDL)
+	RadarRSSI    string // radar_rssi     dBm (EM410-RDL radar signal)
+	// Thermostat (WT201)
+	TargetTemp string // target_temp  °C
+	HVACOn     string // hvac_on      bool: the thermostat's system on/off
+	HVACMode   string // hvac_mode    enum: 0=heat 1=em_heat 2=cool 3=auto
+
 	// WebLab rigs (ESP32 over NATS, DECISIONS.md D36; devices/imt/weblab.go). Each rig reports
 	// its process value, the setpoint it is controlling to, the control effort it applies and
 	// the session epoch it last accepted (so the platform sees which controller's parameters run).
@@ -439,6 +465,11 @@ var ST = SensorTypes{
 	PeopleLineTotalInChild:  "people_line_total_in_child",
 	PeopleLineTotalOutChild: "people_line_total_out_child",
 	PeopleCount:             "people_count", PeopleCountMax: "people_count_max",
+	SoundLevel: "sound_level", SoundLevelEq: "sound_level_eq", SoundLevelMax: "sound_level_max",
+	TiltX: "tilt_x", TiltY: "tilt_y", TiltZ: "tilt_z",
+	Daylight: "daylight", DoorOpen: "door_open", WaterLeak: "water_leak", SwitchStatus: "switch_status", PowerOutage: "power_outage",
+	CurrentTotal: "current_total", Distance: "distance", RadarRSSI: "radar_rssi",
+	TargetTemp: "target_temp", HVACOn: "hvac_on", HVACMode: "hvac_mode",
 
 	WLLevel: "wl_level", WLReservoir: "wl_reservoir", WLLevelRaw: "wl_level_raw",
 	WLAngle: "wl_angle", WLMotorSpeed: "wl_motor_speed", WLMotorCurrent: "wl_motor_current",

@@ -4,7 +4,8 @@
 //
 //   GET /api/registry/v0.1/supply?utility=energy          the supply points of that utility (and those without one yet), their
 //                                                          link, the places they serve, the meters measuring them
-//   PUT /api/registry/v0.1/supply-points/:id/supply       { utility?, fedBy?, serves? }  (who may edit the supply point)
+//   PUT /api/registry/v0.1/supply-points/:id/supply       { utility?, fedBy?, serves?, untree? }  (who may edit the supply point;
+//                                                          untree = back to "Not linked yet", D155)
 //   PUT /api/registry/v0.1/supply/order                   { fedBy, ids }  the order of one supply point's children (D134:
 //                                                          drag and drop; a move to another upstream point is the PUT above)
 // D127: a supply point measures a consumption (null / "consumption": kWh, m³ -- fed by, serves, the balance) or a condition
@@ -168,7 +169,9 @@ export const supplyRoutes = new Elysia()
         const kids = links.filter((l) => l.fedBy === p.id);
         if (kids.length) return fail(set, 409, `${kids.length} supply points are fed by this one: change theirs first`);
       }
-      let fedBy = body.fedBy !== undefined ? body.fedBy : (links.find((l) => l.supply === p.id)?.fedBy ?? null);
+      // "Not linked yet" (untree): fed by nothing and out of the top order -- refused while it feeds others
+      if (body.untree && links.some((l) => l.fedBy === p.id)) return fail(set, 409, "supply points are fed by this one: move them before taking it out of the tree");
+      let fedBy = body.untree ? null : body.fedBy !== undefined ? body.fedBy : (links.find((l) => l.supply === p.id)?.fedBy ?? null);
       if (body.utility !== undefined && body.utility !== p.utility && body.fedBy === undefined) fedBy = null; // a new utility starts at the top
       // D127: a condition supply point never feeds and serves nothing; D135: it may be fed (hangs on the chain, never summed)
       // D133: a typed supply point's measure is its type's
@@ -203,6 +206,7 @@ export const supplyRoutes = new Elysia()
           if (current) await tx.update(supplyLinks).set({ valid_to: now }).where(eq(supplyLinks.id, current.id));
           if (fedBy) await tx.insert(supplyLinks).values({ organization_id: a.orgId, supply_id: p.id, fed_by: fedBy, valid_from: now, set_by: a.userId });
         }
+        if (body.untree) await tx.update(assets).set({ supply_sort: null, updated_at: new Date() }).where(eq(assets.id, p.id));
         if (body.serves !== undefined) {
           await tx.delete(supplyServes).where(eq(supplyServes.supply_id, p.id));
           const uniq = [...new globalThis.Set(body.serves)];
@@ -218,6 +222,8 @@ export const supplyRoutes = new Elysia()
         fedBy: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])),
         serves: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 500 })),
         measure: t.Optional(oneOf(["consumption", "condition"])),
+        // D155: back to "Not linked yet" -- fed by nothing, out of the tree's top order
+        untree: t.Optional(t.Boolean()),
       }),
       detail: { summary: "Set a supply point's utility, upstream supply point and served places (D108), consumption or condition (D127)", tags: ["registry"] },
     },

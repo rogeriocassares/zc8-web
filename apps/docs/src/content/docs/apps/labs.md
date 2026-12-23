@@ -56,6 +56,14 @@ process lines -- assembly, food processing, packing -- as ordered **blocks** of 
 devices' live values. Team leads edit their team's lines. Its data class is `manufacturing` (default 365 days,
 chosen per InfluxDB server).
 
+**Simulated lines (D148).** A line can run on the built-in simulator while its devices are not sending yet: in
+*Edit process* tick **Simulated** on the line. Its blocks then show simulated states and readings, and the line opens
+a **Dashboard**: today's OEE (availability × performance × quality), good units, energy, power now and stops,
+plus the last 24 hours (units per hour, the line's power, each block's process value -- temperatures, levels,
+speeds, cycle times). The values come from the block kinds (tank, mixer, pasteurizer, chiller, filler, robot,
+conveyor, CNC machine, inspection, ...) and are computed in your browser: nothing is stored or sent, and the
+line always carries the **Simulated data** tag. Untick it when the real devices are mounted.
+
 ## Engine Test Benches
 
 `/{org}/testbench`, its own menu entry since D80. Engine testing is a service (benches, the engines tested on

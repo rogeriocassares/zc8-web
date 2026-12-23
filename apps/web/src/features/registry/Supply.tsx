@@ -5,13 +5,14 @@
 import { measureOfType } from "@zc8/types";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ChevronRight, GripVertical, Pencil, Plus } from "lucide-react";
+import { AlertTriangle, ChevronRight, GripVertical, Pencil, Plus, Undo2 } from "lucide-react";
 import { treeDrag, type Where } from "@/components/tree-drag";
 import { AddSupplyPoint } from "./AddSupplyPoint";
 import { Button } from "@/components/ui/button";
 import { fmtNumber, t } from "@/i18n";
 import { registryFetch } from "./api";
 import { SUPPLY_TYPES, supplyQuery, type Balance, type SupplyPoint, type Utility } from "./supply-api";
+import { SwitchControl } from "./SwitchControl";
 import { SupplyMeters } from "./SupplyMeters";
 import { typeLabel } from "@/features/inventory/type-label";
 
@@ -114,6 +115,7 @@ export function SupplyEditor({ supplyId, utility: viewUtility, onDone }: { suppl
         </label>
       )}
       <SupplyMeters supplyId={me.id} utility={u} canEdit={me.canEdit} />
+      {u === "energy" && <SwitchControl assetId={me.id} kind="circuit" canEdit={me.canEdit} />}
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
         {onDone && (
@@ -145,8 +147,11 @@ export function SupplyView({ utility }: { utility: Exclude<Utility, "gas"> }) {
   const byId = new Map(supplyPoints.map((p) => [p.id, p]));
   const balOf = new Map((bal.data?.supplyPoints ?? []).map((b) => [b.id, b]));
   const kids = (id: string | null) => supplyPoints.filter((p) => (p.fedBy ?? null) === id).sort(bySort);
-  const roots = kids(null).filter((p) => kids(p.id).length > 0);
-  const loose = kids(null).filter((p) => kids(p.id).length === 0);
+  // a top-level point is in the tree when something hangs below it or it was placed at the top (it has a place in the top
+  // order, supply_sort): a water entrance starts the tree before anything is dropped into it
+  const isRoot = (p: SupplyPoint) => !p.fedBy && (kids(p.id).length > 0 || p.sort !== null);
+  const roots = kids(null).filter(isRoot);
+  const loose = kids(null).filter((p) => !isRoot(p));
   const unassigned = (q.data?.supplyPoints ?? []).filter((p) => !p.utility && p.measure !== "condition");
   const qc = useQueryClient();
 
@@ -158,7 +163,8 @@ export function SupplyView({ utility }: { utility: Exclude<Utility, "gas"> }) {
     // D137: a reservoir (a condition) hangs on a point -- dropped onto it, or onto the header to unhang it
     if (d.measure === "condition" && w !== "into") return false;
     const up = upstreamOf(target, w);
-    if (w === "into" && (d.fedBy ?? null) === up && d.utility) return false;
+    // already there -- except a top-level point not in the tree yet: dropped on the header it is placed at the top
+    if (w === "into" && (d.fedBy ?? null) === up && d.utility && !(up === null && !isRoot(d))) return false;
     for (let cur = up, n = 0; cur && n < 1000; cur = byId.get(cur)?.fedBy ?? null, n++) if (cur === d.id) return false;
     return true;
   };
@@ -168,9 +174,12 @@ export function SupplyView({ utility }: { utility: Exclude<Utility, "gas"> }) {
     try {
       if (moved) await registryFetch(`/supply-points/${d.id}/supply`, { method: "PUT", body: JSON.stringify({ fedBy: up, ...(d.utility ? {} : { utility }) }) });
       if (w !== "into" && target && d.measure !== "condition") {
-        const siblings = kids(up).filter((x) => x.id !== d.id);
+        const siblings = (up === null ? roots : kids(up)).filter((x) => x.id !== d.id);
         const at = siblings.findIndex((x) => x.id === target.id) + (w === "after" ? 1 : 0);
         await registryFetch("/supply/order", { method: "PUT", body: JSON.stringify({ fedBy: up, ids: [...siblings.slice(0, at).map((x) => x.id), d.id, ...siblings.slice(at).map((x) => x.id)] }) });
+      } else if (up === null && d.measure !== "condition") {
+        // to the top: last in the top order, so it stays in the tree even with nothing below it
+        await registryFetch("/supply/order", { method: "PUT", body: JSON.stringify({ fedBy: null, ids: [...roots.filter((x) => x.id !== d.id).map((x) => x.id), d.id] }) });
       }
       const to = up ? byId.get(up) : null;
       setMoveMsg({ text: !moved ? t("supply.reordered", { name: d.name }) : to ? t("supply.movedInto", { name: d.name, to: label(to) }) : t("supply.movedTop", { name: d.name }) });
@@ -180,10 +189,22 @@ export function SupplyView({ utility }: { utility: Exclude<Utility, "gas"> }) {
       void qc.invalidateQueries({ queryKey: ["registry"] });
     }
   }
+  // D155: back to "Not linked yet" -- a point that feeds nothing (move its children first; the API refuses otherwise)
+  async function untree(p: SupplyPoint) {
+    if (!window.confirm(t("supply.untreeConfirm", { name: p.name }))) return;
+    try {
+      await registryFetch(`/supply-points/${p.id}/supply`, { method: "PUT", body: JSON.stringify({ untree: true }) });
+      setMoveMsg({ text: t("supply.untreed", { name: p.name }) });
+    } catch (e) {
+      setMoveMsg({ text: (e as Error).message, error: true });
+    } finally {
+      void qc.invalidateQueries({ queryKey: ["registry"] });
+    }
+  }
   const unit = bal.data?.unit ?? (utility === "energy" ? "kWh" : "m³");
 
   // a plain function, not a component: the tree isn't remounted by each live refresh (a drag in progress survives it)
-  const node = (p: SupplyPoint, depth: number): React.ReactNode => {
+  const node = (p: SupplyPoint, depth: number, inTree = true): React.ReactNode => {
     const b = balOf.get(p.id);
     const v = live.data?.[p.id];
     const children = kids(p.id);
@@ -214,6 +235,11 @@ export function SupplyView({ utility }: { utility: Exclude<Utility, "gas"> }) {
               <Pencil /> {t("supplyEdit.button")}
             </Button>
           )}
+          {p.canEdit && inTree && !children.length && (
+            <Button type="button" size="xs" variant="ghost" title={t("supply.untreeHelp")} onClick={() => void untree(p)}>
+              <Undo2 /> {t("supply.untree")}
+            </Button>
+          )}
         </DropTarget>
         {editing === p.id && (
           <div className="mb-1 ml-6 max-w-md" style={{ marginLeft: 24 + depth * 18 }}>
@@ -222,7 +248,7 @@ export function SupplyView({ utility }: { utility: Exclude<Utility, "gas"> }) {
         )}
         {children.length > 0 && (
           <ul>
-            {children.map((k) => node(k, depth + 1))}
+            {children.map((k) => node(k, depth + 1, inTree))}
           </ul>
         )}
       </li>
@@ -265,7 +291,7 @@ export function SupplyView({ utility }: { utility: Exclude<Utility, "gas"> }) {
           <h3 className="mb-1 text-sm font-semibold">{t("supply.notLinked")}</h3>
           <p className="mb-2 text-xs text-muted-foreground">{t("supply.notLinkedHelp")}</p>
           <ul>
-            {[...loose, ...unassigned].map((p) => node(p, 0))}
+            {[...loose, ...unassigned].map((p) => node(p, 0, false))}
           </ul>
         </section>
       )}

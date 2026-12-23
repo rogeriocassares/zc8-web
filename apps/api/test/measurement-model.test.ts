@@ -62,6 +62,47 @@ describe.skipIf(!url)("measurement model (D128/D129)", () => {
       const em = await device("em300_di", ["pulse_count", "water_flow"]);
       expect((await call(`/devices/${em}/installation`, "PUT", { asset_id: bldg.id })).status).toBe(200);
       expect((await attributed(em)).every((r: { asset_id: string | null }) => r.asset_id === null)).toBe(true);
+      // D150: a pulse counter reads meters -- never installed at a supply point itself; a supply point takes meters of its
+      // utility only (a KS3000 is energy, a hydrometer water); a pipe size only on water / gas supply points
+      const atPoint = await call(`/devices/${em}/installation`, "PUT", { asset_id: entrance.id });
+      expect(atPoint.status).toBe(409);
+      expect(((await atPoint.json()) as { code: string }).code).toBe("reader_reads_meters");
+      expect((await call(`/devices/${ks}/installation`, "PUT", { asset_id: entrance.id })).status).toBe(409);
+      const wrong = await call(`/assets/${hydro.id}/placement`, "PUT", { parent_id: panel.id });
+      expect(wrong.status).toBe(409);
+      expect(((await wrong.json()) as { code: string }).code).toBe("wrong_utility");
+      expect((await call(`/assets/${entrance.id}`, "PATCH", { pipe_dn: 50 })).status).toBe(200);
+      expect((await call(`/assets/${panel.id}`, "PATCH", { pipe_dn: 50 })).status).toBe(400);
+      // the pickers filter by what a device measures by itself: the KS3000 energy, the EM300-DI nothing (its pulses are an input's)
+      const listed = (await (await call(`/devices`, "GET")).json()) as { id: string; utilities: string[] }[];
+      expect(listed.find((x) => x.id === ks)!.utilities).toEqual(["energy"]);
+      expect(listed.find((x) => x.id === em)!.utilities).toEqual([]);
+      // D150: the catalog says what a model is -- a KS3000 an energy meter with two pulse inputs, an EM300-DI a reader
+      const catalog = (await (await call(`/device-models`, "GET")).json()) as { code: string; utilities: string[]; inputs: { input: string; kind: string }[] }[];
+      const ksModel = catalog.find((c) => c.code === "ks3000_lora")!;
+      expect(ksModel.utilities).toEqual(["energy"]);
+      expect(ksModel.inputs.filter((i) => i.kind === "pulse").map((i) => i.input).sort()).toEqual(["edp1", "edp2"]);
+      expect(catalog.find((c) => c.code === "em300_di")!.utilities).toEqual([]);
+      // D152: the KS3000's relay switches an energy supply point or a valve -- never a water point; one switch per thing
+      const outs = (await (await call(`/devices/${ks}/outputs`, "GET")).json()) as { output: string; command: string; target: { id: string } | null }[];
+      expect(outs.map((o) => [o.output, o.command])).toEqual([["out1", "relay"]]);
+      expect((await call(`/devices/${ks}/outputs/out1`, "PUT", { target_id: entrance.id })).status).toBe(400);
+      expect((await call(`/devices/${ks}/outputs/out1`, "PUT", { target_id: panel.id })).status).toBe(200);
+      expect((await call(`/devices/${ks}/outputs/out1`, "PUT", { target_id: valve.id })).status).toBe(200);
+      const other = await device("ks3000_lora", ["energy_a_plus"]);
+      expect((await call(`/devices/${other}/outputs/out1`, "PUT", { target_id: valve.id })).status).toBe(409);
+      const sw = (await (await call(`/assets/${valve.id}/switches`, "GET")).json()) as { deviceId: string; output: string }[];
+      expect(sw.map((x) => [x.deviceId, x.output])).toEqual([[ks, "out1"]]);
+      expect((await call(`/devices/${ks}/outputs/out1`, "PUT", { target_id: null })).status).toBe(200);
+      // a pulse input never counts an RS-485 meter
+      const rs = await thing("Mult-K W", "energy_meter", panel.id);
+      await pg`insert into meter_configs (meter_id, organization_id, model_code) values (${rs.id}, ${org}, 'kron_multk_ng')`;
+      expect((await call(`/devices/${ks}/inputs/edp1`, "PUT", { meter_id: rs.id })).status).toBe(400);
+      // a hydrometer takes a hydrometer's model, never an energy meter's
+      const { meterRoutes } = await import("../src/routes/meters");
+      const cfg = (model: string) => meterRoutes.handle(new Request(`http://localhost/api/registry/v0.1/meters/${hydro.id}/config`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) }));
+      expect((await cfg("kron_multk_ng")).status).toBe(409);
+      expect((await cfg("elster_v170")).status).toBe(200);
       // wired to the hydrometer standing at the entrance: its pulses are WATER at the entrance
       expect((await call(`/devices/${em}/inputs/pulse`, "PUT", { meter_id: hydro.id })).status).toBe(200);
       expect((await attributed(em)).every((r: { asset_id: string | null }) => r.asset_id === entrance.id)).toBe(true);

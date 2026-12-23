@@ -142,6 +142,37 @@ var modelDecoders = map[string]modelDecoder{
 	"VS135":       decodeVS135,
 }
 
+// specDecoders: the models that read through their own channel table (spec.go, D153), by routing key.
+var specDecoders = map[string]func([]byte, string, string, time.Time) []record.SensorDataRecord{
+	"WS558":      DecodeWS558,
+	"EM320_TILT": DecodeEM320Tilt,
+	"WS302":      DecodeWS302,
+	"WS156":      DecodeWS156,
+	"WS301":      DecodeWS301,
+	"WS202":      DecodeWS202,
+	"WS513":      DecodeWS513,
+	"WS523":      DecodeWS523,
+	"WS501":      DecodeWS501,
+	"CT101":      DecodeCT101,
+	"EM300_TH":   DecodeEM300TH,
+	"EM300_SLD":  DecodeEM300SLD,
+	"EM300_MCS":  DecodeEM300MCS,
+	"WT201":      DecodeWT201,
+	"EM400_TLD":  DecodeEM400,
+	"EM400_UDL":  DecodeEM400,
+	"EM400_MUD":  DecodeEM400,
+	"EM410_RDL":  DecodeEM410RDL,
+}
+
+// SpecModels: the routing keys of the models in specDecoders, for the registry (registry.go registers each).
+func SpecModels() []string {
+	out := make([]string, 0, len(specDecoders))
+	for k := range specDecoders {
+		out = append(out, k)
+	}
+	return out
+}
+
 // ParseMilesightTLV tokenizes a Milesight binary uplink into channel/type/data entries.
 func ParseMilesightTLV(payload []byte) []TLV {
 	var out []TLV
@@ -177,6 +208,11 @@ func Decode(deviceModel, deviceSubmodel string, payload []byte, deviceID, provid
 	key := strings.ToUpper(strings.TrimSpace(deviceModel))
 	if sub := strings.ToUpper(strings.TrimSpace(deviceSubmodel)); sub != "" {
 		key += "_" + sub
+	}
+
+	// D153 models: each reads through its own channel table (spec.go)
+	if d, ok := specDecoders[key]; ok {
+		return d(payload, deviceID, provider, ts)
 	}
 
 	switch key {

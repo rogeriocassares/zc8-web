@@ -1,5 +1,5 @@
 // D140: who reads a meter, from the meter's side. Its RS-485 settings are the meter's (model -> register map, slave id,
-// serial settings, ratings: Inventory › the meter › Settings); attaching a UC100 takes them, shows the sensor types it will
+// serial settings, ratings: Inventory › the meter › Settings); D155: attached at the supply point (SupplyMeters); attaching a UC100 takes them, shows the sensor types it will
 // register (or the channels it adopts), and sends the settings downlink at once. A pulse meter is wired to a device's input.
 // API: apps/api src/routes/modbus-meters.ts (meterReaderRoutes).
 import { useState } from "react";
@@ -66,12 +66,14 @@ export function MeterReaders({ meterId, canEdit, fixedDevice }: { meterId: strin
       setBusy(false);
     }
   }
-  async function detach(id: string) {
-    if (!window.confirm(t("meterReaders.detachConfirm"))) return;
+  // RS-485: the UC100 drops the meter's channels; a pulse input: nothing is wired to it any more (D150)
+  async function detach(id: string, input: string | null) {
+    if (!window.confirm(t(rs485 ? "meterReaders.detachConfirm" : "meterReaders.unwireConfirm"))) return;
     setBusy(true);
     setError(null);
     try {
-      await call(`${base}/${id}`, { method: "DELETE" });
+      if (rs485) await call(`${base}/${id}`, { method: "DELETE" });
+      else if (input) await call(`/api/registry/v0.1/devices/${id}/inputs/${encodeURIComponent(input)}`, { method: "PUT", body: JSON.stringify({ meter_id: null }) });
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -92,8 +94,8 @@ export function MeterReaders({ meterId, canEdit, fixedDevice }: { meterId: strin
                 {r.model.toUpperCase()} {r.label}
                 {r.slaveId ? ` · ${t("meterReaders.slave", { n: r.slaveId })}` : r.input ? ` · ${r.input}` : ""}
               </span>
-              {canEdit && rs485 && (
-                <button type="button" disabled={busy} onClick={() => void detach(r.deviceId)} title={t("meterReaders.detach")} aria-label={t("meterReaders.detach")} className="text-muted-foreground hover:text-destructive">
+              {canEdit && (rs485 || r.input) && (
+                <button type="button" disabled={busy} onClick={() => void detach(r.deviceId, r.input)} title={t("meterReaders.detach")} aria-label={t("meterReaders.detach")} className="text-muted-foreground hover:text-destructive">
                   <Unlink className="size-3.5" />
                 </button>
               )}
@@ -109,7 +111,7 @@ export function MeterReaders({ meterId, canEdit, fixedDevice }: { meterId: strin
           {done.job ? t("meterReaders.sent", { label: done.job.label }) : done.warning ? t("meterReaders.notSent", { why: done.warning }) : t("meterReaders.upToDate")}
         </p>
       )}
-      {canEdit && m.readBy.length > 0 && !done && <p className="text-muted-foreground">{t("meterReaders.oneReader")}</p>}
+      {canEdit && m.readBy.length > 0 && !done && <p className="text-muted-foreground">{t(rs485 ? "meterReaders.oneReader" : "meterReaders.oneReaderPulse")}</p>}
       {canEdit && !m.readBy.length && (
         <div className="grid gap-2 rounded border border-dashed p-2">
           {!model && <p className="text-amber-700 dark:text-amber-400">{t("meterReaders.needModel")}</p>}

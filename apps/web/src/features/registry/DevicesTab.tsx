@@ -13,8 +13,7 @@ import { builtInSensorsFor } from "./builtInSensors";
 import { hasModbus } from "@zc8/types";
 import { useBulkSelection, bulkDelete } from "./useBulkSelection";
 import type { Asset, Device, ModbusChannel, Sensor } from "./types";
-import { ModbusMeters } from "./ModbusMeters";
-import { ReaderInstalledAt } from "./ReaderInstalledAt";
+import { ReaderMetersSummary } from "./ReaderInstalledAt";
 import type { Status } from "./RegistryPage";
 import { t } from "@/i18n";
 import { CredentialControls, ProvisioningBanner, ProvisioningCells, ProvisioningHeaders } from "@/features/admin/DevicesAdmin";
@@ -374,8 +373,8 @@ export function DevicesTab({ devices, assets, sensors, channels, reload, setStat
       {canAdmin && editingDevice.device_type === "lorawan" && editingDevice.dev_eui && <DeviceNetworkServer org={org} deviceId={editingDevice.id} />}
       {editingReader ? (
         <>
-          <ReaderInstalledAt deviceId={editingDevice.id} rs485={editingDevice.device_model === "uc100" || editingDevice.equipment_type === "modbus_gateway"} />
-          {editingDevice.device_model === "uc100" ? <ModbusMeters org={org} deviceId={editingDevice.id} assets={assets} homeId={editingDevice.asset_id ?? null} /> : <DeviceMeasures deviceId={editingDevice.id} canEdit />}
+          {/* D150: which meters a reader reads is set in Inventory (its item sheet); here only the list and the way there */}
+          <ReaderMetersSummary deviceId={editingDevice.id} />
         </>
       ) : (
         <>

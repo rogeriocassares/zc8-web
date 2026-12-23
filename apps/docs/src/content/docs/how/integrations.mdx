@@ -34,7 +34,7 @@ Webhooks receive signed JSON batches; MQTT forwards publish to external brokers.
 <BlockDiagram name="other" lang="en" />
 
 - **Sign-in (SSO):** each organization can use its own OIDC or SAML identity provider, and require it.
-- **OpenProject:** work packages and zc8 links (to devices, assets, requests) kept in sync.
+- **OpenProject:** a planning tool zc8's projects and tasks are registered on -- zc8 keeps the tasks, pushes every change and reads OpenProject's back (webhook + a pull every 5 minutes).
 - **DJI Pilot 2:** pairs with a code, sends telemetry over NATS's MQTT listener, flies zc8's routes and streams live video to a TV agent.
 - **EV chargers:** zc8 is their OCPP central system (1.6J and 2.0.1): sessions, prices, RFID cards and smart-charging limits.
 

@@ -8,7 +8,7 @@
 // placement (history kept, PUT /assets/:id/placement); devices through the one installation route (D100).
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, Plus, Wrench, X, Zap } from "lucide-react";
+import { Cpu, Droplet, Flame, Plus, Wrench, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { registryFetch } from "@/features/registry/api";
@@ -84,12 +84,14 @@ export function WhatsHere({ hostId, canEdit }: { hostId: string; canEdit: boolea
         <span className="flex-1" />
         {canEdit && (
           <Button type="button" size="xs" variant={newSupply ? "default" : "outline"} onClick={() => setNewSupply(!newSupply)} title={t("supplyPoint.newHelp")}>
-            <Zap /> {t("places.here.newSupply")}
+            <Zap className="text-amber-500" />
+            <Droplet className="-ml-1.5 text-sky-500" />
+            <Flame className="-ml-1.5 text-orange-600" /> {t("places.here.newSupply")}
           </Button>
         )}
         {canEdit && (
           <Button type="button" size="xs" variant={adding ? "default" : "outline"} onClick={() => (setAdding(!adding), setQ(""))} title={t("places.here.addHelp")}>
-            <Plus /> {t("places.here.add")}
+            <Plus /> {t("places.here.addDevice")}
           </Button>
         )}
       </div>

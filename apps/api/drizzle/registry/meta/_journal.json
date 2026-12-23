@@ -295,6 +295,27 @@
       "when": 1796500000341,
       "tag": "0041_supply_sort",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796500000342,
+      "tag": "0042_pipe_dn",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796500000343,
+      "tag": "0043_device_outputs",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796500000344,
+      "tag": "0044_milesight_gms",
+      "breakpoints": true
     }
   ]
 }

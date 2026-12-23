@@ -57,6 +57,15 @@ de produção e montagem de um time como **blocos** ordenados de ativos (robôs,
 os valores ao vivo dos seus dispositivos. Líderes editam as linhas do seu time. Sua classe de dados é
 `manufacturing` (padrão 365 dias, escolhida por servidor InfluxDB).
 
+**Linhas simuladas (D148).** Uma linha pode rodar no simulador do zc8 enquanto seus dispositivos ainda não
+enviam dados: em *Editar processo*, marque **Simulada** na linha. Os blocos passam a mostrar estados e leituras
+simulados e a linha abre um **Painel**: o OEE de hoje (disponibilidade × desempenho × qualidade), unidades boas,
+energia, potência agora e paradas, mais as últimas 24 horas (unidades por hora, a potência da linha, o valor de
+processo de cada bloco -- temperaturas, níveis, velocidades, tempos de ciclo). Os valores vêm do tipo de cada
+bloco (tanque, misturador, pasteurizador, resfriador, envasadora, robô, esteira, centro de usinagem, inspeção,
+...) e são calculados no seu navegador: nada é gravado nem enviado, e a linha sempre leva a marca **Dados
+simulados**. Desmarque quando os dispositivos reais forem montados.
+
 ## Bancadas de Teste de Motores
 
 `/{org}/testbench`, uma entrada própria no menu desde a D80. Ensaiar motores é um serviço (bancadas, os motores

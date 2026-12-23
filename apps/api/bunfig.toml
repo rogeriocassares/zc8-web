@@ -1,0 +1,4 @@
+# Tests that write to Postgres clean up in `finally`; a test cut off by Bun's default 5 s timeout never gets there
+# and leaves its org behind. Cold imports in a full run can take longer than that.
+[test]
+timeout = 60000

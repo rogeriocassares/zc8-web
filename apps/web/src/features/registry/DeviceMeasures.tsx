@@ -7,6 +7,7 @@ import { Gauge } from "lucide-react";
 import { sensorTypeLabel, t } from "@/i18n";
 import { registryFetch } from "./api";
 import { assetTreeQuery } from "./install";
+import { meterModelsQuery, metersQuery } from "./meters-api";
 
 type Node = { id: string; name: string; path: string; category: string | null; utility: string | null };
 type Measures = {
@@ -20,6 +21,8 @@ export function DeviceMeasures({ deviceId, canEdit }: { deviceId: string; canEdi
   const qc = useQueryClient();
   const q = useQuery({ queryKey: measuresKey(deviceId), queryFn: () => registryFetch<Measures>(`/devices/${deviceId}/measures`) });
   const tree = useQuery({ ...assetTreeQuery, enabled: canEdit });
+  const meterList = useQuery({ ...metersQuery, enabled: canEdit });
+  const models = useQuery({ ...meterModelsQuery, enabled: canEdit });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const data = q.data;
@@ -31,7 +34,21 @@ export function DeviceMeasures({ deviceId, canEdit }: { deviceId: string; canEdi
     for (let n = byId.get(id), i = 0; n && i < 20; n = n.parent_asset_id ? byId.get(n.parent_asset_id) : undefined, i++) out.unshift(n.code ? `${n.code} · ${n.asset_name}` : n.asset_name);
     return out.join(" › ");
   };
-  const meters = nodes.filter((n) => n.category === "meter").map((n) => ({ id: n.id, label: pathOf(n.id) })).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  // D150: a pulse input counts a pulse meter (a hydrometer, a gas meter: its model's interface is pulse) that no other
+  // device reads -- never an RS-485 energy meter
+  const PULSE_TYPES = new Set(["hydrometer", "gas_meter", "flow_meter"]);
+  const modelOf = (code: string | null) => models.data?.find((x) => x.code === code);
+  const pulseMeters = (meterList.data ?? []).filter((m) => {
+    const mm = modelOf(m.model);
+    if (mm ? mm.interface !== "pulse" : !PULSE_TYPES.has(m.type ?? "")) return false;
+    return m.readBy.every((r) => r.deviceId === deviceId);
+  });
+  const meters = pulseMeters
+    .map((m) => {
+      const u = modelOf(m.model)?.utility ?? (m.type === "hydrometer" ? "water" : m.type === "gas_meter" ? "gas" : null);
+      return { id: m.id, label: `${u ? `${t(`supply.util.${u}`)} · ` : ""}${pathOf(m.id) || m.name}` };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   const wiredTo = (input: string) => data.sensors.find((s) => s.input === input && s.meter)?.meter ?? null;
 
   async function wire(input: string, meterId: string | null) {

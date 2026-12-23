@@ -1,7 +1,7 @@
 // Codec registry + the measurement-rotation planner (DECISIONS.md D33).
 import type { MeasurementFrame } from "../../db/lns/schema";
 import ks3000Ids from "./ks3000-ids.json";
-import { am103, am308, at101, em300Di, em320Th, em500Smtc, em500Swl, uc100, uc300, uc501, uc511, vs121, vs135, vs370, vs373, ws101, ws101Scene, ws101Sos } from "./milesight";
+import { am103, am308, at101, ct101, em300Di, em300Mcs, em300Sld, em300Th, em320Th, em320Tilt, em400Mud, em400Tld, em400Udl, em410Rdl, em500Smtc, em500Swl, uc100, uc300, uc501, uc511, vs121, vs135, vs370, vs373, ws101, ws101Scene, ws101Sos, ws202, ws301, ws302, ws501, ws513, ws523, ws558, wt201 } from "./milesight";
 import { KS3000_ADDRESSES, KS3000_MAX_QUANTITIES, KS3000_RELAY_PARAMS, ks3000LoraRelay, ks3000LoraSelect, ks3000MqttPage, ks3000MqttRelay, validateKS3000Config } from "./kron";
 import { type Codec, CodecError, hexBytes } from "./types";
 
@@ -47,7 +47,9 @@ const ks3000Wifi: Codec = {
 };
 
 const CODECS = new Map<string, Codec>(
-  [uc100, uc300, am103, am308, at101, em300Di, em320Th, em500Smtc, em500Swl, uc501, uc511, vs121, vs135, vs370, vs373, ws101, ws101Scene, ws101Sos, ks3000, ks3000Wifi].map((c) => [c.model, c]),
+  [uc100, uc300, am103, am308, at101, em300Di, em320Th, em500Smtc, em500Swl, uc501, uc511, vs121, vs135, vs370, vs373, ws101, ws101Scene, ws101Sos, ks3000, ks3000Wifi,
+    // D153
+    ws558, em320Tilt, ws302, ws301, ws202, ws513, ws523, ws501, em300Th, em300Sld, em300Mcs, wt201, em400Tld, em400Udl, em400Mud, ct101, em410Rdl].map((c) => [c.model, c]),
 );
 export const codecFor = (model: string) => CODECS.get(model);
 

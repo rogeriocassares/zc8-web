@@ -131,6 +131,18 @@ var lnsParsers = map[string]lnsParser{
 	},
 }
 
+// D153: the Milesight models that read through their own channel table route through milesight.Decode too.
+func init() {
+	for _, key := range milesight.SpecModels() {
+		if _, taken := lnsParsers[key]; taken {
+			panic("registry: " + key + " registered twice")
+		}
+		lnsParsers[key] = func(model, submodel string, payload []byte, deviceID, provider string, port uint64, ts time.Time) []record.SensorDataRecord {
+			return milesight.Decode(model, submodel, payload, deviceID, provider, ts)
+		}
+	}
+}
+
 func modelKey(model, submodel string) string {
 	if submodel == "" {
 		return strings.ToUpper(model)

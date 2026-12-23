@@ -206,3 +206,73 @@ describe("kron ks-3000 commands", () => {
     expect(() => c.mqtt!.pageMessages(["voltage_u1"], "a/b")).toThrow();
   });
 });
+
+// D153: each frame is what the model's official encoder.js (Milesight-IoT/SensorDecoders) wrote for the same input.
+describe("milesight models (D153)", () => {
+  const frame = (model: string, action: string, p: Record<string, unknown> = {}) => hex(codecFor(model)!.actions.find((a) => a.name === action)!.encode(p));
+  const models = ["ws558", "em320_tilt", "ws302", "ws301", "ws202", "ws513", "ws523", "ws501", "em300_th", "em300_sld", "em300_mcs", "wt201", "em400_tld", "em400_udl", "em400_mud", "ct101", "em410_rdl"];
+  test("every model reboots on fPort 85", () => {
+    for (const m of models) {
+      expect(codecFor(m)?.fPort).toBe(85);
+      expect(frame(m, "reboot")).toBe("ff10ff");
+    }
+  });
+  test("the reference encoders' frames", () => {
+    const cases: [string, string, Record<string, unknown>, string][] = [
+      ["ws558", "report_status", {}, "ff28ff"],
+      ["ws558", "report_interval", { seconds: 1200 }, "ff03b004"],
+      ["ws558", "switch_1", { state: 1 }, "080101"],
+      ["ws558", "switch_3", { state: 0 }, "080400"],
+      ["ws558", "switch_8", { state: 1 }, "088080"],
+      ["ws558", "clear_power_consumption", {}, "ff27ff"],
+      ["em320_tilt", "report_status", {}, "ff28ff"],
+      ["em320_tilt", "sync_time", {}, "ff4a00"],
+      ["em320_tilt", "report_interval", { seconds: 20 }, "ff031400"],
+      ["em320_tilt", "zero_plane", {}, "ff62ff"],
+      ["ws301", "report_status", {}, "ff28ff"],
+      ["ws301", "report_interval", { seconds: 1080 }, "ff033804"],
+      ["ws202", "report_interval", { seconds: 1080 }, "ff033804"],
+      ["ws513", "report_interval", { seconds: 1200 }, "ff03b004"],
+      ["ws513", "socket", { state: 1 }, "0801ffff"],
+      ["ws513", "socket", { state: 0 }, "0800ffff"],
+      ["ws513", "reset_power_consumption", {}, "ff27ff"],
+      ["ws523", "socket", { state: 1 }, "0801ffff"],
+      ["ws523", "report_status", {}, "ff28ff"],
+      ["ws501", "report_interval", { seconds: 1200 }, "ff03b004"],
+      ["ws501", "switch", { state: 1 }, "ff2911"],
+      ["ws501", "switch", { state: 0 }, "ff2910"],
+      ["em300_sld", "report_interval", { seconds: 600 }, "ff035802"],
+      ["em300_mcs", "collection_interval", { seconds: 300 }, "ff022c01"],
+      ["em300_th", "clear_history", {}, "ff2701"],
+      ["em300_th", "stop_transmit", {}, "fd6dff"],
+      ["wt201", "report_status", {}, "ff2801"],
+      ["wt201", "sync_time", {}, "ff4aff"],
+      ["wt201", "report_interval", { minutes: 10 }, "ff8e000a00"],
+      ["wt201", "target_temperature", { mode: 2, celsius: 23 }, "ffb70217"],
+      ["wt201", "control_mode", { mode: 0 }, "fffb00"],
+      ["wt201", "system", { state: 1 }, "ffc501"],
+      ["wt201", "system", { state: 0 }, "ffc500"],
+      ["wt201", "fan_mode", { mode: 2 }, "ffb602"],
+      ["em400_tld", "report_status", {}, "ff28ff"],
+      ["em400_udl", "sync_time", {}, "ff4a00"],
+      ["em400_mud", "report_interval", { seconds: 1200 }, "ff03b004"],
+      ["em400_tld", "collection_interval", { seconds: 300 }, "ff022c01"],
+      ["ct101", "report_status", {}, "ff28ff"],
+      ["ct101", "report_interval", { minutes: 600 }, "ff8e005802"],
+      ["ct101", "clear_current_total", {}, "ff2701"],
+      ["em410_rdl", "report_status", {}, "ff2801"],
+      ["em410_rdl", "sync_time", {}, "ff4aff"],
+      ["em410_rdl", "report_interval", { minutes: 600 }, "ff8e005802"],
+      ["em410_rdl", "collection_interval", { minutes: 300 }, "f9392c01"],
+      ["em410_rdl", "clear_history", {}, "ff2701"],
+      ["em410_rdl", "stop_transmit", {}, "fd6dff"],
+    ];
+    for (const [m, a, p, want] of cases) expect(`${m} ${a} ${frame(m, a, p)}`).toBe(`${m} ${a} ${want}`);
+  });
+  test("ranges", () => {
+    expect(() => frame("ws501", "report_interval", { seconds: 30 })).toThrow();
+    expect(() => frame("ws513", "socket", { state: 2 })).toThrow();
+    expect(() => frame("wt201", "target_temperature", { mode: 2, celsius: 40 })).toThrow();
+    expect(() => frame("ct101", "report_interval", { minutes: 2000 })).toThrow();
+  });
+});

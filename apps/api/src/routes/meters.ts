@@ -6,6 +6,7 @@
 //   GET /api/registry/v0.1/meters                  the org's meters: item number, model, settings, supply point, who reads them
 //   PUT /api/registry/v0.1/meters/:id/config       { model?, serialNumber?, slaveId?, serial?, ratings? } (litres per pulse: the model's)
 import { Elysia, t } from "elysia";
+import { utilityOfEquipmentType } from "@zc8/types";
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { assets, devices, deviceVendors, meterConfigs, meterModels, modbusChannels, sensors, type SerialSettings } from "../db/schema";
@@ -59,6 +60,7 @@ export const meterRoutes = new Elysia()
           parent: assets.parent_asset_id,
           teamId: assets.team_id,
           itemCode: items.code,
+          itemId: items.id,
           model: meterConfigs.model_code,
           serialNumber: meterConfigs.serial_number,
           slaveId: meterConfigs.slave_id,
@@ -96,13 +98,20 @@ export const meterRoutes = new Elysia()
     async ({ request, set, params, body }) => {
       const a = await access(request, set);
       if ("error" in a) return a;
-      const [m] = await db.select({ id: assets.id, category: assets.category, teamId: assets.team_id, type: assets.asset_type }).from(assets).where(and(eq(assets.organization_id, a.orgId), eq(assets.id, params.id)));
+      const [m] = await db.select({ id: assets.id, category: assets.category, teamId: assets.team_id, type: assets.asset_type, parent: assets.parent_asset_id }).from(assets).where(and(eq(assets.organization_id, a.orgId), eq(assets.id, params.id)));
       if (!m || m.category !== "meter") return fail(set, 404, "meter not found");
       if (!canEditTeamRow(await teamRights(a), m.teamId)) return fail(set, 403, "only org owners/admins and the meter's team leads change its settings");
       let model: { code: string; equipmentType: string } | undefined;
       if (body.model) {
         [model] = await db.select({ code: meterModels.code, equipmentType: meterModels.equipment_type }).from(meterModels).where(eq(meterModels.code, body.model));
         if (!model) return fail(set, 400, "unknown meter model");
+        // D150: a hydrometer takes a hydrometer's model, an energy meter an energy meter's -- the model's utility must be the
+        // meter's (its type's), and that of the supply point it stands at
+        const mu = utilityOfEquipmentType(model.equipmentType);
+        const own = utilityOfEquipmentType(m.type);
+        if (own && mu && own !== mu) return fail(set, 409, `this meter is a ${m.type}: a ${model.equipmentType} model doesn't fit it`);
+        const [at] = m.parent ? await db.select({ category: assets.category, utility: assets.utility }).from(assets).where(eq(assets.id, m.parent)) : [];
+        if (at?.category === "supply" && at.utility && mu && at.utility !== mu) return fail(set, 409, `this meter stands at a ${at.utility} supply point: a ${model.equipmentType} model doesn't fit it`);
       }
       const [cur] = await db.select().from(meterConfigs).where(eq(meterConfigs.meter_id, m.id));
       const next = {

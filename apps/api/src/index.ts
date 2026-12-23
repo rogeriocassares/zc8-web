@@ -71,7 +71,7 @@ import { sitesRoutes } from "./routes/sites";
 import { agentReleaseRoutes } from "./routes/agent-releases";
 import { siteLocalRoutes } from "./routes/site-local";
 import { pmRoutes } from "./routes/pm";
-import "./pm/sync";
+import "./pm/engine";
 import { deviceCommandRoutes } from "./routes/device-commands";
 import { meterReaderRoutes, modbusMeterRoutes } from "./routes/modbus-meters";
 import { meterRoutes } from "./routes/meters";

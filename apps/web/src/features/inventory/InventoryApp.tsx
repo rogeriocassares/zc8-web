@@ -3,7 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, Printer, ScanLine, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { MeterModel } from "@/features/registry/meters-api";
+import { AddMeterOrDevice } from "./AddMeterOrDevice";
 import { ITEM_KINDS, ITEM_STATUSES, itemsQuery, locationPath, lookup, overviewQuery, type Item, type ItemFilter, type ItemKind } from "@/lib/inventory";
 import { fmtDate, fmtMoney, t } from "@/i18n";
 import { CostsTab } from "./Costs";
@@ -91,6 +93,10 @@ function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & 
   const [typeFilter, setTypeFilter] = useState("");
   const [utilFilter, setUtilFilter] = useState("");
   const [newEquipment, setNewEquipment] = useState(false);
+  // D150: Add › Meters & devices -- the pick, then the meter's or the device's form
+  const [picking, setPicking] = useState(false);
+  const [newMeter, setNewMeter] = useState<MeterModel | null>(null);
+  const [devicePreset, setDevicePreset] = useState<{ vendor: string; code: string } | undefined>(undefined);
   const [eqMsg, setEqMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
@@ -261,7 +267,7 @@ function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & 
                 <Printer /> {t("inventory.printN", { n: selected.size })}
               </Button>
             )}
-            {/* D133: one Add, three clear choices -- a device sends data, a meter or equipment doesn't, anything else is an item */}
+            {/* D150: one Add -- Meters & devices (everything that measures: utility, vendor, model), then Others: equipment, other items */}
             {canCreate && (
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -272,18 +278,25 @@ function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & 
                   }
                 />
                 <DropdownMenuContent align="end" className="w-80">
-                  {(
-                    [
-                      ["device", () => setReceiving(true)],
-                      ["equipment", () => setNewEquipment(true)],
-                      ["item", () => setForm({ item: null })],
-                    ] as const
-                  ).map(([k, go]) => (
-                    <DropdownMenuItem key={k} onClick={go} className="flex-col items-start gap-0.5 py-2">
-                      <span className="font-medium">{t(`inventory.add.${k}`)}</span>
-                      <span className="text-xs text-muted-foreground">{t(`inventory.add.${k}Help`)}</span>
-                    </DropdownMenuItem>
-                  ))}
+                  <DropdownMenuItem onClick={() => setPicking(true)} className="flex-col items-start gap-0.5 py-2">
+                    <span className="font-medium">{t("inventory.add.metersDevices")}</span>
+                    <span className="text-xs text-muted-foreground">{t("inventory.add.metersDevicesHelp")}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>{t("inventory.add.others")}</DropdownMenuLabel>
+                    {(
+                      [
+                        ["equipmentOther", () => setNewEquipment(true)],
+                        ["item", () => setForm({ item: null })],
+                      ] as const
+                    ).map(([k, go]) => (
+                      <DropdownMenuItem key={k} onClick={go} className="flex-col items-start gap-0.5 py-2">
+                        <span className="font-medium">{t(`inventory.add.${k}`)}</span>
+                        <span className="text-xs text-muted-foreground">{t(`inventory.add.${k}Help`)}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -349,6 +362,8 @@ function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & 
                             </div>
                           ))}
                           {it.kind === "meter" && it.measures.length === 0 && <span className="text-amber-700 dark:text-amber-300">{t("inventory.meterNotMeasuring")}</span>}
+                          {/* D150: a meter no device reads sends nothing: its reader is attached in its sheet */}
+                          {it.kind === "meter" && it.onIt.length === 0 && <div className="line-clamp-1 text-amber-700 dark:text-amber-300">{t("inventory.meterNotRead")}</div>}
                           {it.kind === "meter" && it.onIt.length > 0 && <div className="line-clamp-1 text-muted-foreground">{t("inventory.readBy", { devices: it.onIt.map((m) => `${m.model.toUpperCase()} ${m.label}`).join(", ") })}</div>}
                           {it.kind !== "meter" && it.measures.length === 0 && <span className="text-muted-foreground">—</span>}
                         </div>
@@ -382,9 +397,24 @@ function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & 
           )}
         </>
       )}
-      {newEquipment && <NewEquipment org={org} ov={o} onClose={() => setNewEquipment(false)} onDone={(m) => (setNewEquipment(false), setEqMsg(m), void items.refetch())} />}
+      {newEquipment && <NewEquipment org={org} ov={o} mode="other" onClose={() => setNewEquipment(false)} onDone={(m) => (setNewEquipment(false), setEqMsg(m), void items.refetch())} />}
+      {picking && (
+        <AddMeterOrDevice
+          onClose={() => setPicking(false)}
+          onPick={(p) => {
+            setPicking(false);
+            if (p.kind === "meter") setNewMeter(p.model);
+            else {
+              setDevicePreset({ vendor: p.vendor, code: p.code });
+              setReceiving(true);
+            }
+          }}
+        />
+      )}
+      {newMeter && <NewEquipment key={newMeter.code} org={org} ov={o} meterModel={newMeter} onClose={() => setNewMeter(null)} onDone={(m) => (setNewMeter(null), setEqMsg(m), void items.refetch())} />}
 
-      {itemId && (
+      {/* one sheet at a time: two open modal sheets fight over clicks (the edit form's Save / Delete stopped answering) */}
+      {itemId && !form && (
         <ItemSheet
           org={org}
           ov={o}
@@ -398,9 +428,11 @@ function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & 
         <ReceiveDevice
           org={org}
           ov={o}
-          onClose={() => setReceiving(false)}
+          preset={devicePreset}
+          onClose={() => (setReceiving(false), setDevicePreset(undefined))}
           onDone={(msg) => {
             setReceiving(false);
+            setDevicePreset(undefined);
             setScanMsg(msg);
           }}
         />
@@ -412,6 +444,7 @@ function InventoryMain({ org, orgName, team, tab, itemId, hasDevices }: Props & 
           item={form.item}
           categories={categories}
           onClose={() => setForm(null)}
+          onDeleted={() => (setForm(null), openItem(undefined))}
           onSaved={(it) => {
             setForm(null);
             openItem(it.id);

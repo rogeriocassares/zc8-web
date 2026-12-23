@@ -151,6 +151,8 @@ export const assets = pgTable(
     measure: text("measure").$type<"consumption" | "condition">(),
     // D134: a supply point's order among its siblings in the supply tree (drag and drop); null = after, by name
     supply_sort: integer("supply_sort"),
+    // D150: a water / gas supply point's pipe size, nominal diameter DN in mm (CHECK 6..3000); null = not given
+    pipe_dn: integer("pipe_dn"),
     // Owning team (DECISIONS.md D35): who may edit the asset -- org owners/admins always, plus that
     // team's leads; team members only view. Null = org-owned (owners/admins only).
     team_id: uuid("team_id").references(() => team.id, { onDelete: "set null" }),
@@ -386,6 +388,24 @@ export const deviceModelInputs = pgTable("device_model_inputs", {
   kind: text("kind").notNull().$type<(typeof INPUT_KINDS)[number]>(),
   sensor_types: text("sensor_types").array().notNull().default(sql`'{}'`),
   note: text("note"),
+});
+
+// D152: a model's outputs (a relay) and the command that drives them (its codec's action); per org, what one switches
+export const deviceModelOutputs = pgTable("device_model_outputs", {
+  model_code: text("model_code").notNull(),
+  output: text("output").notNull(),
+  kind: text("kind").notNull().default("relay"),
+  command: text("command").notNull(),
+  note: text("note"),
+});
+export const deviceOutputLinks = pgTable("device_output_links", {
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  organization_id: uuid("organization_id").notNull(),
+  device_id: uuid("device_id").notNull(),
+  output: text("output").notNull(),
+  target_id: uuid("target_id").notNull(),
+  set_by: uuid("set_by"),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 // ─── Device catalog (global, not per-org) ────────────────────────────────────────────────────

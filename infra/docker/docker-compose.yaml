@@ -393,6 +393,9 @@ services:
       - OPENPROJECT_ADDITIONAL__HOST__NAMES=["openproject"]
       - OPENPROJECT_HTTPS=false
       - OPENPROJECT_DEFAULT__LANGUAGE=en
+      # D147: its webhook calls zc8's API on this network (http://api:3333/api/pm/webhook/...); OpenProject's SSRF filter
+      # blocks private addresses unless allowed -- Docker's bridge networks are in 172.16.0.0/12. Local dev only.
+      - OPENPROJECT_SSRF_PROTECTION_IP_ALLOWLIST=172.16.0.0/12
     ports:
       - "8085:80"
     volumes:

@@ -24,6 +24,7 @@ import { PROFILES, PlanError, planMeter, profileByCode, settingsChannels, type P
 import { PlaceError, registerEquipment } from "../places/register";
 import { attributeDevice } from "../measure/attribute";
 import { CommandError, applySettings } from "../lns/engine";
+import { meterSupplyRefusal } from "../measure/supply-fit";
 import { readerConflict } from "../measure/meter-reader";
 
 type Set = { status?: number | string };
@@ -92,6 +93,11 @@ async function addMeterTx(tx: Tx, ctx: Ctx, body: AddBody, p: NonNullable<Return
     // D128: a meter (its type from the profile), standing at the supply point it measures, else where the UC100 is
     const m = await registerEquipment(tx as never, { orgId: a.orgId, name: body.meterName, type: p.equipmentType, parentId: body.supplyId ?? device.asset_id ?? null, via: "registry", createdBy: a.userId, note: `${p.model} on ${device.dev_eui ?? device.id} (slave ${body.slaveId})` });
     meterId = m.id;
+  }
+  if (meterId && body.supplyId) {
+    // D150: a meter stands only at a supply point of its utility
+    const no = await meterSupplyRefusal(tx as never, a.orgId, meterId, body.supplyId);
+    if (no) throw new PlanError(no.error);
   }
   if (meterId && body.supplyId) await tx.update(assets).set({ parent_asset_id: body.supplyId, updated_at: new Date() }).where(and(eq(assets.id, meterId), eq(assets.category, "meter")));
   // D130: the meter remembers its slave id on this bus and, when it had none, its model (the one with this profile)

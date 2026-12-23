@@ -10,7 +10,7 @@ export const input = "h-9 w-full min-w-0 rounded-lg border bg-background px-2.5 
 export const label = "text-xs text-muted-foreground";
 
 // Create or edit an item. The inventory number is generated from the org's numbering when left empty.
-export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org: string; ov: Overview; item: Item | null; categories: string[]; onClose: () => void; onSaved: (it: Item) => void }) {
+export function ItemForm({ org, ov, item, categories, onClose, onSaved, onDeleted }: { org: string; ov: Overview; item: Item | null; categories: string[]; onClose: () => void; onSaved: (it: Item) => void; onDeleted?: () => void }) {
   const qc = useQueryClient();
   const locs = locationIndex(ov);
   const teamChoices = ov.teams.filter((tm) => ov.editTeams.includes(tm.id));
@@ -80,7 +80,7 @@ export function ItemForm({ org, ov, item, categories, onClose, onSaved }: { org:
     try {
       await whCall(org, "DELETE", `/items/${item.id}`);
       await qc.invalidateQueries({ queryKey: ["inventory", org] });
-      onClose();
+      (onDeleted ?? onClose)();
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

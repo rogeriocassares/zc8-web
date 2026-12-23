@@ -10,6 +10,7 @@ export type Meter = {
   type: string | null;
   parent: string | null;
   itemCode: string | null;
+  itemId: string | null; // its Inventory item (D150: where its reader is attached)
   model: string | null;
   serialNumber: string | null;
   slaveId: number | null;

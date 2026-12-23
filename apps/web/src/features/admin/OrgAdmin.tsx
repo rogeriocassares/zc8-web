@@ -20,6 +20,8 @@ import { SiteTab } from "@/features/admin/SiteAdmin";
 import { BillingPanel } from "./BillingPanel";
 import { GrantEditor } from "./GrantEditor";
 import { LoginTab } from "./LoginAdmin";
+import { EnterpriseOrgsTab } from "./EnterpriseOrgsTab";
+import { ChevronRight } from "lucide-react";
 
 // Org admin console (apps/docs/src/content/docs/engineering/decisions.md D6): members & invitations, teams (+ their apps
 // and members), installed apps, plan & usage. Mutations either hit Better Auth's organization
@@ -29,6 +31,7 @@ import { LoginTab } from "./LoginAdmin";
 // Devices and device groups live in the Devices app (/{org}/devices, Provisioning/Groups tabs).
 const TABS = {
   members: t("admin.tabs.members"),
+  organizations: t("admin.tabs.organizations"), // D149: Enterprise plan only
   teams: t("admin.tabs.teams"),
   apps: t("admin.tabs.apps"),
   integrations: t("admin.tabs.integrations"),
@@ -82,7 +85,7 @@ export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string
       </p>
 
       <div className="mb-6 flex flex-wrap gap-1 border-b" role="tablist">
-        {(Object.keys(TABS) as Tab[]).filter((k) => (billingOnly ? k === "plan" : (k !== "sites" || data.plan.sites || data.isPlatformAdmin) && (k !== "customers" || (data.plan.maxCustomers ?? 0) !== 0))).map((k) => (
+        {(Object.keys(TABS) as Tab[]).filter((k) => (billingOnly ? k === "plan" : (k !== "sites" || data.plan.sites || data.isPlatformAdmin) && (k !== "customers" || (data.plan.maxCustomers ?? 0) !== 0) && (k !== "organizations" || data.plan.code === "enterprise"))).map((k) => (
           <button
             key={k}
             type="button"
@@ -101,6 +104,7 @@ export function OrgAdmin({ org, initialTab }: { org: string; initialTab?: string
       {error && <div className="mb-4 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>}
 
       {tab === "members" && <MembersTab data={data} act={act} busy={run.isPending} />}
+      {tab === "organizations" && <EnterpriseOrgsTab org={org} />}
       {tab === "teams" && <TeamsTab data={data} act={act} busy={run.isPending} />}
       {tab === "apps" && <AppsTab data={data} act={act} busy={run.isPending} />}
       {tab === "integrations" && <IntegrationsTab org={org} />}
@@ -246,6 +250,9 @@ function MembersTab({ data, act, busy }: TabProps) {
 
 function TeamsTab({ data, act, busy }: TabProps) {
   const [name, setName] = useState("");
+  // Accordion: each team folds to one line (its apps and members inside); none open at first.
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setOpen((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
   const organizationId = data.org.id;
   const installed = data.apps.filter((a) => a.installed);
   const limitReached = data.plan.maxTeams >= 0 && data.usage.teams >= data.plan.maxTeams;
@@ -268,13 +275,39 @@ function TeamsTab({ data, act, busy }: TabProps) {
         {limitReached && <p className="mt-2 text-xs text-muted-foreground">{t("admin.teams.limit", { max: data.plan.maxTeams })}</p>}
       </Section>
 
+      {data.teams.length > 1 && (
+        <div className="mb-2 flex justify-end gap-2 text-xs">
+          <button type="button" className="text-primary hover:underline" onClick={() => setOpen(new Set(data.teams.map((x) => x.id)))}>
+            {t("admin.teams.expandAll")}
+          </button>
+          <button type="button" className="text-primary hover:underline" onClick={() => setOpen(new Set())}>
+            {t("admin.teams.collapseAll")}
+          </button>
+        </div>
+      )}
+
       {data.teams.map((tm) => {
         const nonMembers = data.members.filter((m) => !tm.members.some((tm) => tm.userId === m.userId));
         return (
-          <Section
-            key={tm.id}
-            title={`${tm.name}  /${tm.slug}`}
-            aside={
+          <section key={tm.id} className="mb-3 rounded-xl border bg-card shadow-xs">
+            <div className="flex flex-wrap items-center gap-2 p-3">
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                aria-expanded={open.has(tm.id)}
+                aria-controls={`team-${tm.id}`}
+                onClick={() => toggle(tm.id)}
+              >
+                <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform ${open.has(tm.id) ? "rotate-90" : ""}`} aria-hidden />
+                <span className="font-semibold">{tm.name}</span>
+                <span className="text-xs text-muted-foreground">/{tm.slug}</span>
+                <span className="text-xs text-muted-foreground">· {t("admin.teams.summary", { apps: tm.apps.filter((s) => installed.some((a) => a.slug === s)).length, members: tm.members.length })}</span>
+                {!open.has(tm.id) && (
+                  <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground md:inline">
+                    {tm.apps.filter((s) => installed.some((a) => a.slug === s)).map((s) => appLabel(s)).join(" · ")}
+                  </span>
+                )}
+              </button>
               <div className="flex gap-2">
                 <Button
                   variant="outline"
@@ -298,8 +331,9 @@ function TeamsTab({ data, act, busy }: TabProps) {
                   {t("common.delete")}
                 </Button>
               </div>
-            }
-          >
+            </div>
+            {open.has(tm.id) && (
+            <div id={`team-${tm.id}`} className="border-t p-4">
             <h3 className="mb-1 text-xs font-semibold uppercase text-muted-foreground">{t("grants.title")}</h3>
             <p className="mb-2 text-xs text-muted-foreground">{t("grants.lead")}</p>
             <div className="mb-4 flex flex-col gap-2 text-sm">
@@ -385,7 +419,9 @@ function TeamsTab({ data, act, busy }: TabProps) {
                 ))}
               </select>
             )}
-          </Section>
+            </div>
+            )}
+          </section>
         );
       })}
     </>

@@ -4,10 +4,10 @@ import { Button } from "@/components/ui/button";
 import { pmCall, pmConnectionsQuery, type PmConnection } from "@/lib/pm";
 import { fmtDateTime, t } from "@/i18n";
 
-// Administration > Integrations > OpenProject (DECISIONS.md D63): the org's OpenProject instance --
-// host + an API token (OpenProject: My account > Access tokens > API), like a ChirpStack server.
-// The token is write-only. zc8 mirrors its projects and work packages every 5 minutes; tasks are
-// never created in zc8, only in OpenProject (from the Tasks tab or a device/asset).
+// Administration > Integrations > OpenProject (DECISIONS.md D147): a planning tool zc8's projects and tasks are
+// registered on -- address + an API token (OpenProject: My account > Access tokens > API), write-only. zc8 pushes every
+// change; the tool's changes come back through its webhook (a URL made here, shown once) and a pull every 5 minutes.
+// Import brings the tool's existing projects and tasks into zc8 once (registered on both sides).
 
 const input = "rounded border bg-background px-2 py-1.5 text-sm";
 
@@ -16,6 +16,7 @@ export function OpenProjectAdmin({ org }: { org: string }) {
   const q = useQuery(pmConnectionsQuery(org));
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [hook, setHook] = useState<{ id: string; url: string } | null>(null);
   const run = useMutation({
     mutationFn: (fn: () => Promise<unknown>) => fn(),
     onMutate: () => (setError(null), setInfo(null)),
@@ -25,6 +26,11 @@ export function OpenProjectAdmin({ org }: { org: string }) {
   if (q.isPending) return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
   if (q.isError) return <p className="text-sm text-destructive">{q.error.message}</p>;
   const busy = run.isPending;
+  const base = `/api/orgs/${org}/pm/connections`;
+  const importFrom = async (id: string) => {
+    const r = await pmCall<{ projects: number; tasks: number }>("POST", `${base}/${id}/import`);
+    setInfo(t("pm.admin.imported", { projects: r.projects, tasks: r.tasks }));
+  };
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">{t("pm.admin.help")}</p>
@@ -37,61 +43,123 @@ export function OpenProjectAdmin({ org }: { org: string }) {
             key={c.id}
             c={c}
             busy={busy}
-            onSync={() => run.mutate(async () => {
-              const r = await pmCall<{ projects: number; changed: number; total: number; removed: number }>("POST", `/api/orgs/${org}/pm/connections/${c.id}/sync`);
-              setInfo(t("pm.admin.synced", { projects: r.projects, total: r.total, changed: r.changed }));
-            })}
-            onPatch={(body) => run.mutate(() => pmCall("PATCH", `/api/orgs/${org}/pm/connections/${c.id}`, body))}
-            onDelete={() => confirm(t("pm.admin.deleteConfirm", { name: c.name })) && run.mutate(() => pmCall("DELETE", `/api/orgs/${org}/pm/connections/${c.id}`))}
+            hookUrl={hook?.id === c.id ? hook.url : null}
+            onSync={() =>
+              run.mutate(async () => {
+                const r = await pmCall<{ changed: number; removedThere: number; pushed: number }>("POST", `${base}/${c.id}/sync`);
+                setInfo(t("pm.admin.synced", { changed: r.changed, pushed: r.pushed, removed: r.removedThere }));
+              })
+            }
+            onImport={() => confirm(t("pm.admin.importConfirm", { name: c.name })) && run.mutate(() => importFrom(c.id))}
+            onWebhook={() =>
+              (!c.webhook || confirm(t("pm.admin.webhookReplace"))) &&
+              run.mutate(async () => {
+                const r = await pmCall<{ url: string }>("POST", `${base}/${c.id}/webhook`);
+                setHook({ id: c.id, url: r.url });
+              })
+            }
+            onPatch={(body) => run.mutate(() => pmCall("PATCH", `${base}/${c.id}`, body))}
+            onDelete={() => confirm(t("pm.admin.deleteConfirm", { name: c.name })) && run.mutate(() => pmCall("DELETE", `${base}/${c.id}`))}
           />
         ))}
       </ul>
-      <NewConnection busy={busy} onCreate={(body) => run.mutate(() => pmCall("POST", `/api/orgs/${org}/pm/connections`, body))} />
+      <NewConnection
+        busy={busy}
+        onCreate={(body, importFirst) =>
+          run.mutate(async () => {
+            const c = await pmCall<PmConnection>("POST", base, { ...body, importFirst });
+            if (importFirst) await importFrom(c.id);
+          })
+        }
+      />
     </div>
   );
 }
 
-function ConnectionRow({ c, busy, onSync, onPatch, onDelete }: { c: PmConnection; busy: boolean; onSync: () => void; onPatch: (b: Record<string, unknown>) => void; onDelete: () => void }) {
+function ConnectionRow({
+  c,
+  busy,
+  hookUrl,
+  onSync,
+  onImport,
+  onWebhook,
+  onPatch,
+  onDelete,
+}: {
+  c: PmConnection;
+  busy: boolean;
+  hookUrl: string | null;
+  onSync: () => void;
+  onImport: () => void;
+  onWebhook: () => void;
+  onPatch: (b: Record<string, unknown>) => void;
+  onDelete: () => void;
+}) {
   const [token, setToken] = useState("");
-  const [projects, setProjects] = useState(c.projects.join(", "));
-  const [linkField, setLinkField] = useState(c.linkField ?? "");
+  const [webUrl, setWebUrl] = useState(c.webUrl ?? "");
   return (
     <li className="space-y-2 py-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
           <span className="font-medium">{c.name}</span>{" "}
-          <a href={c.baseUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">{c.baseUrl}</a>
+          <a href={c.baseUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">
+            {c.baseUrl}
+          </a>
           <span className="block text-xs text-muted-foreground">
-            {t("pm.admin.counts", { open: c.open, total: c.tasks })} · {c.lastSyncAt ? t("pm.admin.lastSync", { at: fmtDateTime(c.lastSyncAt) }) : t("pm.admin.neverSynced")}
+            {t("pm.admin.counts", { total: c.tasks, pending: c.pending })}
+            {c.failed ? ` · ${t("pm.admin.failed", { n: c.failed })}` : ""} · {c.lastSyncAt ? t("pm.admin.lastSync", { at: fmtDateTime(c.lastSyncAt) }) : t("pm.admin.neverSynced")}
             {!c.enabled && ` · ${t("pm.admin.paused")}`}
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            {t("pm.admin.statuses", { todo: c.statusMap.todo?.name ?? "—", doing: c.statusMap.doing?.name ?? "—", done: c.statusMap.done?.name ?? "—" })}
           </span>
           {c.lastError && <span className="block text-xs text-destructive">{c.lastError}</span>}
         </span>
-        <span className="flex gap-1">
-          <Button size="xs" variant="outline" disabled={busy} onClick={onSync}>{t("pm.admin.syncNow")}</Button>
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => onPatch({ enabled: !c.enabled })}>{c.enabled ? t("pm.admin.pause") : t("pm.admin.resume")}</Button>
-          <Button size="xs" variant="destructive" disabled={busy} onClick={onDelete}>{t("common.delete")}</Button>
+        <span className="flex flex-wrap gap-1">
+          <Button size="xs" variant="outline" disabled={busy} onClick={onSync}>
+            {t("pm.admin.syncNow")}
+          </Button>
+          <Button size="xs" variant="outline" disabled={busy} onClick={onImport}>
+            {t("pm.admin.import")}
+          </Button>
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => onPatch({ enabled: !c.enabled })}>
+            {c.enabled ? t("pm.admin.pause") : t("pm.admin.resume")}
+          </Button>
+          <Button size="xs" variant="destructive" disabled={busy} onClick={onDelete}>
+            {t("common.delete")}
+          </Button>
         </span>
       </div>
+      <div className="space-y-1 rounded bg-muted/40 p-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">{t("pm.admin.webhook")}</span>
+          <span className="text-muted-foreground">{c.webhook ? (c.webhookSeenAt ? t("pm.admin.webhookSeen", { at: fmtDateTime(c.webhookSeenAt) }) : t("pm.admin.webhookWaiting")) : t("pm.admin.webhookNone")}</span>
+          <Button size="xs" variant="outline" disabled={busy} onClick={onWebhook}>
+            {c.webhook ? t("pm.admin.webhookNew") : t("pm.admin.webhookMake")}
+          </Button>
+        </div>
+        {hookUrl && (
+          <p className="break-all rounded border bg-background p-1.5 font-mono" aria-live="polite">
+            {hookUrl}
+          </p>
+        )}
+        <p className="text-muted-foreground">{t("pm.admin.webhookHelp")}</p>
+      </div>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-          {t("pm.admin.projects")}
-          <input value={projects} onChange={(e) => setProjects(e.target.value)} placeholder={t("pm.admin.projectsAll")} className={`${input} w-64`} />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-          {t("pm.admin.linkField")}
-          <input value={linkField} onChange={(e) => setLinkField(e.target.value)} placeholder="customField7" className={`${input} w-36`} />
-        </label>
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           {t("pm.admin.newToken")}
           <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" className={`${input} w-56`} />
         </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          {t("pm.admin.webUrl")}
+          <input type="url" value={webUrl} onChange={(e) => setWebUrl(e.target.value)} placeholder={c.baseUrl} className={`${input} w-64`} />
+        </label>
         <Button
           size="sm"
           variant="outline"
-          disabled={busy}
+          disabled={busy || (!token && webUrl === (c.webUrl ?? ""))}
           onClick={() => {
-            onPatch({ projects: splitList(projects), linkField: linkField.trim() || null, ...(token ? { apiToken: token } : {}) });
+            onPatch({ ...(token ? { apiToken: token } : {}), ...(webUrl !== (c.webUrl ?? "") ? { webUrl: webUrl || null } : {}) });
             setToken("");
           }}
         >
@@ -102,16 +170,14 @@ function ConnectionRow({ c, busy, onSync, onPatch, onDelete }: { c: PmConnection
   );
 }
 
-const splitList = (s: string) => s.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
-
-function NewConnection({ busy, onCreate }: { busy: boolean; onCreate: (b: Record<string, unknown>) => void }) {
-  const [f, setF] = useState({ name: "OpenProject", baseUrl: "", apiToken: "", projects: "" });
+function NewConnection({ busy, onCreate }: { busy: boolean; onCreate: (b: Record<string, unknown>, importFirst: boolean) => void }) {
+  const [f, setF] = useState({ name: "OpenProject", baseUrl: "", apiToken: "", importFirst: true });
   return (
     <form
       className="flex flex-wrap items-end gap-2 rounded bg-muted/40 p-3"
       onSubmit={(e) => {
         e.preventDefault();
-        onCreate({ name: f.name, baseUrl: f.baseUrl, apiToken: f.apiToken, projects: splitList(f.projects) });
+        onCreate({ name: f.name, baseUrl: f.baseUrl, apiToken: f.apiToken }, f.importFirst);
         setF({ ...f, apiToken: "" });
       }}
     >
@@ -127,11 +193,12 @@ function NewConnection({ busy, onCreate }: { busy: boolean; onCreate: (b: Record
         {t("pm.admin.token")}
         <input required type="password" value={f.apiToken} onChange={(e) => setF({ ...f, apiToken: e.target.value })} autoComplete="off" className={`${input} w-56`} />
       </label>
-      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-        {t("pm.admin.projects")}
-        <input value={f.projects} onChange={(e) => setF({ ...f, projects: e.target.value })} placeholder={t("pm.admin.projectsAll")} className={`${input} w-56`} />
+      <label className="flex items-center gap-1.5 text-xs">
+        <input type="checkbox" checked={f.importFirst} onChange={(e) => setF({ ...f, importFirst: e.target.checked })} /> {t("pm.admin.importFirst")}
       </label>
-      <Button type="submit" size="sm" disabled={busy}>{t("pm.admin.connect")}</Button>
+      <Button type="submit" size="sm" disabled={busy}>
+        {t("pm.admin.connect")}
+      </Button>
       <p className="w-full text-xs text-muted-foreground">{t("pm.admin.tokenHelp")}</p>
     </form>
   );

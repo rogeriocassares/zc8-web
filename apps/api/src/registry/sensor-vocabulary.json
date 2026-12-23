@@ -142,6 +142,18 @@
     "supply_utility": "any",
     "supply_role": "condition"
   },
+  "current_total": {
+    "unit": "A·h",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": false,
+    "note": "CT101 total_current / 100; Milesight's codec publishes no unit"
+  },
+  "daylight": {
+    "kind": "bool",
+    "value_type": "bool",
+    "verified": true
+  },
   "detection_status": {
     "kind": "enum",
     "value_type": "int",
@@ -159,6 +171,17 @@
     "verified": true
   },
   "digital_output": {
+    "kind": "bool",
+    "value_type": "bool",
+    "verified": true
+  },
+  "distance": {
+    "unit": "mm",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "door_open": {
     "kind": "bool",
     "value_type": "bool",
     "verified": true
@@ -314,6 +337,16 @@
     "unit": "m/s",
     "kind": "quantity",
     "value_type": "float",
+    "verified": true
+  },
+  "hvac_mode": {
+    "kind": "enum",
+    "value_type": "int",
+    "verified": true
+  },
+  "hvac_on": {
+    "kind": "bool",
+    "value_type": "bool",
     "verified": true
   },
   "illuminance": {
@@ -503,6 +536,11 @@
     "supply_utility": "energy",
     "supply_role": "condition"
   },
+  "power_outage": {
+    "kind": "bool",
+    "value_type": "bool",
+    "verified": true
+  },
   "power_p1": {
     "unit": "W",
     "kind": "quantity",
@@ -634,6 +672,12 @@
   "pulse_state": {
     "kind": "bool",
     "value_type": "bool",
+    "verified": true
+  },
+  "radar_rssi": {
+    "unit": "dBm",
+    "kind": "quantity",
+    "value_type": "float",
     "verified": true
   },
   "rain_depth": {
@@ -787,6 +831,29 @@
     "value_type": "bool",
     "verified": true
   },
+  "sound_level": {
+    "unit": "dB",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "sound_level_eq": {
+    "unit": "dB",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "sound_level_max": {
+    "unit": "dB",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "switch_status": {
+    "kind": "bool",
+    "value_type": "bool",
+    "verified": true
+  },
   "tamper_status": {
     "kind": "enum",
     "value_type": "int",
@@ -798,8 +865,32 @@
     "verified": true,
     "personal": true
   },
+  "target_temp": {
+    "unit": "°C",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
   "temperature_mutation": {
     "unit": "°C",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "tilt_x": {
+    "unit": "°",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "tilt_y": {
+    "unit": "°",
+    "kind": "quantity",
+    "value_type": "float",
+    "verified": true
+  },
+  "tilt_z": {
+    "unit": "°",
     "kind": "quantity",
     "value_type": "float",
     "verified": true
@@ -935,6 +1026,11 @@
     "verified": true,
     "supply_utility": "water",
     "supply_role": "total"
+  },
+  "water_leak": {
+    "kind": "bool",
+    "value_type": "bool",
+    "verified": true
   },
   "water_level": {
     "unit": "m",

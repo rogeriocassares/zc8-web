@@ -1,9 +1,27 @@
 // A team granted Energy (or Water) as manager edits that utility's supply -- not the other one's.
-import { describe, expect, mock, test } from "bun:test";
+import { beforeAll, describe, expect, mock, test } from "bun:test";
 import { SQL } from "bun";
 import { randomBytes } from "node:crypto";
 
 const url = process.env.DATABASE_URL;
+// A test that hits Bun's timeout never reaches its finally: give the cold imports room, and sweep what an
+// earlier, interrupted run left behind (only this file's zz-sup* orgs and users).
+const SLOW = 60_000;
+beforeAll(async () => {
+  if (!url) return;
+  const pg = new SQL(url, { max: 1 });
+  const orgs = (await pg`select id from auth.organization where slug like 'zz-sup%'`) as { id: string }[];
+  for (const { id } of orgs) {
+    await pg`delete from public.supply_links where organization_id = ${id}`;
+    await pg`delete from public.supply_serves where organization_id = ${id}`;
+    await pg`delete from inventory.items where organization_id = ${id}`;
+    await pg`delete from public.assets where organization_id = ${id}`;
+    await pg`delete from projects.projects where organization_id = ${id}`;
+    await pg`delete from auth.organization where id = ${id}`;
+  }
+  await pg`delete from auth.user where email like 'zz-sup%@example.com'`;
+  await pg.close({ timeout: 1 });
+});
 
 describe.skipIf(!url)("supply: the app's managers", () => {
   test("energy manager edits energy supply, not water", async () => {
@@ -47,7 +65,7 @@ describe.skipIf(!url)("supply: the app's managers", () => {
       await pg`delete from auth.user where id = ${u}`;
       await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
-  });
+  }, SLOW);
 });
 
 describe.skipIf(!url)("supply: one step", () => {
@@ -106,7 +124,7 @@ describe.skipIf(!url)("supply: one step", () => {
       await pg`delete from auth.user where id = ${u}`;
       await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
-  });
+  }, SLOW);
 });
 
 // D127/D129: a condition supply point (a tank's level) is listed with its utility, never feeds, serves nothing; D135: it may be fed.
@@ -170,5 +188,56 @@ describe.skipIf(!url)("supply: consumption and condition supply points", () => {
       await pg`delete from auth.user where id = ${u}`;
       await pg.close({ timeout: 1 }); // a bare close() can wait forever late in a full run (Bun SQL)
     }
-  });
+  }, SLOW);
+});
+
+describe.skipIf(!url)("supply: out of the tree, always in a place (D155)", () => {
+  test("untree puts a leaf back in Not linked yet; a supply point can't be moved nowhere", async () => {
+    const pg = new SQL(url!, { max: 1 });
+    const tag = randomBytes(3).toString("hex");
+    const org = Bun.randomUUIDv7(), u = Bun.randomUUIDv7();
+    const slug = `zz-sup3-${tag}`;
+    await pg`insert into auth.organization (id, name, slug, created_at) values (${org}, 'zz supply3', ${slug}, now())`;
+    await pg`insert into auth.user (id, name, email, email_verified, created_at, updated_at) values (${u}, 'G', ${`zz-sup3-${tag}@example.com`}, true, now(), now())`;
+    await pg`insert into auth.member (id, organization_id, user_id, role, created_at) values (${Bun.randomUUIDv7()}, ${org}, ${u}, 'owner', now())`;
+    for (const app of ["water", "devices"]) await pg`insert into projects.org_apps (organization_id, app_slug, config) values (${org}, ${app}, '{}'::jsonb)`;
+    try {
+      const guard = await import("../src/access/guard");
+      mock.module("../src/access/guard", () => ({ ...guard, resolveAccess: async () => ({ kind: "user", userId: u, orgId: org, orgSlug: slug, role: "owner" }) }));
+      const { ownerDb } = await import("../src/db/client");
+      const { registerPlace, registerSupplyPoint } = await import("../src/places/register");
+      const site = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "site", name: "Campus" } as never))) as { id: string };
+      const mk = (name: string) => ownerDb.transaction((tx) => registerSupplyPoint(tx as never, { orgId: org, name, type: "water_entrance", parentId: site.id })) as Promise<{ id: string }>;
+      const inlet = await mk("Inlet");
+      const branch = await mk("Branch");
+      const { supplyRoutes } = await import("../src/routes/supply");
+      const { registry } = await import("../src/routes/registry");
+      const put = (id: string, body: unknown) => supplyRoutes.handle(new Request(`http://localhost/api/registry/v0.1/supply-points/${id}/supply`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+      const order = (ids: string[]) => supplyRoutes.handle(new Request("http://localhost/api/registry/v0.1/supply/order", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ fedBy: null, ids }) }));
+      expect((await order([inlet.id])).status).toBe(200); // the inlet starts the tree
+      expect((await put(branch.id, { fedBy: inlet.id })).status).toBe(200);
+      expect((await put(inlet.id, { untree: true })).status).toBe(409); // it feeds the branch
+      expect((await put(branch.id, { untree: true })).status).toBe(200);
+      expect((await put(inlet.id, { untree: true })).status).toBe(200);
+      const rows = (await pg`select id, supply_sort from public.assets where id in (${inlet.id}, ${branch.id})`) as { id: string; supply_sort: number | null }[];
+      expect(rows.every((r) => r.supply_sort === null)).toBe(true);
+      expect(((await pg`select count(*)::int n from public.supply_links where supply_id = ${branch.id} and valid_to is null`) as { n: number }[])[0]!.n).toBe(0);
+      // always in a place: nowhere is refused (placement and PATCH), another place is fine
+      const place = (id: string, parent_id: string | null) => registry.handle(new Request(`http://localhost/api/registry/v0.1/assets/${id}/placement`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ parent_id }) }));
+      const patch = (id: string, body: unknown) => registry.handle(new Request(`http://localhost/api/registry/v0.1/assets/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+      expect((await place(branch.id, null)).status).toBe(409);
+      expect((await patch(branch.id, { parent_asset_id: null })).status).toBe(409);
+      const bldg = (await ownerDb.transaction((tx) => registerPlace(tx as never, { orgId: org, kind: "building", name: "Block A", parentId: site.id } as never))) as { id: string };
+      expect((await place(branch.id, bldg.id)).status).toBe(200);
+      expect((await place(branch.id, inlet.id)).status).toBe(200); // inside another supply point
+    } finally {
+      await pg`delete from public.supply_links where organization_id = ${org}`;
+      await pg`delete from public.supply_serves where organization_id = ${org}`;
+      await pg`delete from inventory.items where organization_id = ${org}`;
+      await pg`delete from public.assets where organization_id = ${org}`;
+      await pg`delete from auth.organization where id = ${org}`;
+      await pg`delete from auth.user where id = ${u}`;
+      await pg.close({ timeout: 1 });
+    }
+  }, SLOW);
 });

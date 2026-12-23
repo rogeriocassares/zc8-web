@@ -10,7 +10,7 @@ import type { Asset } from "@/features/registry/types";
 import type { Overview } from "@/lib/inventory";
 import { t } from "@/i18n";
 
-export function ReceiveDevice({ org, ov, onClose, onDone }: { org: string; ov: Overview; onClose: () => void; onDone: (msg: string) => void }) {
+export function ReceiveDevice({ org, ov, onClose, onDone, preset }: { org: string; ov: Overview; onClose: () => void; onDone: (msg: string) => void; preset?: { vendor: string; code: string } }) {
   const qc = useQueryClient();
   const assets = useQuery({ queryKey: ["registry", "assets", org], queryFn: () => registryFetch<Asset[]>("/assets") });
   const teams = ov.teams.filter((tm) => ov.orgAdmin || ov.editTeams.includes(tm.id));
@@ -28,6 +28,7 @@ export function ReceiveDevice({ org, ov, onClose, onDone }: { org: string; ov: O
             assets={assets.data ?? []}
             teams={teams}
             defaultTeamId={ov.slice ?? ""}
+            preset={preset}
             onCancel={onClose}
             onCreated={async (msg) => {
               await qc.invalidateQueries({ queryKey: ["inventory", org] });

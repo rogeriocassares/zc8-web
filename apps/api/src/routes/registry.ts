@@ -25,12 +25,13 @@ import { registerDevice, registerFailure } from "../devices/register";
 import { normalizePlaceCode, placeFailure, placeParentProblem, registerEquipment, registerSupplyPoint } from "../places/register";
 import { removeDevice } from "../devices/remove";
 import { attributeDevice, attributeMeter, builtInUtilities } from "../measure/attribute";
+import { deviceSupplyRefusal, isReaderDevice, meterSupplyRefusal, supplyParentRefusal } from "../measure/supply-fit";
 import { locateAsset, locateDevice } from "../places/locate";
 import { Elysia, t } from "elysia";
 import { eq, and, desc, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client";
-import { assets, assetPlacements, deviceInstallations, devices, sensors, deviceBuses, modbusChannels, deviceModels, deviceVendors, deviceModelSensors, deviceModelInputs, sensorTypes, supplyLinks, supplyServes, PLACE_KINDS, VISIBILITIES, type PlaceKind } from "../db/schema";
-import { MODBUS_MODELS, categoryOfType, hasModbus, isAircraftModel, measureOfType } from "@zc8/types";
+import { assets, assetPlacements, deviceInstallations, devices, sensors, deviceBuses, modbusChannels, deviceModels, deviceVendors, deviceModelSensors, deviceModelInputs, deviceModelOutputs, deviceOutputLinks, meterConfigs, meterModels, sensorTypes, supplyLinks, supplyServes, PLACE_KINDS, VISIBILITIES, type PlaceKind } from "../db/schema";
+import { MODBUS_MODELS, categoryOfType, hasModbus, isAircraftModel, measureOfType, utilityOfEquipmentType } from "@zc8/types";
 import { organization, user } from "../db/auth/schema";
 import { isDenied, legacyDataOrg, resolveAccess, type Access } from "../access/guard";
 import { canEditTeamRow, teamRights, type TeamRights } from "../access/team-rights";
@@ -230,6 +231,14 @@ async function withNetworkServer<T extends { id: string }>(rows: T[]) {
   return rows.map((r) => ({ ...r, network_server: by.get(r.id) ?? null }));
 }
 
+// D152: what an output may switch -- an energy supply point (a circuit, a panel: a circuit enabler, a capacitor bank) or
+// a valve / pump (equipment)
+const SWITCHED_EQUIPMENT = new Set(["valve", "solenoid_valve", "pump"]);
+function switchTarget(a: { category: string | null; type: string | null; utility: string | null }) {
+  if (a.category === "supply") return (a.utility ?? utilityOfEquipmentType(a.type)) === "energy";
+  return a.category === "equipment" && SWITCHED_EQUIPMENT.has(a.type ?? "");
+}
+
 export const registry = new Elysia()
   // ── assets ──────────────────────────────────────────────────────────────────────────────
   .get("/api/registry/v0.1/assets", async ({ request, set }) => {
@@ -354,6 +363,22 @@ export const registry = new Elysia()
       // D133: a supply point's type decides what it measures; becoming a condition (a reservoir's level) -- refused while
       // others are fed by it, otherwise it serves nothing; D135: its own fed-by link stays (it hangs on the chain)
       const measure = body.asset_type !== undefined ? measureOfType(body.asset_type) : null;
+      // D150: a meter moved here (parent_asset_id) stands only at a supply point of its utility; a pipe size only on a
+      // water / gas supply point
+      if (body.parent_asset_id !== undefined || body.pipe_dn !== undefined) {
+        const [me] = await db.select({ category: assets.category, utility: assets.utility, type: assets.asset_type, orgId: assets.organization_id }).from(assets).where(and(eq(assets.id, params.id), inOrg(assets.organization_id, access)));
+        // D155: a supply point always stands in a place
+        if (me?.category === "supply" && body.parent_asset_id !== undefined) {
+          const no = await supplyParentRefusal(db, me.orgId, body.parent_asset_id);
+          if (no) return (set.status = 409), no;
+        }
+        if (me?.category === "meter" && body.parent_asset_id) {
+          const no = await meterSupplyRefusal(db, me.orgId, params.id, body.parent_asset_id);
+          if (no) return (set.status = 409), no;
+        }
+        const u = me?.utility ?? utilityOfEquipmentType(body.asset_type ?? me?.type);
+        if (body.pipe_dn != null && (me?.category !== "supply" || u === "energy")) return (set.status = 400), { error: "a pipe size is given on water and gas supply points only" };
+      }
       if (measure === "condition") {
         const [fed] = await db.select({ id: supplyLinks.id }).from(supplyLinks).where(and(eq(supplyLinks.fed_by, params.id), isNull(supplyLinks.valid_to))).limit(1);
         if (fed) return (set.status = 409), { error: "supply points are fed by this one: move them before making it a condition (a level)" };
@@ -397,6 +422,8 @@ export const registry = new Elysia()
         parent_asset_id: t.Optional(t.Nullable(t.String())),
         // D129: a supply point's code ("QGBT-A"), formatted like a place's; null clears it
         code: t.Optional(t.Nullable(t.String({ maxLength: 40 }))),
+        // D150: a water / gas supply point's pipe, nominal diameter DN in mm; null clears it
+        pipe_dn: t.Optional(t.Nullable(t.Integer({ minimum: 6, maximum: 3000 }))),
       }),
     }
   )
@@ -438,15 +465,28 @@ export const registry = new Elysia()
   .get("/api/registry/v0.1/device-models", async ({ request, set }) => {
     const access = await registryAccess(request, set);
     if ("error" in access) return access;
-    const [models, sensorRows] = await Promise.all([
+    const [models, sensorRows, supplyTypes, inputRows, outputRows] = await Promise.all([
       db
-        .select({ id: deviceModels.id, code: deviceModels.code, name: deviceModels.name, description: deviceModels.description, device_type: deviceModels.device_type, kind: deviceModels.kind, video: deviceModels.video, vendor_code: deviceVendors.code, vendor: deviceVendors.name })
+        .select({ id: deviceModels.id, code: deviceModels.code, name: deviceModels.name, description: deviceModels.description, device_type: deviceModels.device_type, kind: deviceModels.kind, video: deviceModels.video, equipment_type: deviceModels.equipment_type, vendor_code: deviceVendors.code, vendor: deviceVendors.name })
         .from(deviceModels)
         .innerJoin(deviceVendors, eq(deviceVendors.id, deviceModels.vendor_id)),
       db.select({ model: deviceModelSensors.device_model_id, sensor_type: deviceModelSensors.sensor_type }).from(deviceModelSensors),
+      db.select({ code: sensorTypes.code, utility: sensorTypes.supply_utility }).from(sensorTypes).where(inArray(sensorTypes.supply_utility, ["energy", "water", "gas"])),
+      db.select({ model: deviceModelInputs.model_code, input: deviceModelInputs.input, kind: deviceModelInputs.kind, types: deviceModelInputs.sensor_types, note: deviceModelInputs.note }).from(deviceModelInputs),
+      db.select({ model: deviceModelOutputs.model_code, output: deviceModelOutputs.output, kind: deviceModelOutputs.kind, note: deviceModelOutputs.note }).from(deviceModelOutputs),
     ]);
+    const utilityOfType = new Map(supplyTypes.map((r) => [r.code, r.utility]));
     return models
-      .map(({ id, ...m }) => ({ ...m, aircraft: isAircraftModel(m.code), sensors: sensorRows.filter((s) => s.model === id).map((s) => s.sensor_type) }))
+      .map(({ id, ...m }) => {
+        const sensorList = sensorRows.filter((s) => s.model === id).map((s) => s.sensor_type);
+        const inputs = inputRows.filter((i) => i.model === m.code).map(({ model: _, ...i }) => i);
+        // D150: what it measures by itself (built-in supply sensors, not an input's) and its type's: a device that is a meter
+        const own = new Set<string>(sensorList.filter((st) => !inputs.some((i) => i.types.includes(st))).map((st) => utilityOfType.get(st)).filter((u): u is string => !!u));
+        const typed = utilityOfEquipmentType(m.equipment_type);
+        if (typed) own.add(typed);
+        const outputs = outputRows.filter((o) => o.model === m.code).map(({ model: _, ...o }) => o);
+        return { ...m, aircraft: isAircraftModel(m.code), sensors: sensorList, utilities: [...own], inputs, outputs };
+      })
       .sort((a, b) => a.vendor.localeCompare(b.vendor) || a.name.localeCompare(b.name));
   })
   .get("/api/registry/v0.1/devices", async ({ request, set }) => {
@@ -458,8 +498,35 @@ export const registry = new Elysia()
     // D137: what its catalog model is (an energy meter, a hydrometer, a Modbus gateway...): the supply editor offers meters only
     const models = rows.length ? await db.select({ code: deviceModels.code, type: deviceModels.equipment_type }).from(deviceModels).where(inArray(deviceModels.code, [...new Set(rows.map((r) => r.device_model))])) : [];
     const typeOf = new Map(models.map((m) => [m.code, m.type]));
+    // D150: the utilities it measures by itself (built-in supply sensors: not through an input, not a meter's) and its
+    // model's -- a supply point offers only meters of its own utility
+    const ids = rows.map((r) => r.id);
+    const own = ids.length
+      ? await db
+          .selectDistinct({ id: sensors.device_id, utility: sensorTypes.supply_utility })
+          .from(sensors)
+          .innerJoin(sensorTypes, eq(sensorTypes.code, sensors.sensor_type))
+          .innerJoin(devices, eq(devices.id, sensors.device_id))
+          .leftJoin(modbusChannels, eq(modbusChannels.sensor_id, sensors.id))
+          .where(
+            and(
+              inArray(sensors.device_id, ids),
+              inArray(sensorTypes.supply_utility, ["energy", "water", "gas"]),
+              isNull(sensors.input),
+              isNull(sensors.meter_id),
+              isNull(modbusChannels.meter_asset_id),
+              sql`not exists (select 1 from public.device_model_inputs i where i.model_code = ${devices.device_model} and ${sensors.sensor_type} = any(i.sensor_types))`,
+            ),
+          )
+      : [];
+    const utilitiesOf = new Map<string, Set<string>>();
+    for (const r of rows) {
+      const u = utilityOfEquipmentType(typeOf.get(r.device_model));
+      if (u) utilitiesOf.set(r.id, new Set([u]));
+    }
+    for (const o of own) if (o.utility) (utilitiesOf.get(o.id) ?? utilitiesOf.set(o.id, new Set()).get(o.id)!).add(o.utility);
     // D100: its item's id too -- Devices links to it; the number is changed in Inventory once given
-    return withNetworkServer(rows.map((r) => ({ ...r, equipment_type: typeOf.get(r.device_model) ?? null, inventory_code: codes.get(r.id)?.code ?? null, inventory_item_id: codes.get(r.id)?.itemId ?? null })));
+    return withNetworkServer(rows.map((r) => ({ ...r, equipment_type: typeOf.get(r.device_model) ?? null, utilities: [...(utilitiesOf.get(r.id) ?? [])], inventory_code: codes.get(r.id)?.code ?? null, inventory_item_id: codes.get(r.id)?.itemId ?? null })));
   })
   // Last activity of every device the caller sees, and the newest value of each of its sensor types
   // (the Devices app's "Last activity" / "Last value" columns). Sources, freshest wins:
@@ -701,6 +768,12 @@ export const registry = new Elysia()
         const u = await builtInUtilities(db, access.orgId, d.id);
         if (u.length) return (set.status = 409), { error: `this device measures ${u.join(" and ")}: install it at a supply point (a panel, a tank, a water entrance) -- create one in this place`, code: "needs_supply_point", utilities: u };
       }
+      // D150: a supply point takes meters of its utility; a meter reader goes to its meter (Inventory), not here
+      if (target?.category === "supply" && !body.supply) {
+        const no = await deviceSupplyRefusal(db, access.orgId, d.id, target.id);
+        if (no) return (set.status = 409), no;
+      }
+      if (body.supply && (await isReaderDevice(db, access.orgId, d.id))) return (set.status = 409), { error: "this device reads meters: create the supply point, put its meter there and attach the device to the meter in Inventory", code: "reader_reads_meters" };
       if (!body.supply && (body.asset_id ?? null) === d.asset_id) return { ok: true, unchanged: true };
       try {
         await db.transaction(async (tx) => {
@@ -797,6 +870,12 @@ export const registry = new Elysia()
       if (body.meter_id) {
         const [m] = await db.select({ c: assets.category }).from(assets).where(and(eq(assets.id, body.meter_id), eq(assets.organization_id, access.orgId)));
         if (m?.c !== "meter") return (set.status = 400), { error: "meter_id must be a meter" };
+        // D152: a pulse input counts a pulse meter -- a hydrometer, a gas meter, an energy meter's kWh pulse output -- never
+        // an RS-485 meter (that one is a UC100's)
+        if (inp.kind === "pulse") {
+          const [mm] = await db.select({ iface: meterModels.interface }).from(meterConfigs).innerJoin(meterModels, eq(meterModels.code, meterConfigs.model_code)).where(eq(meterConfigs.meter_id, body.meter_id));
+          if (mm && mm.iface !== "pulse") return (set.status = 400), { error: `this meter is read over ${mm.iface}, not by pulses`, code: "not_a_pulse_meter" };
+        }
         const busy = await readerConflict(db, body.meter_id, d.id);
         if (busy) return (set.status = 409), { error: busy };
       }
@@ -816,6 +895,73 @@ export const registry = new Elysia()
       body: t.Object({ meter_id: t.Nullable(t.String({ format: "uuid" })), note: t.Optional(t.String({ maxLength: 500 })) }),
       detail: { summary: "Wire a device input to a meter (D128)", tags: ["registry"] },
     },
+  )
+  // D152: what a device's outputs switch -- the model's outputs (device_model_outputs: a relay and its command) and, per
+  // output, the thing it switches: an energy supply point (a circuit, a capacitor bank: a circuit enabler) or a valve /
+  // pump (equipment; its utility is the supply point it stands at). One switch per thing.
+  .get(
+    "/api/registry/v0.1/devices/:id/outputs",
+    async ({ params, request, set }) => {
+      const access = await registryAccess(request, set);
+      if ("error" in access) return access;
+      const [d] = await db.select({ id: devices.id, model: devices.device_model, orgId: devices.organization_id }).from(devices).where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access), await deviceVisible(access)));
+      if (!d) return (set.status = 404), { error: "device not found" };
+      const outs = await db.select().from(deviceModelOutputs).where(eq(deviceModelOutputs.model_code, d.model));
+      const links = await db.select({ output: deviceOutputLinks.output, target: deviceOutputLinks.target_id }).from(deviceOutputLinks).where(eq(deviceOutputLinks.device_id, d.id));
+      const ids = links.map((l) => l.target);
+      const targets = ids.length ? await db.select({ id: assets.id, name: assets.asset_name, code: assets.code, category: assets.category, type: assets.asset_type, utility: assets.utility }).from(assets).where(inArray(assets.id, ids)) : [];
+      return outs.map((o) => {
+        const l = links.find((x) => x.output === o.output);
+        return { output: o.output, kind: o.kind, command: o.command, note: o.note, target: targets.find((x) => x.id === l?.target) ?? null };
+      });
+    },
+    { params: idParam, detail: { summary: "A device's outputs and what each switches (D152)", tags: ["registry"] } },
+  )
+  .put(
+    "/api/registry/v0.1/devices/:id/outputs/:output",
+    async ({ params, body, request, set }) => {
+      const access = await registryAccess(request, set, "install");
+      if ("error" in access) return access;
+      if (access.kind !== "user") return (set.status = 403), { error: "users only" };
+      const [d] = await db.select({ id: devices.id, team_id: devices.team_id, model: devices.device_model }).from(devices).where(and(eq(devices.id, params.id), inOrg(devices.organization_id, access), await deviceVisible(access)));
+      if (!d) return (set.status = 404), { error: "device not found" };
+      if (!canEditTeamRow(await teamRights(access), d.team_id)) return (set.status = 403), { error: "only org owners/admins and the device's team leads wire its outputs" };
+      const [o] = await db.select().from(deviceModelOutputs).where(and(eq(deviceModelOutputs.model_code, d.model), eq(deviceModelOutputs.output, params.output)));
+      if (!o) return (set.status = 400), { error: "this model has no such output" };
+      if (body.target_id) {
+        const [a] = await db.select({ id: assets.id, category: assets.category, type: assets.asset_type, utility: assets.utility, parent: assets.parent_asset_id }).from(assets).where(and(eq(assets.id, body.target_id), eq(assets.organization_id, access.orgId)));
+        if (!a) return (set.status = 400), { error: "target not found in this organization" };
+        const switchable = switchTarget(a);
+        if (!switchable) return (set.status = 400), { error: "an output switches an energy supply point (a circuit, a capacitor bank) or a valve / pump" };
+        const [taken] = await db.select({ device: deviceOutputLinks.device_id, output: deviceOutputLinks.output }).from(deviceOutputLinks).where(eq(deviceOutputLinks.target_id, a.id));
+        if (taken && !(taken.device === d.id && taken.output === params.output)) return (set.status = 409), { error: "another output already switches it: one switch per thing -- unwire that one first", code: "already_switched" };
+      }
+      await db.transaction(async (tx) => {
+        await tx.delete(deviceOutputLinks).where(and(eq(deviceOutputLinks.device_id, d.id), eq(deviceOutputLinks.output, params.output)));
+        if (body.target_id) await tx.insert(deviceOutputLinks).values({ organization_id: access.orgId, device_id: d.id, output: params.output, target_id: body.target_id, set_by: access.userId });
+      });
+      return { ok: true };
+    },
+    {
+      params: t.Object({ id: t.String({ format: "uuid" }), output: t.String({ maxLength: 40 }) }),
+      body: t.Object({ target_id: t.Nullable(t.String({ format: "uuid" })) }),
+      detail: { summary: "Wire a device output to what it switches (D152)", tags: ["registry"] },
+    },
+  )
+  // What switches this thing (a circuit, a valve): the devices' outputs wired to it, each with its command
+  .get(
+    "/api/registry/v0.1/assets/:id/switches",
+    async ({ params, request, set }) => {
+      const access = await registryAccess(request, set);
+      if ("error" in access) return access;
+      return db
+        .select({ deviceId: devices.id, model: devices.device_model, label: sql<string>`coalesce(${devices.serial_number}, ${devices.dev_eui}, left(${devices.id}::text, 8))`, output: deviceOutputLinks.output, command: deviceModelOutputs.command, note: deviceModelOutputs.note })
+        .from(deviceOutputLinks)
+        .innerJoin(devices, eq(devices.id, deviceOutputLinks.device_id))
+        .innerJoin(deviceModelOutputs, and(eq(deviceModelOutputs.model_code, devices.device_model), eq(deviceModelOutputs.output, deviceOutputLinks.output)))
+        .where(and(eq(deviceOutputLinks.target_id, params.id), inOrg(deviceOutputLinks.organization_id, access)));
+    },
+    { params: idParam, detail: { summary: "The device outputs that switch an asset (D152)", tags: ["registry"] } },
   )
   // D93: where a device or an asset is -- followed, never typed: device -> asset -> place tree (+ GPS for mobile assets).
   .get(
@@ -871,6 +1017,16 @@ export const registry = new Elysia()
       if (!["equipment", "supply", "meter", "vehicle"].includes(a.category ?? "")) return (set.status = 400), { error: "only supply points, meters, vehicles and equipment move here; places are arranged in Places" };
       if (!canEditTeamRow(await teamRights(access), a.team_id)) return (set.status = 403), { error: "only org owners/admins and the asset's team leads can move it" };
       if ((body.parent_id ?? null) === a.parent) return { ok: true, unchanged: true };
+      // D155: a supply point always stands in a place
+      if (a.category === "supply") {
+        const no = await supplyParentRefusal(db, access.orgId, body.parent_id);
+        if (no) return (set.status = 409), no;
+      }
+      // D150: a meter stands only at a supply point of its utility
+      if (a.category === "meter" && body.parent_id) {
+        const no = await meterSupplyRefusal(db, access.orgId, a.id, body.parent_id);
+        if (no) return (set.status = 409), no;
+      }
       try {
         await db.transaction(async (tx) => {
           await tx.execute(sql`select set_config('zc8.place_by', ${access.userId}, true), set_config('zc8.place_note', ${body.note?.trim() || ""}, true)`);

@@ -11,7 +11,8 @@ import { fmtDateTime, t } from "@/i18n";
 import { input } from "./ItemForm";
 import { TypeSelect } from "./TypeSelect";
 import { typeLabel } from "./type-label";
-import { meterModelsQuery } from "@/features/registry/meters-api";
+import { utilityOfEquipmentType } from "@zc8/types";
+import { meterModelsQuery, metersQuery, type MeterModel } from "@/features/registry/meters-api";
 
 // D93/D94: equipment -- a hydrometer, a tank, a pump, a vehicle: a thing you own that doesn't send data itself. Created
 // here (registerEquipment; the database gives each its inventory item and placement history); it stands in a place
@@ -24,7 +25,7 @@ function whereOptions(ov: Overview, except?: string) {
   const byId = new Map(all.map((p) => [p.id, p]));
   return all
     .filter((p) => p.id !== except && !p.ancestors.includes(except ?? "-"))
-    .map((p) => ({ id: p.id, category: p.category, label: `${p.code ? `${p.code} · ` : ""}${[...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › ")}`, equipment: p.category === "equipment" }))
+    .map((p) => ({ id: p.id, category: p.category, utility: p.utility ?? null, label: `${p.code ? `${p.code} · ` : ""}${[...p.ancestors.map((a) => byId.get(a)?.name).filter(Boolean), p.name].join(" › ")}`, equipment: p.category === "equipment" }))
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 }
 
@@ -84,54 +85,23 @@ export function EquipmentTab({ org, ov }: { org: string; ov: Overview }) {
   );
 }
 
-// D128: a thing's place in the tree, in its item sheet -- where it stands and ONE action named for what it does: a meter is
-// installed at an installation point (where it measures), a vehicle has a home place, other equipment moves.
-export function EquipmentActions({ org, ov, equipmentId, onDone }: { org: string; ov: Overview; equipmentId: string; onDone: (msg: string) => void }) {
-  const [moving, setMoving] = useState(false);
-  const [pcOpen, setPcOpen] = useState(false);
-  const a = ov.equipment.find((x) => x.id === equipmentId);
-  const canAdd = ov.orgAdmin || ov.editTeams.length > 0;
-  const pcs = useQuery({ ...computersQuery(org), enabled: a?.kind === "computer" });
-  const pc = pcs.data?.find((c) => c.assetId === equipmentId);
-  if (!a) return null;
-  const labels = new Map(whereOptions(ov).map((o) => [o.id, o.label]));
-  const verb = a.category === "meter" ? "placeMeter" : a.category === "vehicle" ? "home" : "move";
-  return (
-    <section className="grid gap-1.5 rounded-lg border p-3 text-sm">
-      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t(`inventory.where.${verb}Title`)}</h3>
-      <p>{a.parentId ? labels.get(a.parentId) : <span className="text-amber-700 dark:text-amber-300">{t(`inventory.where.${verb}None`)}</span>}</p>
-      <div className="flex flex-wrap gap-1.5">
-        {canAdd && (
-          <Button size="sm" variant="outline" onClick={() => setMoving(true)}>
-            <MoveRight className="size-3.5" /> {t(`inventory.where.${verb}`)}
-          </Button>
-        )}
-        {pc && (
-          <Button size="sm" variant="outline" onClick={() => setPcOpen(true)}>
-            <Monitor className="size-3.5" /> {t("inventory.equipment.computer")}
-          </Button>
-        )}
-      </div>
-      {pc && pcOpen && <ComputerSheet org={org} roomName={null} id={pc.id} others={[]} onClose={() => setPcOpen(false)} />}
-      {moving && <MoveEquipment org={org} ov={ov} equipment={a} onClose={() => setMoving(false)} onDone={(m) => (setMoving(false), onDone(m))} />}
-    </section>
-  );
-}
-
-export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Overview; onClose: () => void; onDone: (msg: string) => void }) {
+// D150: `meterModel` = Inventory › Add › Meters & devices picked a meter of the catalog (its type, utility, vendor and model
+// come from it; it stands only at a supply point of its utility); `mode="other"` = Add › Others › Equipment (no meters).
+export function NewEquipment({ org, ov, onClose, onDone, meterModel, mode }: { org: string; ov: Overview; onClose: () => void; onDone: (msg: string) => void; meterModel?: MeterModel; mode?: "other" }) {
   const qc = useQueryClient();
   const teams = ov.teams.filter((tm) => ov.orgAdmin || ov.editTeams.includes(tm.id));
-  const [f, setF] = useState({ name: "", type: "", parentId: "", mobile: false, teamId: ov.slice ?? (ov.orgAdmin ? "" : (teams[0]?.id ?? "")), serialNumber: "", manufacturer: "", model: "", code: "" });
+  const [f, setF] = useState({ name: "", type: meterModel?.equipmentType ?? "", parentId: "", mobile: false, teamId: ov.slice ?? (ov.orgAdmin ? "" : (teams[0]?.id ?? "")), serialNumber: "", manufacturer: meterModel?.vendor ?? "", model: meterModel?.model ?? "", code: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const where = whereOptions(ov);
+  const where = whereOptions(ov).filter((o) => !meterModel || (o.category === "supply" && (!o.utility || !meterModel.utility || o.utility === meterModel.utility)));
   const set = (k: keyof typeof f, v: string | boolean) => setF({ ...f, [k]: v });
   // D133: a meter from the catalog -- utility, then vendor, then model (fills type, manufacturer and model; its settings
   // follow the model, MeterSettings)
   const catalog = useQuery(meterModelsQuery).data ?? [];
   const [mUtil, setMUtil] = useState<"" | "energy" | "water" | "gas">("");
   const [mVendor, setMVendor] = useState("");
-  const [mCode, setMCode] = useState("");
+  const [mCode, setMCode] = useState(meterModel?.code ?? "");
+  const fixed = !!meterModel || mode === "other";
   const vendors = [...new Map(catalog.filter((m) => m.utility === mUtil).map((m) => [m.vendorCode, m.vendor])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const models = catalog.filter((m) => m.utility === mUtil && m.vendorCode === mVendor).sort((a, b) => a.model.localeCompare(b.model));
   const pickModel = (code: string) => {
@@ -183,8 +153,8 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
         <SheetHeader>
-          <SheetTitle>{t("inventory.equipment.title")}</SheetTitle>
-          <SheetDescription>{t("inventory.equipment.help")}</SheetDescription>
+          <SheetTitle>{meterModel ? t("inventory.add.newMeter", { model: `${meterModel.vendor} ${meterModel.model}` }) : t("inventory.equipment.title")}</SheetTitle>
+          <SheetDescription>{meterModel ? t("inventory.add.newMeterHelp") : t("inventory.equipment.help")}</SheetDescription>
         </SheetHeader>
         <form
           className="grid gap-3 px-4 pb-6"
@@ -193,6 +163,7 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
             void save();
           }}
         >
+          {!fixed && (
           <fieldset className="grid gap-2 rounded-lg border p-3">
             <legend className="px-1 text-xs font-medium">{t("inventory.meterPick.title")}</legend>
             <div className="grid gap-2 sm:grid-cols-3">
@@ -223,14 +194,17 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
             </div>
             <span className="text-xs text-muted-foreground">{mUtil && !vendors.length ? t("inventory.meterPick.none") : t("inventory.meterPick.help")}</span>
           </fieldset>
+          )}
           {field("name", t("inventory.equipment.name"), { required: true, maxLength: 120, autoFocus: true })}
+          {!meterModel && (
           <label className="grid gap-1 text-sm">
             <span className="text-xs text-muted-foreground">{t("inventory.equipment.type")}</span>
             {/* D129: supply points are made in Places › What's here; transmitters are devices (Devices) */}
-            <TypeSelect className={input} value={f.type} onChange={(v) => set("type", v)} roles={["meter", "vehicle", "other"]} />
+            <TypeSelect className={input} value={f.type} onChange={(v) => set("type", v)} roles={mode === "other" ? ["vehicle", "other"] : ["meter", "vehicle", "other"]} />
           </label>
+          )}
           <label className="grid gap-1 text-sm">
-            <span className="text-xs text-muted-foreground">{t("inventory.equipment.where")}</span>
+            <span className="text-xs text-muted-foreground">{meterModel ? t("inventory.add.meterWhere") : t("inventory.equipment.where")}</span>
             <select className={input} value={f.parentId} onChange={(e) => set("parentId", e.target.value)}>
               <option value="">{t("inventory.equipment.nowhere")}</option>
               {where.map((o) => (
@@ -240,10 +214,10 @@ export function NewEquipment({ org, ov, onClose, onDone }: { org: string; ov: Ov
               ))}
             </select>
           </label>
-          <label className="flex items-start gap-2 text-sm">
+          {!meterModel && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={f.mobile} onChange={(e) => set("mobile", e.target.checked)} />
             <span>{t("inventory.equipment.mobile")}</span>
-          </label>
+          </label>}
           {(ov.orgAdmin || teams.length > 1) && (
             <label className="grid gap-1 text-sm">
               <span className="text-xs text-muted-foreground">{t("inventory.f.team")}</span>
@@ -287,8 +261,13 @@ function MoveEquipment({ org, ov, equipment, onClose, onDone }: { org: string; o
   const [error, setError] = useState<string | null>(null);
   const history = useQuery({ queryKey: ["equipment-placements", equipment.id], queryFn: () => registryFetch<Placement[]>(`/assets/${equipment.id}/placements`) });
   // a meter goes to a supply point; a vehicle's home is a place; other equipment to a place or into equipment
-  const where = whereOptions(ov, equipment.id).filter((o) => (equipment.category === "meter" ? o.category === "supply" : equipment.category === "vehicle" ? o.category === "place" : true));
-  const verb = equipment.category === "meter" ? "placeMeter" : equipment.category === "vehicle" ? "home" : "move";
+  // D150: a meter only to supply points of its utility (its model's, else its type's)
+  const meters = useQuery(metersQuery);
+  const models = useQuery(meterModelsQuery);
+  const mt = equipment.category === "meter" ? meters.data?.find((x) => x.id === equipment.id) : undefined;
+  const mu = equipment.category === "meter" ? (models.data?.find((x) => x.code === mt?.model)?.utility ?? utilityOfEquipmentType(equipment.kind)) : null;
+  const where = whereOptions(ov, equipment.id).filter((o) => (equipment.category === "meter" ? o.category === "supply" && (!mu || !o.utility || o.utility === mu) : equipment.category === "vehicle" ? o.category === "place" : true));
+  const verb = equipment.category === "meter" ? (mt && !mt.readBy.length ? "moveMeter" : "placeMeter") : equipment.category === "vehicle" ? "home" : "move";
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-lg">

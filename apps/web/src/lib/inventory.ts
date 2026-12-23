@@ -13,7 +13,7 @@ export type Action = "check_out" | "return" | "move" | "audit" | "install" | "ma
 
 export type Location = { id: string; teamId: string | null; parentId: string | null; placeId: string | null; kind: LocationKind; name: string; code: string | null; canEdit: boolean };
 // D93: a place (Places) or an equipment asset, as Inventory's pickers see them
-export type PlaceNode = { id: string; name: string; code: string | null; kind: string | null; category: "place" | "supply" | "meter" | "vehicle" | "equipment"; parentId: string | null; ancestors: string[]; mobile: boolean; teamId: string | null };
+export type PlaceNode = { id: string; name: string; code: string | null; kind: string | null; category: "place" | "supply" | "meter" | "vehicle" | "equipment"; parentId: string | null; ancestors: string[]; mobile: boolean; teamId: string | null; utility?: string | null };
 export type Team = { id: string; slug: string; name: string };
 export type Overview = {
   settings: { codePrefix: string; codeDigits: number; nextSeq: number; numbering: "auto" | "external"; currency: CostCurrency };

@@ -5,8 +5,8 @@
 //
 //   GET    /api/orgs/:org/industry?team=                 lines + steps, blocks (assets), devices
 //   GET    /api/orgs/:org/industry/live                  latest readings of those devices + derived block state
-//   POST   /api/orgs/:org/industry/lines                 { name, description?, teamId? }
-//   PATCH  /api/orgs/:org/industry/lines/:id             { name?, description? }
+//   POST   /api/orgs/:org/industry/lines                 { name, description?, teamId?, simulated? }
+//   PATCH  /api/orgs/:org/industry/lines/:id             { name?, description?, simulated? }   (simulated: D148)
 //   DELETE /api/orgs/:org/industry/lines/:id
 //   PUT    /api/orgs/:org/industry/lines/order           { ids }        order of the lines
 //   PUT    /api/orgs/:org/industry/lines/:id/steps       { assetIds }   the line's blocks, in order (drag and drop)
@@ -113,6 +113,7 @@ async function snapshot(c: Ctx) {
       description: l.description,
       team: l.teamId ? (slugs.get(l.teamId) ?? null) : null,
       teamId: l.teamId,
+      simulated: l.simulated,
       canManage: itemRights(c, l).manage,
       steps: stepRows.filter((s) => s.lineId === l.id).map((s) => s.assetId),
     })),
@@ -207,14 +208,14 @@ export const industryRoutes = new Elysia()
       const teamId = ownerFor(c, body.teamId);
       if (!mayOwn(c, teamId)) return forbid(set);
       const n = (await db.select({ id: lines.id }).from(lines).where(eq(lines.organizationId, c.orgId))).length;
-      const [row] = await db.insert(lines).values({ organizationId: c.orgId, teamId, name: body.name, description: body.description ?? null, sort: n }).returning();
+      const [row] = await db.insert(lines).values({ organizationId: c.orgId, teamId, name: body.name, description: body.description ?? null, simulated: body.simulated ?? false, sort: n }).returning();
       set.status = 201;
       return row;
     },
     {
       params: orgParams,
       query: teamQ,
-      body: t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), description: t.Optional(t.Union([t.String({ maxLength: 500 }), t.Null()])), teamId: owner }),
+      body: t.Object({ name: t.String({ minLength: 1, maxLength: 120 }), description: t.Optional(t.Union([t.String({ maxLength: 500 }), t.Null()])), teamId: owner, simulated: t.Optional(t.Boolean()) }),
       detail: { summary: "Create a production line", tags: ["industry"] },
     },
   )
@@ -244,7 +245,7 @@ export const industryRoutes = new Elysia()
       const [row] = await db.update(lines).set(body).where(eq(lines.id, l.id)).returning();
       return row;
     },
-    { params: idParams, query: teamQ, body: t.Object({ name: t.Optional(t.String({ minLength: 1, maxLength: 120 })), description: t.Optional(t.Union([t.String({ maxLength: 500 }), t.Null()])) }), detail: { summary: "Rename a line", tags: ["industry"] } },
+    { params: idParams, query: teamQ, body: t.Object({ name: t.Optional(t.String({ minLength: 1, maxLength: 120 })), description: t.Optional(t.Union([t.String({ maxLength: 500 }), t.Null()])), simulated: t.Optional(t.Boolean()) }), detail: { summary: "Rename a line (or switch the simulator, D148)", tags: ["industry"] } },
   )
   .delete(
     "/api/orgs/:org/industry/lines/:id",

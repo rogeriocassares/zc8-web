@@ -6,8 +6,8 @@
 // A reading belongs where its measuring element is:
 //   - built in (the device measures by itself) -> the supply point the device is installed at;
 //   - through an input (device_model_inputs) -> the supply point the meter wired to it stands at (sensors.meter_id, or
-//     a Modbus channel's meter, D109). With no meter wired: the meter standing at the device's supply point, when there
-//     is exactly one; else the device's supply point itself when it has a utility; else nothing.
+//     a Modbus channel's meter, D109). With no meter wired: nothing (D150 -- a supply point is measured by its meters;
+//     a pulse counter or a Modbus gateway counts only for the meter it is attached to, in Inventory).
 // A sensor type of utility "any" (a counter, an analog input) takes its meter's utility, else its supply point's.
 // Sensors of no supply (a button, a temperature) are attributed only when wired to a meter (a generator controller's fuel
 // level follows the controller); devices in a vehicle or a place are never attributed here (option B: supply is
@@ -87,8 +87,6 @@ export async function attributeDevice(tx: Tx, orgId: string, deviceId: string): 
   const inputOf = (s: SensorRow) => s.input ?? inputs.find((i) => i.types.includes(s.type))?.input ?? (s.modbusMeter !== null ? inputs.find((i) => i.kind === "rs485")?.input ?? "rs485" : null);
 
   const at = await node(tx, orgId, d.at);
-  // a device at a supply point: the meters standing there (an EM300-DI at a hydrometer's supply point reads that hydrometer)
-  const metersThere = at?.category === "supply" ? await tx.select({ id: assets.id }).from(assets).where(and(eq(assets.parent_asset_id, at.id), eq(assets.category, "meter"))) : [];
 
   const target = new Map<string, string | null>();
   const meterCache = new Map<string, Node | null>();
@@ -100,12 +98,11 @@ export async function attributeDevice(tx: Tx, orgId: string, deviceId: string): 
     target.set(s.id, null);
     if (!s.utility || !s.role) continue; // no supply
     const viaInput = inputOf(s) !== null;
-    let meterId = s.meterId ?? s.modbusMeter ?? null;
-    if (!meterId && viaInput && metersThere.length === 1) meterId = metersThere[0]!.id;
+    const meterId = s.meterId ?? s.modbusMeter ?? null;
     const meter = meterId ? await meterOf(meterId) : null;
     let host: Node | null;
     if (meter) host = await node(tx, orgId, meter.parent);
-    else if (viaInput && !(at?.category === "supply" && at.utility)) continue; // an input with nothing wired to it
+    else if (viaInput) continue; // an input with no meter attached measures nothing (D150)
     else host = at;
     if (!host || host.category !== "supply") continue;
     const utility = isUtility(s.utility) ? s.utility : (utilityOfEquipmentType(meter?.type) ?? host.utility);

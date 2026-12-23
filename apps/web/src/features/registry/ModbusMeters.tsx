@@ -10,6 +10,9 @@ import { apiFetch } from "@/lib/api";
 import { API_URL } from "@/lib/host";
 import { t } from "@/i18n";
 import type { Asset } from "./types";
+
+// what Add meter needs of the asset tree (registry assets or Places' nodes)
+type TreeAsset = Pick<Asset, "id" | "parent_asset_id" | "asset_name"> & { category: string | null | undefined; code?: string | null };
 import { meterModelsQuery, metersQuery } from "./meters-api";
 
 type Register = { key: string; label: string; group: string; unit: string; address: number; registerType: number; status: string; note: string; sensorType?: string; exponent?: string; conversion?: string };
@@ -32,7 +35,7 @@ const serialText = (s: { baudRate: number | null; dataBits: number | null; stopB
   s.baudRate ? `${s.baudRate} ${s.dataBits}${PARITY[s.parity ?? 0]}${s.stopBits}` : "—";
 
 // D137: presetMeter = open Add meter with that meter chosen (the supply editor: "who reads this meter")
-export function ModbusMeters({ org, deviceId, assets, homeId, presetMeter }: { org: string; deviceId: string; assets: Asset[]; homeId: string | null; presetMeter?: string }) {
+export function ModbusMeters({ org, deviceId, assets, homeId, presetMeter }: { org: string; deviceId: string; assets: TreeAsset[]; homeId: string | null; presetMeter?: string }) {
   const qc = useQueryClient();
   const base = `/api/orgs/${org}/devices/${deviceId}/modbus-meters`;
   const profiles = useQuery({ queryKey: ["modbus-profiles"], queryFn: () => call<Profile[]>("/api/modbus-profiles"), staleTime: Infinity });
@@ -117,7 +120,7 @@ export function ModbusMeters({ org, deviceId, assets, homeId, presetMeter }: { o
   );
 }
 
-function AddMeter({ deviceId, base, profiles, assets, homeId, busSerial, usedSlaves, presetMeter, onDone }: { deviceId: string; base: string; profiles: Profile[]; assets: Asset[]; homeId: string | null; busSerial?: Meters["serial"]; usedSlaves: Set<number>; presetMeter?: string; onDone: (ok: boolean) => void }) {
+function AddMeter({ deviceId, base, profiles, assets, homeId, busSerial, usedSlaves, presetMeter, onDone }: { deviceId: string; base: string; profiles: Profile[]; assets: TreeAsset[]; homeId: string | null; busSerial?: Meters["serial"]; usedSlaves: Set<number>; presetMeter?: string; onDone: (ok: boolean) => void }) {
   const [code, setCode] = useState(profiles[0]!.code);
   const p = profiles.find((x) => x.code === code)!;
   const [slave, setSlave] = useState(() => {

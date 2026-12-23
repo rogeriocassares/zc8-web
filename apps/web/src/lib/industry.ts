@@ -6,7 +6,7 @@ import { withTeam } from "./team-search";
 // teamOwned = the caller may edit it (their palette); teamId = the team that owns it.
 export type IndustryAsset = { id: string; name: string; slug: string; type: string | null; parentId: string | null; teamId: string | null; teamOwned: boolean };
 export type IndustryDevice = { id: string; model: string; label: string; assetId: string | null; teamId: string | null; teamOwned: boolean; allow: boolean; sensorTypes: string[] };
-export type IndustryLine = { id: string; name: string; description: string | null; team: string | null; teamId: string | null; canManage: boolean; steps: string[] };
+export type IndustryLine = { id: string; name: string; description: string | null; team: string | null; teamId: string | null; simulated: boolean; canManage: boolean; steps: string[] }; // simulated: D148
 export type ManufacturingSnapshot = {
   team: { id: string; slug: string } | null;
   canManage: boolean;
@@ -20,7 +20,7 @@ export type DeviceState = "running" | "idle" | "fault" | "offline";
 export type IndustryLive = Record<string, { state: DeviceState; lastSeen: number | null; values: Record<string, number> }>;
 
 // Suggested block kinds (assets.asset_type is open vocabulary; these get an icon).
-export const BLOCK_TYPES = ["robot", "conveyor", "feeder", "station", "inspection", "packing", "machine", "buffer", "plant"] as const;
+export const BLOCK_TYPES = ["robot", "conveyor", "feeder", "station", "inspection", "packing", "machine", "buffer", "plant", "tank", "mixer", "pasteurizer", "chiller", "filler"] as const;
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `${res.status}`);

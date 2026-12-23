@@ -12,6 +12,7 @@ import { registryFetch } from "@/features/registry/api";
 import { builtInSensorsFor } from "@/features/registry/builtInSensors";
 import type { Asset, Device } from "@/features/registry/types";
 import { t } from "@/i18n";
+import { deviceModelsQuery, type CatalogModel } from "./catalog";
 
 // Devices > New device (DECISIONS.md D55): vendor, then model -- the catalog model decides the rest.
 //   connectivity  model.device_type: lorawan | ip | other (never picked by hand)
@@ -23,13 +24,12 @@ import { t } from "@/i18n";
 //   where         LoRaWAN: which network server provisions it -- a ChirpStack or ThingPark connection
 //                 (owners/admins), or none (already provisioned there / registered in zc8 only)
 // The form then calls the one endpoint that does both: create on the network server + register in zc8.
-export type ModelVideo = { profile: string; streams: { key: "main" | "sub"; subtype: number; note?: string }[]; live: "main" | "sub"; channels: number; push: boolean; rtspPort: number; httpPort: number; events?: string[] };
-export type CatalogModel = { code: string; name: string; description: string | null; device_type: "lorawan" | "ip" | "other"; kind: "end_device" | "gateway" | "camera" | "recorder"; video: ModelVideo | null; vendor_code: string; vendor: string; aircraft: boolean; sensors: string[] };
+export type { CatalogModel, ModelVideo } from "./catalog";
 type Team = { id: string; name: string };
 
 const input = "w-full rounded border bg-background px-2 py-1.5 text-sm";
 const hex = (n: number) => new RegExp(`^[0-9a-fA-F]{${n}}$`);
-const modelsQuery = { queryKey: ["registry", "device-models"], queryFn: () => registryFetch<CatalogModel[]>("/device-models"), staleTime: 5 * 60_000 };
+const modelsQuery = deviceModelsQuery;
 
 function F({ label, hint, children, wide }: { label: string; hint?: string; children: ReactNode; wide?: boolean }) {
   return (
@@ -57,10 +57,11 @@ function Connectivity({ m }: { m: CatalogModel }) {
   );
 }
 
-export function NewDevice({ org, canAdmin, assets, teams, defaultTeamId, onCreated, onCancel }: { org: string; canAdmin: boolean; assets: Asset[]; teams: Team[]; defaultTeamId: string; onCreated: (msg: string) => void; onCancel: () => void }) {
+// `preset` (D150, Inventory › Add › Meters & devices): the model is already chosen there -- its vendor / model pickers hide
+export function NewDevice({ org, canAdmin, assets, teams, defaultTeamId, onCreated, onCancel, preset }: { org: string; canAdmin: boolean; assets: Asset[]; teams: Team[]; defaultTeamId: string; onCreated: (msg: string) => void; onCancel: () => void; preset?: { vendor: string; code: string } }) {
   const models = useQuery(modelsQuery);
-  const [vendor, setVendor] = useState("");
-  const [code, setCode] = useState("");
+  const [vendor, setVendor] = useState(preset?.vendor ?? "");
+  const [code, setCode] = useState(preset?.code ?? "");
   const vendors = useMemo(() => [...new Map((models.data ?? []).map((m) => [m.vendor_code, m.vendor])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [models.data]);
   const vendorModels = (models.data ?? []).filter((m) => m.vendor_code === vendor);
   const m = vendorModels.find((x) => x.code === code);
@@ -73,7 +74,15 @@ export function NewDevice({ org, canAdmin, assets, teams, defaultTeamId, onCreat
         </Button>
       </div>
       {models.isError && <p className="text-sm text-destructive">{(models.error as Error).message}</p>}
-      <div className="grid gap-3 sm:grid-cols-3">
+      {preset && m && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">
+            {m.vendor} {m.name}
+          </span>
+          <Connectivity m={m} />
+        </div>
+      )}
+      <div className={preset ? "hidden" : "grid gap-3 sm:grid-cols-3"}>
         <F label={t("newDevice.vendor")}>
           <select className={input} value={vendor} onChange={(e) => (setVendor(e.target.value), setCode(""))}>
             <option value="">{models.isPending ? t("common.loading") : t("newDevice.pickVendor")}</option>

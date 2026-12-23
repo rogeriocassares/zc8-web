@@ -326,3 +326,93 @@ const ws101Actions = [ms.reboot, ms.reportStatus(), ms.reportSeconds(60, 64800, 
 export const ws101 = milesight("ws101", ws101Actions);
 export const ws101Scene = milesight("ws101_scene", ws101Actions);
 export const ws101Sos = milesight("ws101_sos", ws101Actions);
+
+// ---- Models added from the GMS cabinet (D153) ----
+// Ported from each model's encoder.js in github.com/Milesight-IoT/SensorDecoders; test/codecs.test.ts pins every frame
+// to what that encoder writes. A switched output takes `state` (0 off, 1 on): the shape SwitchControl sends (D152).
+const stateParam: Param = { name: "state", label: "State", type: "enum", options: onOff };
+const switchAction = (name: string, label: string, encode: (s: number) => number[]): Action => ({ name, label, params: [stateParam], encode: (p) => encode(num(p, "state", 0, 1)) });
+// ff 8e 00 <minutes u16 LE>, 1-1440 (WT201, CT101, EM410-RDL)
+const reportMinutes1440 = ms.reportMinutes(0x00, 10);
+
+// WS558: 08 <mask> <states>, one bit per line (controlSwitch).
+export const ws558Switch = (line: number, state: number) => [0x08, 1 << (line - 1), state << (line - 1)];
+export const ws558 = milesight("ws558", [
+  ms.reboot,
+  ms.reportStatus(),
+  ms.reportSeconds(1, 64800, 1200),
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((l) => switchAction(`switch_${l}`, `Line ${l} on / off`, (s) => ws558Switch(l, s))),
+  ms.fixed("clear_power_consumption", "Clear the energy counter", [0xff, 0x27, 0xff]),
+]);
+export const em320Tilt = milesight("em320_tilt", [
+  ms.reboot,
+  ms.reportStatus(),
+  ms.syncTime(),
+  ms.reportSeconds(1, 64800),
+  ms.fixed("zero_plane", "Take the current plane as zero", [0xff, 0x62, 0xff]),
+]);
+export const ws302 = milesight("ws302", [ms.reboot]);
+export const ws301 = milesight("ws301", [ms.reboot, ms.reportStatus(), ms.reportSeconds(60, 64800, 1080)]);
+export const ws202 = milesight("ws202", [ms.reboot, ms.reportSeconds(1, 64800, 1080)]);
+// WS513 / WS523: socket = 08 <state> ff ff (socketStatus); reset the energy counter = ff 27 ff.
+export const socketFrame = (state: number) => [0x08, state, 0xff, 0xff];
+const socketActions = [
+  ms.reboot,
+  ms.reportStatus(),
+  ms.reportSeconds(1, 64800, 1200),
+  switchAction("socket", "Socket on / off", socketFrame),
+  ms.fixed("reset_power_consumption", "Clear the energy counter", [0xff, 0x27, 0xff]),
+];
+export const ws513 = milesight("ws513", socketActions);
+export const ws523 = milesight("ws523", socketActions);
+// WS501: ff 29 <change bit 4 | state bit 0> (switch_1).
+export const ws501 = milesight("ws501", [ms.reboot, ms.reportStatus(), ms.reportSeconds(60, 64800, 1200), switchAction("switch", "Switch on / off", (s) => [0xff, 0x29, 0x10 | s])]);
+const em300 = (model: string) => milesight(model, [ms.reboot, ms.reportStatus(), ms.reportSeconds(1, 64800), ms.collection(1, 64800), ms.clearHistory(), ms.stopTransmit]);
+export const em300Th = em300("em300_th");
+export const em300Sld = em300("em300_sld");
+export const em300Mcs = em300("em300_mcs");
+// WT201: target = ff b7 <mode> <°C & 0x7f> (setTemperatureControl, celsius); mode ff fb; system ff c5; fan ff b6.
+const hvacModes = [{ value: 0, label: "heat" }, { value: 1, label: "emergency heat" }, { value: 2, label: "cool" }, { value: 3, label: "auto" }];
+export const wt201 = milesight("wt201", [
+  ms.reboot,
+  ms.reportStatus(0x01),
+  ms.syncTime(0xff),
+  reportMinutes1440,
+  {
+    name: "target_temperature",
+    label: "Set the target temperature",
+    params: [
+      { name: "mode", label: "Mode", type: "enum", options: hvacModes, default: 2 },
+      { name: "celsius", label: "Target", type: "number", min: 5, max: 35, unit: "°C", default: 23 },
+    ],
+    encode: (p) => [0xff, 0xb7, num(p, "mode", 0, 3), num(p, "celsius", 5, 35) & 0x7f],
+  },
+  { name: "control_mode", label: "Set the mode", params: [{ name: "mode", label: "Mode", type: "enum", options: hvacModes }], encode: (p) => [0xff, 0xfb, num(p, "mode", 0, 3)] },
+  switchAction("system", "Thermostat on / off", (s) => [0xff, 0xc5, s]),
+  {
+    name: "fan_mode",
+    label: "Set the fan mode",
+    params: [{ name: "mode", label: "Fan", type: "enum", options: [{ value: 0, label: "auto" }, { value: 1, label: "on" }, { value: 2, label: "circulate" }] }],
+    encode: (p) => [0xff, 0xb6, num(p, "mode", 0, 2)],
+  },
+]);
+const em400 = (model: string) => milesight(model, [ms.reboot, ms.reportStatus(), ms.syncTime(), ms.reportSeconds(60, 64800, 1200), ms.collection(60, 64800)]);
+export const em400Tld = em400("em400_tld");
+export const em400Udl = em400("em400_udl");
+export const em400Mud = em400("em400_mud");
+export const ct101 = milesight("ct101", [ms.reboot, ms.reportStatus(), reportMinutes1440, ms.fixed("clear_current_total", "Clear the total current", [0xff, 0x27, 0x01])]);
+// EM410-RDL: collection interval in minutes = f9 39 <u16 LE>.
+export const em410Rdl = milesight("em410_rdl", [
+  ms.reboot,
+  ms.reportStatus(0x01),
+  ms.syncTime(0xff),
+  reportMinutes1440,
+  {
+    name: "collection_interval",
+    label: "Set collection interval",
+    params: [{ name: "minutes", label: "Interval", type: "number", min: 1, max: 1440, unit: "min", default: 5 }],
+    encode: (p) => [0xf9, 0x39, ...u16le(num(p, "minutes", 1, 1440))],
+  },
+  ms.clearHistory(),
+  ms.stopTransmit,
+]);

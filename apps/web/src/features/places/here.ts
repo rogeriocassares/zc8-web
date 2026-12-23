@@ -2,7 +2,7 @@
 import { registryFetch } from "@/features/registry/api";
 import type { Device } from "@/features/registry/types";
 
-export type Node = { id: string; asset_name: string; asset_type: string | null; category: string | null; code: string | null; parent_asset_id: string | null; measure?: string | null; utility?: string | null };
+export type Node = { id: string; asset_name: string; asset_type: string | null; category: string | null; code: string | null; parent_asset_id: string | null; measure?: string | null; utility?: string | null; pipe_dn?: number | null };
 export const assetsQuery = { queryKey: ["registry", "assets"] as const, queryFn: () => registryFetch<Node[]>("/assets"), staleTime: 30_000 };
 export const devicesQuery = { queryKey: ["registry", "devices"] as const, queryFn: () => registryFetch<Device[]>("/devices") };
 

@@ -1,25 +1,22 @@
 import { useState } from "react";
-import { DeviceInstallation } from "@/features/registry/Installations";
-import { EquipmentActions } from "./Equipment";
 import { MeterSettings } from "./MeterSettings";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Check, Pencil, Printer, Wrench } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { assetsQuery, itemLink, itemQuery, locationPath, peopleQuery, sortedLocations, whCall, type Action, type Item, type Overview, locationIndex } from "@/lib/inventory";
+import { itemLink, itemQuery, locationPath, peopleQuery, sortedLocations, whCall, type Action, type Item, type Overview, locationIndex } from "@/lib/inventory";
 import { fmtDate, fmtDateTime, t } from "@/i18n";
 import { ItemDocuments } from "./Documents";
-import { OpenTasks } from "./Tasks";
 import { InstallationCosts, ItemCost } from "./CostForm";
 import { field, input, label } from "./ItemForm";
 import { QrCode } from "./Labels";
 import { StatusBadge } from "./StatusBadge";
 
 // Which actions the item offers now (the API enforces the same rules: routes/inventory.ts applyAction).
-// D100: a device's item is installed / moved / removed in its Installation panel (the one install path), not here.
+// D155: Inventory holds the item's own data -- installing (and taking out of an installation) is Places' (a place's What's
+// here, a supply point's Meters), so neither is offered here.
 function actionsFor(it: Item, me: string): Action[] {
-  const out = actionsForAny(it, me);
-  return it.device ? out.filter((a) => a !== "install" && !(a === "return" && it.status === "installed")) : out;
+  return actionsForAny(it, me).filter((a) => a !== "install" && !(a === "return" && it.status === "installed"));
 }
 function actionsForAny(it: Item, me: string): Action[] {
   const ed = it.canEdit;
@@ -50,7 +47,6 @@ function actionsForAny(it: Item, me: string): Action[] {
 }
 
 export function ItemSheet({ org, ov, id, onClose, onEdit, onPrint }: { org: string; ov: Overview; id: string; onClose: () => void; onEdit: (it: Item) => void; onPrint: (it: Item) => void }) {
-  const qcSheet = useQueryClient();
   const q = useQuery(itemQuery(org, id));
   const it = q.data?.item;
   const locs = locationIndex(ov);
@@ -89,16 +85,12 @@ export function ItemSheet({ org, ov, id, onClose, onEdit, onPrint }: { org: stri
               </div>
             </div>
 
-            {(it.holder || it.status === "installed") && (
+            {it.holder && it.status !== "installed" && (
               <div className="rounded-xl border bg-accent/30 p-3 text-sm">
-                {it.status === "installed" ? (
-                  <span>{t("inventory.item.installedOn", { asset: it.assetName ?? "—" })}</span>
-                ) : (
-                  <span>
-                    {t(it.status === "maintenance" ? "inventory.item.atShop" : "inventory.item.with", { who: it.holder ?? "—" })}
-                    {it.dueAt && <span className={it.overdue ? "font-medium text-destructive" : "text-muted-foreground"}> · {t("inventory.item.due", { date: fmtDate(it.dueAt) })}</span>}
-                  </span>
-                )}
+                <span>
+                  {t(it.status === "maintenance" ? "inventory.item.atShop" : "inventory.item.with", { who: it.holder ?? "—" })}
+                  {it.dueAt && <span className={it.overdue ? "font-medium text-destructive" : "text-muted-foreground"}> · {t("inventory.item.due", { date: fmtDate(it.dueAt) })}</span>}
+                </span>
               </div>
             )}
 
@@ -128,14 +120,10 @@ export function ItemSheet({ org, ov, id, onClose, onEdit, onPrint }: { org: stri
             <ItemCost org={org} item={it} base={ov.settings.currency} />
             <InstallationCosts org={org} item={it} base={ov.settings.currency} />
             <ItemDocuments org={org} item={it} currency={ov.settings.currency} />
-            <OpenTasks org={org} links={[{ kind: "item", id: it.id }, ...(it.deviceId ? [{ kind: "device" as const, id: it.deviceId }] : [])]} />
-
-            {/* D86/D100: a device's item: install, move or remove its device here -- the same panel as Devices */}
-            {it.device && <DeviceInstallation deviceId={it.device.id} canEdit={it.canEdit} />}
-            {/* D128: a meter / vehicle / equipment: where it stands, and the one action that changes it */}
-            {it.equipmentId && <EquipmentActions org={org} ov={ov} equipmentId={it.equipmentId} onDone={() => void qcSheet.invalidateQueries({ queryKey: ["inventory", org] })} />}
-            {/* D130: a meter's model and how it is read (slave id and serial settings, or litres per pulse) */}
+            {/* D130: a meter's own data -- its model, serial number, slave id and serial settings, ratings or litres per pulse */}
             {it.kind === "meter" && it.equipmentId && <MeterSettings meterId={it.equipmentId} canEdit={it.canEdit} />}
+            {/* D155: where it is installed, what reads it, what it switches and its tasks are not here: Places (supply point › Meters) */}
+            {(it.device || it.equipmentId) && <p className="text-xs text-muted-foreground">{t("inventory.item.linksInPlaces")}</p>}
 
             <section>
               <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("inventory.item.history")}</h3>
@@ -182,12 +170,10 @@ function ActionForm({ org, ov, item, action, onDone }: { org: string; ov: Overvi
     locs,
   );
   const people = useQuery({ ...peopleQuery(org), enabled: action === "check_out" && item.canEdit });
-  const assets = useQuery({ ...assetsQuery(org), enabled: action === "install" });
   const [who, setWho] = useState<string>(ov.me); // user id, or "" = a name
   const [name, setName] = useState("");
   const [due, setDue] = useState("");
   const [loc, setLoc] = useState<string>(item.locationId ?? "");
-  const [asset, setAsset] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,7 +191,6 @@ function ActionForm({ org, ov, item, action, onDone }: { org: string; ov: Overvi
       if (due) body.dueAt = new Date(`${due}T23:59:00`).toISOString();
     }
     if (action === "move" || action === "return" || action === "audit" || action === "found") body.locationId = loc || null;
-    if (action === "install") body.assetId = asset || null;
     try {
       await whCall(org, "POST", `/items/${item.id}/actions`, body);
       await qc.invalidateQueries({ queryKey: ["inventory", org] });
@@ -261,20 +246,6 @@ function ActionForm({ org, ov, item, action, onDone }: { org: string; ov: Overvi
             {usable.map((l) => (
               <option key={l.id} value={l.id}>
                 {locationPath(locs, l.id)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {action === "install" && (
-        <label className={field}>
-          <span className={label}>{t("inventory.act.asset")}</span>
-          <select className={input} value={asset} onChange={(e) => setAsset(e.target.value)} required>
-            <option value="">—</option>
-            {(assets.data ?? []).map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-                {a.type ? ` · ${a.type}` : ""}
               </option>
             ))}
           </select>

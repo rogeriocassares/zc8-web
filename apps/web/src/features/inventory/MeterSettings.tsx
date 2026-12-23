@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { registryFetch } from "@/features/registry/api";
-import { MeterReaders } from "@/features/registry/MeterReaders";
+import { utilityOfEquipmentType } from "@zc8/types";
 import { meterModelsQuery, metersQuery, serialText, type RatingKind, type Serial } from "@/features/registry/meters-api";
 
 const field = "h-8 rounded border bg-background px-2 text-sm";
@@ -25,6 +25,9 @@ export function MeterSettings({ meterId, canEdit }: { meterId: string; canEdit: 
   if (!m) return null;
   const d = draft ?? { model: m.model ?? "", serialNumber: m.serialNumber ?? "", slaveId: m.slaveId ? String(m.slaveId) : "", serial: m.serial, ratings: Object.fromEntries(Object.entries(m.ratings ?? {}).map(([k, v]) => [k, String(v)])) };
   const model = models.data?.find((x) => x.code === d.model);
+  // D150: only models of what this meter is -- a hydrometer's models for a hydrometer (its type, else its utility)
+  const own = utilityOfEquipmentType(m.type);
+  const choices = (models.data ?? []).filter((x) => x.code === d.model || (m.type && x.equipmentType === m.type) || (!!own && x.utility === own && !(m.type && (models.data ?? []).some((y) => y.equipmentType === m.type))) || (!m.type && !own));
   const set = (patch: Partial<typeof d>) => setDraft({ ...d, ...patch });
   const serial = d.serial ?? model?.serial ?? null;
   const setSerial = (k: keyof Serial, v: number) => set({ serial: { ...(serial ?? { baudRate: 9600, dataBits: 8, stopBits: 1, parity: 0 }), [k]: v } });
@@ -61,7 +64,7 @@ export function MeterSettings({ meterId, canEdit }: { meterId: string; canEdit: 
           <span className="text-xs text-muted-foreground">{t("meterSettings.model")}</span>
           <select className={field} value={d.model} disabled={!canEdit} onChange={(e) => set({ model: e.target.value })}>
             <option value="">{t("meterSettings.noModel")}</option>
-            {(models.data ?? []).map((x) => (
+            {choices.map((x) => (
               <option key={x.code} value={x.code}>
                 {x.vendor} {x.model}
               </option>
@@ -138,17 +141,16 @@ export function MeterSettings({ meterId, canEdit }: { meterId: string; canEdit: 
       )}
       {model?.note && <p className="text-xs text-muted-foreground">{model.note}</p>}
       {model?.interface === "rs485" && !model.modbusProfile && <p className="text-xs text-amber-700 dark:text-amber-300">{t("meterSettings.noProfile")}</p>}
-      {/* D140: who reads it -- attach a UC100 (takes these settings, registers its sensor types, sends the downlink) */}
-      <div className="border-t pt-2">
-        <MeterReaders meterId={meterId} canEdit={canEdit} />
-      </div>
       {msg && <p className={`text-xs ${msg.error ? "text-destructive" : "text-muted-foreground"}`}>{msg.text}</p>}
-      {canEdit && draft && (
+      {/* Save always shown (disabled until something changes): a button that appears only after an edit read as missing */}
+      {canEdit && (
         <div className="flex justify-end gap-2">
-          <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(null)}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="button" size="sm" disabled={busy} onClick={() => void save()}>
+          {draft && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(null)}>
+              {t("common.cancel")}
+            </Button>
+          )}
+          <Button type="button" size="sm" disabled={busy || !draft} onClick={() => void save()}>
             {t("meterSettings.save")}
           </Button>
         </div>
